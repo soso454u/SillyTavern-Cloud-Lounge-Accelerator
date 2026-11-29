@@ -325,6 +325,19 @@ node scripts/analyze-settings-size.mjs --root "/path/to/SillyTavern" --user defa
 
 开发验证可使用 `CLA_MOBILE_ONLY=1` 只检查触屏；给 `scripts/check-transfer-tools.mjs` 追加 `CLA_WORLD_FIXTURE=/path/to/world.json`，会把本地世界书的只读副本放进隔离服务，验证大列表分页、整本检索、跨页选择、滚动/划选、复制及整本删除的取消/失败/成功/空列表场景。它不连接实际酒馆，也不会改写传入文件。
 
+## 可选原生自动补全修复补丁
+
+SillyTavern 1.18.0 `51ad27fb8` 的浮动自动补全可能在临时输入框移除后继续执行延迟定位，在 `AutoComplete.js:576` 抛出异常。补丁将窗口缩放定位集中到当前有焦点且可见的补全控件，拦截已经脱离页面的定位任务，并在测量完成时移除光标测量元素。[SillyTavern 对应源码](https://github.com/SillyTavern/SillyTavern/blob/51ad27fb8/public/scripts/autocomplete/AutoComplete.js#L573)
+
+在 **SillyTavern 安装目录**运行以下命令。将示例路径换成下载到本机的[补丁文件](patches/sillytavern-1.18.0-autocomplete-lifecycle.patch)。
+
+```bash
+git apply --check /path/to/sillytavern-1.18.0-autocomplete-lifecycle.patch \
+  && git apply /path/to/sillytavern-1.18.0-autocomplete-lifecycle.patch
+```
+
+应用后，开启过加速器页面缓存时先执行「常用 → 修复插件」，再强制刷新酒馆。可以用 `git apply -R` 回退。此补丁由服务器维护者手动应用，安装或更新加速器的流程保持独立。
+
 ## 可选原生消息深度优化补丁
 
 [查看补丁](patches/sillytavern-message-depth.patch)。针对原生 `messageFormatting` 中仍使用整份聊天的 `map/filter/findIndex` 计算深度的实现，改为从末尾计数。格式化末尾消息时不再为每条历史消息新建索引对象；系统消息与正则深度语义保持一致。Markdown、正则与宏执行、内容净化、插件事件和保存流程均保留。

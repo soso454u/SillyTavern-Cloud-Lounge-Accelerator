@@ -1,0 +1,139 @@
+diff --git a/public/scripts/autocomplete/AutoComplete.js b/public/scripts/autocomplete/AutoComplete.js
+--- a/public/scripts/autocomplete/AutoComplete.js
++++ b/public/scripts/autocomplete/AutoComplete.js
+@@ -28,6 +28,17 @@
+     MIN_LENGTH: 1,
+     ALWAYS: 2,
+ };
++
++const instancesByInput = new WeakMap();
++
++// The input owns its instances. Window resize must not keep removed editors alive.
++window.addEventListener('resize', () => {
++    for (const instance of instancesByInput.get(document.activeElement) ?? []) {
++        if (instance.isActive && (instance.domWrap.isConnected || instance.detailsWrap.isConnected)) {
++            instance.updatePositionDebounced();
++        }
++    }
++});
+
+ export class AutoComplete {
+     /**@type {HTMLTextAreaElement|HTMLInputElement}*/ textarea;
+@@ -126,9 +137,15 @@
+         });
+         textarea.addEventListener('blur', () => this.hide());
+         if (isFloating) {
+-            textarea.addEventListener('scroll', () => this.updateFloatingPositionDebounced());
+-        }
+-        window.addEventListener('resize', () => this.updatePositionDebounced());
++            textarea.addEventListener('scroll', () => {
++                if (this.isActive && (this.domWrap.isConnected || this.detailsWrap.isConnected)) {
++                    this.updateFloatingPositionDebounced();
++                }
++            });
++        }
++        const instances = instancesByInput.get(textarea) ?? [];
++        instances.push(this);
++        instancesByInput.set(textarea, instances);
+     }
+
+     /**
+@@ -466,6 +483,7 @@
+      * Create updated DOM.
+      */
+     render() {
++        if (!this.textarea.isConnected) return this.hide();
+         if (!this.isActive) return this.domWrap.remove();
+         if (this.isReplaceable) {
+             this.dom.innerHTML = '';
+@@ -483,6 +501,7 @@
+             }
+             this.dom.append(frag);
+             this.updatePosition();
++            if (!this.isActive) return;
+             this.getLayer().append(this.domWrap);
+         } else {
+             this.domWrap.remove();
+@@ -494,6 +513,7 @@
+      * Create updated DOM for details.
+      */
+     renderDetails() {
++        if (!this.textarea.isConnected) return this.hide();
+         if (!this.isActive) return this.detailsWrap.remove();
+         if (!this.isShowingDetails && this.isReplaceable) return this.detailsWrap.remove();
+         this.detailsDom.innerHTML = '';
+@@ -514,6 +534,8 @@
+      * Update position of DOM.
+      */
+     updatePosition() {
++        if (!this.textarea.isConnected) return this.hide();
++        if (!this.isActive) return;
+         if (this.isFloating) {
+             this.updateFloatingPosition();
+         } else {
+@@ -540,6 +562,8 @@
+      * Update position of details DOM.
+      */
+     updateDetailsPosition() {
++        if (!this.textarea.isConnected) return this.hide();
++        if (!this.isActive) return;
+         if (this.isShowingDetails || !this.isReplaceable) {
+             if (this.isFloating) {
+                 this.updateFloatingDetailsPosition();
+@@ -571,6 +595,8 @@
+      * Update position of floating autocomplete.
+      */
+     updateFloatingPosition() {
++        if (!this.textarea.isConnected) return this.hide();
++        if (!this.isActive) return;
+         const location = this.getCursorPosition();
+         const rect = this.textarea.getBoundingClientRect();
+         const layerRect = this.getLayer().getBoundingClientRect();
+@@ -594,6 +620,8 @@
+     }
+
+     updateFloatingDetailsPosition(location = null) {
++        if (!this.textarea.isConnected) return this.hide();
++        if (!this.isActive) return;
+         if (!location) location = this.getCursorPosition();
+         const rect = this.textarea.getBoundingClientRect();
+         const layerRect = this.getLayer().getBoundingClientRect();
+@@ -660,13 +688,6 @@
+             }
+             this.clone.style.position = 'fixed';
+             this.clone.style.visibility = 'hidden';
+-            document.body.append(this.clone);
+-            const mo = new MutationObserver(muts => {
+-                if (muts.find(it => Array.from(it.removedNodes).includes(this.textarea))) {
+-                    this.clone.remove();
+-                }
+-            });
+-            mo.observe(this.textarea.parentElement, { childList: true });
+         }
+         this.clone.style.height = `${inputRect.height}px`;
+         this.clone.style.left = `${inputRect.left}px`;
+@@ -680,13 +701,15 @@
+         locator.textContent = text[this.textarea.selectionStart];
+         this.clone.append(locator);
+         this.clone.append(text.slice(this.textarea.selectionStart + 1));
+-        this.clone.scrollTop = this.textarea.scrollTop;
+-        this.clone.scrollLeft = this.textarea.scrollLeft;
+-        const locatorRect = locator.getBoundingClientRect();
+-        const location = {
+-            left: locatorRect.left,
+-            top: locatorRect.top,
+-            bottom: locatorRect.bottom,
+-        };
+-        return location;
++        // Keep the mirror in the document only while measuring the caret.
++        document.body.append(this.clone);
++        try {
++            this.clone.scrollTop = this.textarea.scrollTop;
++            this.clone.scrollLeft = this.textarea.scrollLeft;
++            const locatorRect = locator.getBoundingClientRect();
++            return { left: locatorRect.left, top: locatorRect.top, bottom: locatorRect.bottom };
++        } finally {
++            this.clone.remove();
++            this.clone.textContent = '';
++        }
+     }
