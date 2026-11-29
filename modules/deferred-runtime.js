@@ -65,6 +65,13 @@ export function createDeferredRuntime({
         regexUiAdapter,
         chatScrollActivity,
         performanceDiagnostics,
+        getResourceOptions() {
+            return {
+                chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
+                cacheController: this.cacheController, performanceDiagnostics,
+                isBusy: () => document.hidden || isGenerating() || regexRefresh.refreshing || chatScrollActivity.active,
+            };
+        },
         async getPanelStatus(settings, runtimeStatus) {
             const { cacheController, interactionOptimizer, performanceConfig, startupOptimizer } = this;
             const backendMissing = cacheController.backendMissing === true;

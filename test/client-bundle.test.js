@@ -27,7 +27,7 @@ async function graph(entry, { staticOnly = false } = {}) {
 test('published client preserves native module locations across bundling', async () => {
     const [source, bundled] = await Promise.all([graph('index.js'), graph('dist/index.js')]);
     assert.deepEqual([...bundled.native].sort(), [...source.native].sort());
-    assert.ok(bundled.own.size <= 5, 'keep the split limited to the transfer entry and shared helpers');
+    assert.ok(bundled.own.size <= 7, 'limit chunks for the deferred tools and shared helpers');
 });
 
 test('manifest loads the published bundle and keeps optional runtime off the initial request path', async () => {
@@ -53,7 +53,9 @@ test('the ready runtime requests the transfer implementation only through a dyna
     const { own: output } = await graph('dist/index.js');
     const deferred = [...output.keys()].find(path => path.startsWith('dist/deferred-runtime-'));
     const transfer = [...output.keys()].find(path => path.startsWith('dist/transfer-tools-'));
-    assert.ok(deferred && transfer);
+    const resources = [...output.keys()].find(path => path.startsWith('dist/resource-panel-'));
+    assert.ok(deferred && transfer && resources);
     const { own: readyOutput } = await graph(deferred, { staticOnly: true });
     assert.equal(readyOutput.has(transfer), false);
+    assert.equal(readyOutput.has(resources), false);
 });

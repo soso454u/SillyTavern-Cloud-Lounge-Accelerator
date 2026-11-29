@@ -31,9 +31,9 @@ const result = await build({
     write: false,
     metafile: analyze,
     plugins: [{
-        name: 'transfer-style-text',
+        name: 'lazy-style-text',
         setup(build) {
-            build.onLoad({ filter: /transfer\.css$/ }, async args => ({
+            build.onLoad({ filter: /(?:transfer|resource)\.css$/ }, async args => ({
                 contents: await compactCss(args.path),
                 loader: 'text',
             }));

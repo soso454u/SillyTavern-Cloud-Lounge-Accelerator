@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, mkdir, writeFile, rm, symlink, link, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createResourceRoutes } from '../server/resource-management.js';
+import { ResourceClient, entryKey } from '../modules/resource-client.js';
+
+async function fixture(t, { singleUserAdmin = false } = {}) {
+    const top = await mkdtemp(path.join(tmpdir(), 'cla-resources-'));
+    const install = path.join(top, 'install'), data = path.join(install, 'custom-state');
+    const user = path.join(data, 'alice'), other = path.join(data, 'bob'), external = path.join(top, 'external');
+    const globalCache = path.join(data, '_cache/characters');
+    const directories = { root: user };
+    for (const [key, folder] of Object.entries({
+        chats: 'chats/nested', backups: 'backups', backgrounds: 'backgrounds', characters: 'characters',
+        avatars: 'User Avatars', userImages: 'user/images', thumbnails: 'thumbnails',
+        thumbnailsBg: 'thumbnails/bg', thumbnailsAvatar: 'thumbnails/avatar', thumbnailsPersona: 'thumbnails/persona',
+    })) directories[key] = path.join(user, folder);
+    for (const folder of [path.join(install, 'public'), ...Object.values(directories), other, external, globalCache]) {
+        await mkdir(folder, { recursive: true });
+    }
+    const put = async (folder, file, text = 'fixture') => {
+        const target = path.join(folder, file);
+        await writeFile(target, text);
+        return target;
+    };
+    await put(path.join(install, 'public'), 'script.js', 'boot');
+    await put(user, 'secrets.json', 'SENSITIVE-NOT-RETURNED');
+    await put(other, 'other-users-secret.txt', 'PRIVATE');
+    await put(external, 'archive.zip', 'archive');
+    await put(directories.chats, 'running.jsonl');
+    await put(directories.backgrounds, 'valid.png');
+    await put(directories.thumbnailsBg, 'valid.png');
+    await put(directories.thumbnailsBg, 'orphan.png');
+    await put(directories.thumbnailsBg, 'custom.tmp');
+    await put(directories.backups, 'chat_fixture_20260101-123456.jsonl');
+    await put(directories.userImages, 'example.png');
+    await put(globalCache, 'a'.repeat(64));
+    await put(globalCache, 'unknown-database');
+    if (process.platform !== 'win32') {
+        await symlink(other, path.join(user, 'shortcut'), 'dir');
+        await link(path.join(directories.thumbnailsBg, 'valid.png'), path.join(user, 'duplicate.bin'));
+    }
+    const routes = new Map();
+    const router = Object.fromEntries(['get', 'post'].map(method => [method, (name, handler) => routes.set(method + name, handler)]));
+    const dispose = createResourceRoutes(router, {
+        dataRoot: () => data, installRoot: install, singleUserAdmin, externalRoots: [external, path.parse(top).root, other],
+    });
+    t.after(async () => { dispose(); await rm(top, { recursive: true, force: true }); });
+    const alice = { profile: { handle: 'alice', enabled: true, admin: false }, directories };
+    const admin = { ...alice, profile: { ...alice.profile, admin: true } };
+    const bob = { profile: { handle: 'bob', enabled: true, admin: false }, directories: { root: other } };
+    const call = async (method, endpoint, { as = alice, input = {}, session = as?.profile.handle, trusted = true } = {}) => {
+        const response = {
+            statusCode: 200, set() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; },
+        };
+        await routes.get(method + '/resources' + endpoint)({
+            user: as, session: { handle: session }, query: input, body: input,
+            is: () => trusted, get: () => trusted ? '1' : '',
+        }, response);
+        return { code: response.statusCode, ...response.body };
+    };
+    const scan = async (input, as = alice) => {
+        const started = await call('post', '/scan/start', { as, input });
+        assert.ok(started.id, JSON.stringify(started));
+        for (let index = 0; index < 100; index++) {
+            const result = await call('post', '/scan/step', { as, input: { id: started.id } });
+            if (result.progress.done) return result;
+        }
+        assert.fail('scan failed to complete in its expected number of steps');
+    };
+    const list = (folder = '', options = {}) => call('get', '/list', { ...options, input: { root: 'user', path: folder, ...options.input } });
+    return { call, list, scan, directories, alice, bob, admin, put, user };
+}
+
+test('uses native user scope, limits admin operations, and rejects unsafe paths', async t => {
+    const { call, list, alice, bob, admin } = await fixture(t);
+    assert.equal((await call('get', '/access', { as: null, input: { admin: true, user: alice } })).code, 403);
+    assert.deepEqual((await call('get', '/access')).roots.map(root => root.id), ['user']);
+    assert.equal((await call('get', '/system')).code, 403);
+    assert.equal((await call('get', '/system', { as: admin, session: '' })).code, 403);
+    const access = await call('get', '/access', { as: admin });
+    assert.deepEqual(access.roots.map(root => root.id), ['user', 'install', 'character-cache', 'external-1']);
+    assert.ok((await call('get', '/system', { as: admin })).system.process.rss > 0);
+    assert.equal((await list('', { as: admin, input: { root: 'install', path: 'custom-state/bob' } })).code, 403);
+    assert.equal((await list('', { input: { root: 'external-1' } })).code, 403);
+    assert.equal((await list('', { as: { ...alice, directories: bob.directories } })).code, 403);
+    assert.equal((await list('', { as: { ...alice, profile: { ...alice.profile, handle: '../bob' } } })).code, 403);
+    for (const candidate of ['../bob', '/etc', 'C:/Windows', 'chats\\..', 'chats/..', 'chats//nested']) {
+        assert.equal((await list(candidate)).code, 400, candidate);
+    }
+    if (process.platform !== 'win32') assert.equal((await list('shortcut')).code, 403);
+    assert.equal((await list('secrets.json')).code, 403);
+    assert.doesNotMatch(JSON.stringify(await list()), /SENSITIVE|secrets\.json|other-users-secret|shortcut/);
+    assert.equal((await call('post', '/preview', { trusted: false })).code, 403);
+});
+
+test('returns paginated, filtered directory metadata and cancels a scan for its owner', async t => {
+    const { call, list, scan, put, directories, admin, bob } = await fixture(t);
+    await Promise.all(Array.from({ length: 57 }, (_, index) => put(directories.chats, 'test-' + index + '.jsonl')));
+    const first = await list('chats/nested', { input: { q: 'test-', direction: 'desc' } });
+    assert.equal(first.rows.length, 50);
+    assert.equal(first.rows[0].name, 'test-56.jsonl');
+    const second = await list('chats/nested', { input: { q: 'test-', direction: 'desc', page: 1 } });
+    assert.equal(second.rows.length, 7);
+    assert.equal(second.files, 58);
+    const started = await call('post', '/scan/start', { input: { mode: 'overview' } });
+    assert.equal((await call('post', '/scan/step', { as: bob, input: { id: started.id } })).code, 404);
+    await call('post', '/scan/cancel', { as: bob, input: { id: started.id } });
+    assert.equal((await call('post', '/scan/start', { input: { mode: 'overview' } })).code, 429);
+    await call('post', '/scan/cancel', { input: { id: started.id } });
+    assert.equal((await call('post', '/scan/step', { input: { id: started.id } })).code, 404);
+    const { progress } = await scan({ mode: 'overview' }, admin);
+    const totals = Object.values(progress.totals);
+    const sum = field => totals.reduce((total, item) => total + item[field], 0);
+    assert.equal(sum('size'), Object.values(progress.categories).reduce((total, item) => total + item.size, 0));
+    assert.equal(progress.totals.install.size, 4);
+    assert.equal(progress.totals.data.size, 7);
+    assert.doesNotMatch(JSON.stringify(progress), /other-users-secret|secrets\.json/);
+});
+
+test('cleans only registered cache files and rechecks one-use plans after replacement', async t => {
+    const { call, list, scan, directories, admin, bob } = await fixture(t);
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now + 2 * 86400000);
+    const safe = await scan({ mode: 'safe' });
+    assert.deepEqual(safe.entries.map(item => item.name), ['orphan.png']);
+    const cached = await scan({ mode: 'deep', root: 'character-cache' }, admin);
+    assert.deepEqual(cached.entries.map(item => item.name), ['a'.repeat(64)]);
+    const orphan = safe.entries[0];
+    // The administrator uses the same owner in the fixture, so the newer plan
+    // invalidates the earlier one. Obtain a fresh explicit list preview.
+    const preview = await call('post', '/preview', { input: { entries: [orphan] } });
+    const body = { plan: preview.plan, entries: [entryKey(orphan)] };
+    assert.equal((await call('post', '/delete', { as: bob, input: body })).code, 409);
+    await writeFile(path.join(directories.thumbnailsBg, orphan.name), 'changed');
+    const changed = await call('post', '/delete', { input: body });
+    assert.equal(changed.success, 0);
+    assert.equal(changed.skipped, 1);
+    assert.equal((await call('post', '/delete', { input: body })).code, 409);
+    const fresh = (await list('thumbnails/bg')).rows.find(item => item.name === orphan.name);
+    const retry = await call('post', '/preview', { input: { entries: [fresh] } });
+    const results = await Promise.all([1, 2].map(() => call('post', '/delete', { input: { plan: retry.plan, entries: [entryKey(fresh)] } })));
+    assert.deepEqual(results.map(result => result.code).sort(), [200, 409]);
+    assert.equal(results.find(result => result.code === 200).success, 1);
+    await assert.rejects(stat(path.join(directories.thumbnailsBg, orphan.name)), { code: 'ENOENT' });
+    assert.equal((await stat(path.join(directories.thumbnailsBg, 'valid.png'))).size, 7);
+});
+
+test('requires separate confirmation for explicit user-data deletion and protects live chats', async t => {
+    const { call, list, scan, directories } = await fixture(t);
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now + 2 * 86400000);
+    const chat = (await list('chats/nested')).rows[0];
+    assert.equal(chat.risk, 'protected');
+    assert.equal((await call('post', '/preview', { input: { entries: [chat] } })).code, 409);
+    const backup = (await list('backups')).rows[0];
+    const image = (await list('user/images')).rows[0];
+    const deep = await scan({ mode: 'deep' });
+    assert.ok(deep.entries.every(item => ['safe', 'rebuild'].includes(item.risk)));
+    const preview = await call('post', '/preview', { input: { entries: [backup, image] } });
+    const input = { plan: preview.plan, entries: [entryKey(backup), entryKey(image)] };
+    assert.equal((await call('post', '/delete', { input })).code, 400);
+    const result = await call('post', '/delete', { input: { ...input, confirmUserData: true } });
+    assert.equal(result.success, 2);
+    assert.equal((await stat(path.join(directories.chats, 'running.jsonl'))).size, 7);
+});
+
+test('UI-only capability is remembered without repeated server requests', async t => {
+    let called = 0;
+    t.mock.method(globalThis, 'fetch', async () => { called++; return new Response(null, { status: 404 }); });
+    const client = new ResourceClient({ isBusy: () => false });
+    const signal = new AbortController().signal;
+    assert.equal((await client.access(signal)).available, false);
+    assert.equal((await client.access(signal)).available, false);
+    assert.equal(called, 1);
+    const knownMissing = new ResourceClient({ cacheController: { backendMissing: true } });
+    assert.equal((await knownMissing.access(signal)).available, false);
+    assert.equal(called, 1);
+});
+
+test('closing the client capture cancels an active server scan', async t => {
+    const controller = new AbortController();
+    const client = new ResourceClient({ isBusy: () => false });
+    const routes = [];
+    t.mock.method(client, 'request', async (route, options) => {
+        routes.push([route, options.body]);
+        if (route === '/scan/start') return { id: 'scan-id' };
+        if (route === '/scan/step') { controller.abort(); return { progress: { done: false } }; }
+        return {};
+    });
+    await assert.rejects(client.scan({ mode: 'overview' }, controller.signal, () => {}), { name: 'AbortError' });
+    assert.deepEqual(routes, [
+        ['/scan/start', { mode: 'overview' }], ['/scan/step', { id: 'scan-id' }], ['/scan/cancel', { id: 'scan-id' }],
+    ]);
+});

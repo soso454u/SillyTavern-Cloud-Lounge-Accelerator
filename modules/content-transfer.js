@@ -197,8 +197,7 @@ export class ContentTransferService {
         if ((source.kind === 'world') !== (target.kind === 'world')) throw new Error('世界书与其他类型不能混合转移');
         if ((source.kind === 'prompt') !== (target.kind === 'prompt')) throw new Error('预设提示词只能在提示词预设之间转移');
         if (source.kind === target.kind && source.id === target.id) throw new Error('来源和目标不能相同');
-        const sourceData = await this.repository.read(source);
-        const targetData = await this.repository.read(target);
+        const [sourceData, targetData] = await Promise.all([this.repository.read(source), this.repository.read(target)]);
         return { kind, source, target, ids: [...ids], sourceData, targetData,
             sourceHash: fingerprint(sourceData), targetHash: fingerprint(targetData) };
     }
@@ -211,8 +210,9 @@ export class ContentTransferService {
         try {
             const assertValid = () => { if (!valid()) throw new Error('窗口已关闭或插件已停用，操作已停止'); };
             assertValid();
-            if (fingerprint(await this.repository.read(job.source)) !== job.sourceHash
-                || fingerprint(await this.repository.read(job.target)) !== job.targetHash) throw new Error('来源或目标已更改，请重新加载后选择');
+            const readBoth = () => Promise.all([this.repository.read(job.source), this.repository.read(job.target)]);
+            const [source, target] = await readBoth();
+            if (fingerprint(source) !== job.sourceHash || fingerprint(target) !== job.targetHash) throw new Error('来源或目标已更改，请重新加载后选择');
             assertValid();
             const plan = planTransfer(job.kind, job.sourceData, job.targetData, job.ids, uuid, position);
             await this.repository.beforeWrite?.(job);
@@ -224,8 +224,8 @@ export class ContentTransferService {
             assertValid();
             // A move is two saves, never a delete followed by a copy. Recheck
             // both endpoints before removing anything from the source.
-            if (fingerprint(await this.repository.read(job.source)) !== job.sourceHash
-                || fingerprint(await this.repository.read(job.target)) !== fingerprint(plan.nextTarget)) throw new Error('数据在复制后发生变化，来源已保留');
+            const [latestSource, savedTarget] = await readBoth();
+            if (fingerprint(latestSource) !== job.sourceHash || fingerprint(savedTarget) !== fingerprint(plan.nextTarget)) throw new Error('数据在复制后发生变化，来源已保留');
             assertValid();
             await this.repository.write(job.source, plan.nextSource, job.sourceData);
             return { count: plan.count, moved: true, targetSaved, created: plan.created };

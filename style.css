@@ -1359,3 +1359,5 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     white-space: nowrap;
     pointer-events: none;
 }
+
+.cla-resource-entry .menu_button { justify-self: start; width: auto; }

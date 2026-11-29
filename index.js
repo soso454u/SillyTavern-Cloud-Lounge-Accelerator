@@ -284,6 +284,7 @@ function mountPanel() {
             : restartModules().then(() => ({ warmed: 0 })),
         onCopyDiagnostics: () => getRuntime().copyDiagnostics(settings),
         performanceDiagnostics: getRuntime().performanceDiagnostics,
+        resourceOptions: getRuntime().getResourceOptions(),
         getStatus: () => getRuntime().getPanelStatus(settings, runtimeStatus),
     });
     return panel.mount();

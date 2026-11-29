@@ -155,6 +155,10 @@ export class TransferTools {
         this.selected = new Set(); this.targetSelected = new Set(); this.activeSide = 'source'; this.items = []; this.targetItems = []; this.loadSequence = 0; this.targetLoadSequence = 0; this.needsReview = false; this.groupOpen = new Map();
         this.filters = { source: new TransferListFilter(), target: new TransferListFilter() };
         this.pagers = new Map(); this.pagedLists = new Map();
+        this.renderedRows = {};
+        this.renderedGroups = {};
+        this.appliedSelection = {};
+        this.controlsDirty = true;
         const view = node('div', undefined, 'cla-transfer-tool');
         this.view = view;
         const heading = node('header', undefined, 'cla-transfer-heading');
@@ -366,14 +370,17 @@ export class TransferTools {
             this.positionTarget = target;
             const placeholder = node('option', '选择目标条目');
             placeholder.value = '';
-            this.insertionAnchor.replaceChildren(placeholder);
+            const options = document.createDocumentFragment();
+            options.append(placeholder);
             for (const [index, item] of items.entries()) {
                 if (!item.inOrder) continue;
                 const option = node('option', `${index + 1}. ${itemName(item)}`);
                 option.value = item.id;
-                this.insertionAnchor.append(option);
+                options.append(option);
             }
-            this.insertionAnchor.value = [...this.insertionAnchor.options].some(option => option.value === previous) ? previous : '';
+            this.insertionAnchor.replaceChildren(options);
+            this.insertionAnchor.value = previous;
+            if (this.insertionAnchor.selectedIndex < 0) this.insertionAnchor.selectedIndex = 0;
         }
         this.insertionAnchor.disabled = locked || !this.canTransfer() || this.insertionAnchor.options.length < 2;
     }
@@ -470,6 +477,7 @@ export class TransferTools {
             if (new Set(this.targetItems.map(item => item.id)).size !== this.targetItems.length || this.targetItems.some(item => !item.id || item.id === 'undefined')) { this.targetData = null; this.targetItems = []; throw new Error('目标含缺失或重复 ID，请先在原生编辑器修复'); }
             this.targetSearch.value = previousSearch;
             this.targetSelected = new Set(this.filtered('target').filter(item => previousSelection.has(item.id)).map(item => item.id));
+            return true;
         } catch (error) {
             if (sequence === this.targetLoadSequence && view === this.view) this.status.textContent = error.message;
         } finally {
@@ -487,6 +495,7 @@ export class TransferTools {
         row.dataset.claTransferSide = side; row.tabIndex = 0; row.setAttribute('role', 'checkbox');
         const selected = this.selectionFor(side).has(id);
         row.classList.toggle('cla-transfer-selected', selected); row.setAttribute('aria-checked', String(selected));
+        this.renderedRows[side].set(id, row);
         const name = node('span', itemName(item), 'cla-transfer-item-name');
         name.title = name.textContent;
         if ((side === 'source' ? this.kind : this.targetKind).value === 'world') {
@@ -519,6 +528,13 @@ export class TransferTools {
         svg.append(outline, pupil); eye.append(svg); row.append(eye);
         return row;
     }
+    resetRenderedList(side) {
+        this.renderedRows[side] = new Map();
+        this.renderedGroups[side] = new Map();
+        this.appliedSelection[side] = new Set(this.selectionFor(side));
+        this.controlsDirty = true;
+    }
+
     renderList(list, items, side) {
         if (this.refFor(side)?.kind === 'world') {
             const previous = this.pagedLists.get(side);
@@ -527,10 +543,20 @@ export class TransferTools {
         }
         this.pagedLists.delete(side);
         this.pagers.get(side).element.hidden = true;
-        list.replaceChildren();
-        if (!isRegex(this.refFor(side)?.kind)) { for (const item of items) list.append(this.renderItem(item, side)); return; }
+        this.resetRenderedList(side);
+        const fragment = document.createDocumentFragment();
+        const ref = this.refFor(side);
+        if (!isRegex(ref?.kind)) {
+            for (const item of items) fragment.append(this.renderItem(item, side));
+            list.replaceChildren(fragment);
+            return;
+        }
         const groups = new Map();
-        for (const item of items) { const name = this.groupName(item, side); if (!groups.has(name)) groups.set(name, []); groups.get(name).push(item); }
+        for (const item of items) {
+            const name = transferCollection(ref, item.value, this.extensionSettings);
+            if (!groups.has(name)) groups.set(name, []);
+            groups.get(name).push(item);
+        }
         for (const [name, members] of groups) {
             const details = node('details', undefined, 'cla-transfer-group'); details.dataset.claTransferCollection = name;
             const key = JSON.stringify([side, this.refFor(side)?.id, name]); details.open = this.groupOpen.get(key) !== false;
@@ -539,7 +565,15 @@ export class TransferTools {
             const disclosure = node('span', '', 'cla-transfer-disclosure'); disclosure.setAttribute('aria-hidden', 'true');
             summary.prepend(disclosure);
             const groupName = node('span', name, 'cla-transfer-group-name'); groupName.title = name;
-            summary.append(groupName, node('small', `${members.length} 条`, 'cla-transfer-group-count'));
+            const count = node('small', '', 'cla-transfer-group-count');
+            summary.append(groupName, count);
+            const selection = this.selectionFor(side);
+            const group = { summary, count, total: members.length, selected: 0 };
+            for (const item of members) {
+                this.renderedGroups[side].set(item.id, group);
+                if (selection.has(item.id)) group.selected++;
+            }
+            this.updateGroupCount(group);
             groupName.addEventListener('click', event => {
                 event.preventDefault();
                 if (this.busy || this.loading || this.targetLoading || this.previewLoading || this.editing) return;
@@ -551,12 +585,16 @@ export class TransferTools {
             const handle = button('⠿'); delete handle.dataset.claTransferAction; handle.className = 'cla-transfer-drag-handle';
             handle.dataset.claTransferDrag = ''; handle.dataset.claTransferGroup = name; handle.dataset.claTransferSide = side;
             handle.setAttribute('aria-label', `拖动整个分组：${name}`); summary.append(handle);
-            details.append(summary); for (const item of members) details.append(this.renderItem(item, side)); list.append(details);
+            details.append(summary);
+            for (const item of members) details.append(this.renderItem(item, side));
+            fragment.append(details);
         }
+        list.replaceChildren(fragment);
     }
     renderWorldPage(side, items, index) {
         const page = transferPage(items, index);
         this.pagedLists.set(side, { ...page, items });
+        this.resetRenderedList(side);
         const fragment = document.createDocumentFragment();
         for (const item of page.items) fragment.append(this.renderItem(item, side));
         this.listFor(side).replaceChildren(fragment);
@@ -571,27 +609,33 @@ export class TransferTools {
         this.listFor(side).scrollTop = 0;
         this.updateSelectionChecks();
     }
+    updateGroupCount({ summary, count, total, selected }) {
+        summary.classList.toggle('cla-transfer-selected', selected > 0);
+        count.textContent = selected ? `${selected} / ${total} 条` : `${total} 条`;
+    }
+
     updateSelectionChecks() {
         if (!this.view) return;
-        for (const [side, list] of [['source', this.list], ['target', this.targetList]]) {
-            const selection = this.selectionFor(side);
-            for (const row of list.querySelectorAll('.cla-transfer-item')) {
-                const selected = selection.has(row.dataset.claTransferId);
-                if (row.getAttribute('aria-checked') !== String(selected)) {
-                    row.classList.toggle('cla-transfer-selected', selected); row.setAttribute('aria-checked', String(selected));
+        for (const side of ['source', 'target']) {
+            const previous = this.appliedSelection[side];
+            if (!previous) continue;
+            const selected = this.selectionFor(side);
+            const changedGroups = new Set();
+            const apply = (id, checked) => {
+                const row = this.renderedRows[side].get(id);
+                if (row) {
+                    row.classList.toggle('cla-transfer-selected', checked);
+                    row.setAttribute('aria-checked', String(checked));
                 }
-            }
-            const groupRows = list.querySelectorAll('.cla-transfer-group'), groups = new Map();
-            for (const item of groupRows.length ? this.filtered(side) : []) {
-                const name = this.groupName(item, side), total = groups.get(name) || { total: 0, selected: 0 };
-                total.total++; if (selection.has(item.id)) total.selected++;
-                groups.set(name, total);
-            }
-            for (const group of groupRows) {
-                const { total, selected: count } = groups.get(group.dataset.claTransferCollection) || { total: 0, selected: 0 };
-                group.querySelector('summary').classList.toggle('cla-transfer-selected', count > 0);
-                group.querySelector('.cla-transfer-group-count').textContent = count ? `${count} / ${total} 条` : `${total} 条`;
-            }
+                const group = this.renderedGroups[side].get(id);
+                if (group) {
+                    group.selected += checked ? 1 : -1;
+                    changedGroups.add(group);
+                }
+            };
+            for (const id of previous) if (!selected.has(id)) { apply(id, false); previous.delete(id); }
+            for (const id of selected) if (!previous.has(id)) { apply(id, true); previous.add(id); }
+            for (const group of changedGroups) this.updateGroupCount(group);
         }
         this.updateControls();
     }
@@ -659,7 +703,13 @@ export class TransferTools {
         if (!this.view) return;
         const ready = this.canTransfer();
         const locked = this.busy || this.editing || this.previewLoading;
-        for (const input of this.view.querySelectorAll('button, select, input')) if (!input.closest('.cla-transfer-heading')) input.disabled = locked;
+        const controlsDirty = this.controlsDirty || this.controlsLocked !== locked;
+        if (controlsDirty) {
+            for (const input of this.view.querySelectorAll('button, select, input')) {
+                if (!input.closest('.cla-transfer-heading')) input.disabled = locked;
+            }
+            this.controlsLocked = locked;
+        }
         const selected = this.selectionFor(this.activeSide);
         this.leftPane.classList.toggle('cla-transfer-pane-active', this.activeSide === 'source');
         this.rightPane.classList.toggle('cla-transfer-pane-active', this.activeSide === 'target');
@@ -687,12 +737,17 @@ export class TransferTools {
         for (const [side, page] of this.pagedLists) this.pagers.get(side).update(page, locked || this.loading || this.targetLoading);
         this.reloadButton.disabled = locked || !this.source.value;
         this.sourceCount.textContent = `共 ${this.items.length} 项 · 已选 ${this.selected.size}`;
-        this.renderTarget();
-        for (const handle of this.view.querySelectorAll('[data-cla-transfer-drag]')) {
-            const side = handle.dataset.claTransferSide;
-            const canSort = Boolean(this.dataFor(side) && handle.closest('[data-cla-transfer-order-anchor]'));
-            handle.disabled = locked || this.loading || this.targetLoading || this.needsReview || (!ready && !canSort);
+        this.targetCount.textContent = this.targetLoading ? '正在读取…' : `${this.targetItems.length} 项 · 已选 ${this.targetSelected.size}`;
+        const dragLocked = locked || this.loading || this.targetLoading || this.needsReview;
+        if (controlsDirty || this.dragLocked !== dragLocked || this.dragReady !== ready) {
+            for (const handle of this.view.querySelectorAll('[data-cla-transfer-drag]')) {
+                const canSort = Boolean(this.dataFor(handle.dataset.claTransferSide) && handle.closest('[data-cla-transfer-order-anchor]'));
+                handle.disabled = dragLocked || (!ready && !canSort);
+            }
+            this.dragLocked = dragLocked;
+            this.dragReady = ready;
         }
+        this.controlsDirty = false;
     }
 
     saveTransferGroups(job, result) {
@@ -1075,8 +1130,8 @@ export class TransferTools {
         this.status.textContent = '正在检查来源与目标…';
         try {
             const job = await this.service.prepare(kind, source, target, [...this.selectionFor(side)]);
-            if (fingerprint(job.sourceData) !== fingerprint(side === 'source' ? this.sourceData : this.targetData)) throw new Error('来源已更改，请重新加载后选择');
-            if (fingerprint(job.targetData) !== fingerprint(side === 'source' ? this.targetData : this.sourceData)) throw new Error('目标已更改，请重新加载两侧后操作');
+            if (job.sourceHash !== fingerprint(side === 'source' ? this.sourceData : this.targetData)) throw new Error('来源已更改，请重新加载后选择');
+            if (job.targetHash !== fingerprint(side === 'source' ? this.targetData : this.sourceData)) throw new Error('目标已更改，请重新加载两侧后操作');
             if (!valid()) return;
             const positionText = kind === 'prompt' ? this.positionLabel(position, other) : '';
             const placement = positionText ? `\n${positionText}。` : '';
@@ -1099,12 +1154,17 @@ export class TransferTools {
                 + (isRegex(kind) ? '正则启用权限沿用目标设置；刷新酒馆可更新原生正则列表显示。' : '');
             if (valid()) {
                 this.busy = false;
-                const keepView = kind === 'prompt';
-                const scroll = keepView ? [this.list.scrollTop, this.targetList.scrollTop] : null;
-                await this.reloadPanels(message, keepView);
-                if (scroll && valid()) {
+                const scroll = [this.list.scrollTop, this.targetList.scrollTop];
+                if (move) await this.reloadPanels(message, true);
+                else if (other === 'source') await this.loadSource(message, true);
+                else {
+                    const loaded = await this.loadTarget(true);
+                    if (loaded && valid()) this.status.textContent = message;
+                }
+                if (valid()) {
                     this.list.scrollTop = scroll[0];
                     this.targetList.scrollTop = scroll[1];
+                    this.updateSelectionChecks();
                 }
             }
             else globalThis.toastr?.success?.(message, '云酒馆加速器');

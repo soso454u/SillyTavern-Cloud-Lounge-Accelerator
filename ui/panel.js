@@ -57,7 +57,7 @@ function createButton(label, icon, onClick, className = '') {
     return button;
 }
 
-function createTabs(pages) {
+function createTabs(pages, onActivate) {
     const tabs = document.createElement('div');
     tabs.className = 'cla-tabs';
     tabs.setAttribute('role', 'tablist');
@@ -68,6 +68,7 @@ function createTabs(pages) {
             item.button.setAttribute('aria-selected', String(active));
             item.page.hidden = !active;
         }
+        onActivate?.(key);
     };
     for (const item of pages) {
         const button = document.createElement('button');
@@ -81,6 +82,30 @@ function createTabs(pages) {
     }
     activate(pages[0].key);
     return tabs;
+}
+
+function createResourceEntry(options) {
+    const element = document.createElement('details');
+    element.className = 'cla-advanced cla-resource-entry';
+    const summary = document.createElement('summary');
+    summary.textContent = '存储与资源管理';
+    const body = document.createElement('div');
+    body.className = 'cla-advanced-body';
+    const note = document.createElement('small');
+    note.textContent = '查看酒馆缓存、文件大小、存储占用与内存状态，支持多选删除及一键安全清理。';
+    let panel, generation = 0;
+    const close = () => { generation++; panel?.close(); };
+    const open = createButton('打开资源管理', 'fa-solid fa-hard-drive', async () => {
+        const current = ++generation;
+        const { ResourcePanel } = await import('./resource-panel.js');
+        if (current !== generation || !element.isConnected || !element.open) return;
+        panel ??= new ResourcePanel(options);
+        panel.open(open);
+    });
+    element.addEventListener('toggle', () => { if (!element.open) close(); });
+    body.append(note, open);
+    element.append(summary, body);
+    return { element, close };
 }
 
 function createPageSizeRow(title, description, control) {
@@ -202,7 +227,7 @@ function createChatDisplayPage(settings, onSettingChange, worldInfoControl) {
 }
 
 export class SettingsPanel {
-    constructor({ settings, onSettingChange, onPerformanceChange, onRerender, onRepair, onCopyDiagnostics, performanceDiagnostics, getStatus, worldInfoPageSize = new WorldInfoPageSize() }) {
+    constructor({ settings, onSettingChange, onPerformanceChange, onRerender, onRepair, onCopyDiagnostics, performanceDiagnostics, getStatus, resourceOptions, worldInfoPageSize = new WorldInfoPageSize() }) {
         this.settings = settings;
         this.onSettingChange = onSettingChange;
         this.onPerformanceChange = onPerformanceChange;
@@ -211,6 +236,7 @@ export class SettingsPanel {
         this.onCopyDiagnostics = onCopyDiagnostics;
         this.performanceDiagnostics = performanceDiagnostics;
         this.getStatus = getStatus;
+        this.resourceOptions = resourceOptions;
         this.worldInfoPageSize = worldInfoPageSize;
         this.worldInfoControl = null;
         this.root = null;
@@ -222,6 +248,7 @@ export class SettingsPanel {
     mount() {
         if (this.root?.isConnected) return true;
         if (this.root) this.performanceDiagnostics?.stop();
+        this.resourceEntry?.close();
         const host = document.querySelector('#extensions_settings2');
         if (!host) return false;
         document.getElementById(ROOT_ID)?.remove();
@@ -237,6 +264,7 @@ export class SettingsPanel {
         // SillyTavern toggles the icon in its delegated document click handler.
         title.addEventListener('click', () => {
             if (this.drawerIcon?.classList.contains('down')) void this.refresh({ opening: true });
+            else this.resourceEntry?.close();
         });
         const body = document.createElement('div');
         body.className = 'inline-drawer-content';
@@ -302,12 +330,15 @@ export class SettingsPanel {
             ['chatHistoryBatch', '聊天批量操作', '在聊天记录中多选删除，保护当前聊天'],
             ['autoConnect', '自动连接 API', '进入酒馆或切换密钥后连接一次；手动取消后不自动重试'],
         ]) miniPage.append(createSwitch(key, title, description, this.settings[key], this.onSettingChange));
+        this.resourceEntry = this.resourceOptions ? createResourceEntry(this.resourceOptions) : null;
+        if (this.resourceEntry) miniPage.append(this.resourceEntry.element);
         const pages = [
             { key: 'main', label: '常用', page: mainPage },
             { key: 'chat-display', label: '聊天显示', page: chatDisplayPage },
             { key: 'mini-features', label: '小功能', page: miniPage },
         ];
-        content.append(status, createTabs(pages), mainPage, chatDisplayPage, miniPage);
+        const tabs = createTabs(pages, key => { if (key !== 'mini-features') this.resourceEntry?.close(); });
+        content.append(status, tabs, mainPage, chatDisplayPage, miniPage);
         body.append(content);
         header.append(title, body);
         root.append(header);
@@ -341,6 +372,8 @@ export class SettingsPanel {
     }
 
     remove() {
+        this.resourceEntry?.close();
+        this.resourceEntry = null;
         this.performanceDiagnostics?.stop();
         this.worldInfoControl?.dispose();
         this.worldInfoControl = null;

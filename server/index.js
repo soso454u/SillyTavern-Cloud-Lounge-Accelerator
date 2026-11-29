@@ -7,6 +7,8 @@ import { access, readFile } from 'node:fs/promises';
 const workerSource = createServiceWorkerSource();
 const configPath = resolveConfigPath();
 let configWriteQueue = Promise.resolve();
+let disposeResources;
+let resources;
 
 function noStore(response) {
     response.set({
@@ -37,6 +39,15 @@ export const info = Object.freeze({
  * @param {import('express').Router} router
  */
 export async function init(router) {
+    // Register the resource routes with the native plugin router, after
+    // SillyTavern's session and CSRF middleware. Registration performs no scans.
+    resources ??= await import('./resource-management.js');
+    disposeResources?.();
+    disposeResources = resources.createResourceRoutes(router, {
+        singleUserAdmin: process.env.CLA_RESOURCE_SINGLE_USER_ADMIN === 'true',
+        externalRoots: resources.parseExternalRoots(process.env.CLA_RESOURCE_EXTERNAL_DIRS),
+    });
+
     router.get('/health', async (request, response) => {
         noStore(response);
         const runtime = await readRuntimeInfo({ configPath, version: ACCELERATOR_VERSION });
@@ -89,5 +100,6 @@ export async function init(router) {
 }
 
 export async function exit() {
-    return Promise.resolve();
+    disposeResources?.();
+    disposeResources = undefined;
 }

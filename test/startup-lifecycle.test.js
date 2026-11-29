@@ -68,6 +68,7 @@ async function fixture(t, previous) {
                     regexRefresh: {async start() { return true; }, stop() {}},
                     streamingRender: {start() {}, stop() {}},
                     cacheController: {async startAfterLogin() {state.cacheStarts++;}, stop() {}},
+                    getResourceOptions() { return {}; },
                 };
             }
             export class SettingsPanel {

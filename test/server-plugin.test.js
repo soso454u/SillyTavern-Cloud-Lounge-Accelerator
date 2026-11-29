@@ -34,7 +34,9 @@ test('registers health and root-scoped worker endpoints', async () => {
     };
     await init(router);
 
-    assert.deepEqual([...routes.keys()], ['/health', '/performance', 'POST /performance', '/service-worker.js']);
+    for (const path of ['/health', '/performance', 'POST /performance', '/service-worker.js', '/resources/access', 'POST /resources/delete']) {
+        assert.equal(typeof routes.get(path), 'function');
+    }
 
     const health = createResponse();
     await routes.get('/health')({}, health);

@@ -1,0 +1,617 @@
+import styles from '../resource.css';
+import { ResourceClient, entryKey } from '../modules/resource-client.js';
+import { inspectResourceCaches, clearResourceCacheSelection } from '../modules/resource-cache.js';
+import { mountResourceDiagnostics } from './resource-diagnostics.js';
+import { button, date, element, number, pairs, size } from './resource-elements.js';
+import { copyDiagnosticText } from '../modules/interaction-diagnostics.js';
+
+const TABS = [['overview', '存储概览'], ['files', '文件管理'], ['cache', '缓存清理'], ['memory', '内存诊断']];
+const CATEGORIES = {
+    cache: '缓存', chats: '聊天', characters: '角色卡', images: '图片', worlds: '世界书', presets: '预设',
+    config: '配置', regex: '正则', vectors: '向量', backups: '备份', plugins: '扩展', other: '其他',
+};
+const RISKS = { safe: '可安全清理', rebuild: '可重建缓存', backup: '用户数据 · 历史备份',
+    'user-image': '用户数据 · 上传图片', user: '用户数据', protected: '受保护', unknown: '未知用途 · 只读' };
+const UNAVAILABLE = '当前环境不支持';
+const CAN_DELETE = new Set(['safe', 'rebuild', 'backup', 'user-image']);
+const CATEGORY_COLORS = ['var(--SmartThemeQuoteColor)', 'var(--SmartThemeEmColor)', 'var(--SmartThemeBodyColor)'];
+
+function select(label, options) {
+    const control = element('select', null, 'text_pole');
+    control.setAttribute('aria-label', label);
+    for (const [value, name] of options) {
+        const option = element('option', name);
+        option.value = value;
+        control.append(option);
+    }
+    return control;
+}
+function check(label, checked = false) {
+    const control = element('input');
+    control.type = 'checkbox';
+    control.setAttribute('aria-label', label);
+    control.checked = checked;
+    return control;
+}
+function toolbar(...controls) {
+    const bar = element('div', null, 'cla-resource-toolbar');
+    bar.append(...controls);
+    return bar;
+}
+function heading(title) { return element('h3', title); }
+function note(text) { return element('p', text, 'cla-resource-note'); }
+
+export class ResourcePanel {
+    constructor(options) {
+        this.options = options;
+        this.client = options.client ?? new ResourceClient(options);
+        this.fileState = { root: 'user', path: '', page: 0, q: '', sort: 'name', direction: 'asc', min: '', category: '' };
+        this.selection = new Map();
+        this.anchors = new Map();
+    }
+
+    open(opener) {
+        if (this.dialog) return;
+        if (typeof HTMLDialogElement === 'undefined' || !HTMLDialogElement.prototype.showModal) throw new Error('当前浏览器不支持资源管理弹窗');
+        this.opener = opener;
+        this.styles = element('style', styles);
+        document.head.append(this.styles);
+        const dialog = this.dialog = element('dialog', null, 'cla-resource-dialog');
+        dialog.setAttribute('aria-label', '存储与资源管理');
+        const top = element('header', null, 'cla-resource-header');
+        this.restore = button('打开面板', () => this.setCompact(false));
+        this.restore.hidden = true;
+        top.append(element('h2', '存储与资源管理'), this.restore, button('关闭', () => this.close()));
+        this.tabs = new Map(TABS.map(([id, label]) => [id, button(label, () => this.choose(id))]));
+        const nav = toolbar(...this.tabs.values());
+        nav.classList.add('cla-resource-tabs', 'cla-tabs');
+        nav.setAttribute('aria-label', '资源管理功能');
+        this.status = element('p', '', 'cla-resource-status');
+        this.status.setAttribute('role', 'status');
+        this.main = element('section', null, 'cla-resource-content');
+        dialog.append(top, nav, this.status, this.main);
+        dialog.addEventListener('close', () => { if (this.dialog === dialog && !dialog.open) this.close(); });
+        document.body.append(dialog);
+        dialog.showModal();
+        const interrupt = () => {
+            if (!this.work) return;
+            this.work.abort();
+            this.work = null;
+            this.report('酒馆开始生成，当前资源管理操作已停止。');
+        };
+        if (this.options.generationStarted) this.options.eventSource?.on(this.options.generationStarted, interrupt);
+        this.removeGenerationListener = () => {
+            if (this.options.generationStarted) this.options.eventSource?.removeListener(this.options.generationStarted, interrupt);
+        };
+        this.choose('overview');
+    }
+
+    setCompact(active) {
+        const dialog = this.dialog;
+        if (!dialog || dialog.classList.contains('cla-resource-compact') === active) return;
+        dialog.close();
+        dialog.classList.toggle('cla-resource-compact', active);
+        this.restore.hidden = !active;
+        if (active) dialog.show();
+        else dialog.showModal();
+    }
+
+    close() {
+        const dialog = this.dialog;
+        if (!dialog) return;
+        this.dialog = null;
+        this.removeGenerationListener?.();
+        this.removeGenerationListener = null;
+        this.stopTab();
+        dialog.close();
+        dialog.remove();
+        this.styles?.remove();
+        this.styles = null;
+        this.opener?.focus({ preventScroll: true });
+        this.opener = this.main = this.status = this.tabs = this.restore = this.fileControls = null;
+        this.renderedFolder = this.pendingAnchor = null;
+        this.selection.clear();
+        this.anchors.clear();
+        this.overview = this.system = null;
+    }
+
+    stopTab() {
+        if (this.tab === 'files' && this.fileRows) this.rememberScroll();
+        this.work?.abort();
+        this.work = null;
+        this.tabController?.abort();
+        this.discardPlan();
+        this.tabCleanup?.();
+        this.tabCleanup = null;
+        this.fileRows = this.fileCrumbs = this.fileCount = this.fileSelected = this.fileActions = this.filePaging = this.fileControls = null;
+        this.renderedFolder = this.pendingAnchor = null;
+    }
+
+    discardPlan() {
+        if (!this.pendingPlan) return;
+        const plan = this.pendingPlan;
+        this.pendingPlan = null;
+        void this.client.request('/preview/cancel', { body: { plan }, keepalive: true }).catch(() => {});
+    }
+
+    choose(id) {
+        if (!this.dialog || this.tab === id && this.tabController && !this.tabController.signal.aborted) return;
+        this.stopTab();
+        this.tabController = new AbortController();
+        this.tab = id;
+        for (const [name, control] of this.tabs) {
+            control.classList.toggle('active', name === id);
+            control.setAttribute('aria-pressed', String(name === id));
+        }
+        this.main.replaceChildren();
+        this.main.scrollTop = 0;
+        this.report('');
+        if (id === 'overview') this.mountOverview();
+        else if (id === 'files') this.mountFiles();
+        else if (id === 'cache') this.mountCache();
+        else this.tabCleanup = mountResourceDiagnostics(this.main, this.options, message => this.report(message), () => this.setCompact(true));
+    }
+
+    report(message) { if (this.status) this.status.textContent = message; }
+
+    async run(operation, { replace = false, writing = false } = {}) {
+        if (!this.dialog || (this.work && (!replace || this.work.writing))) return;
+        this.work?.abort();
+        const controller = this.work = new AbortController();
+        controller.writing = writing;
+        const isCurrent = () => this.work === controller && !controller.signal.aborted;
+        try { await operation(controller.signal, isCurrent); }
+        catch (error) { if (isCurrent()) this.report(error.message || '操作未完成'); }
+        finally { if (this.work === controller) this.work = null; }
+    }
+
+    async getAccess(signal) {
+        const access = await this.client.access(signal);
+        signal.throwIfAborted();
+        if (!access.available) throw new Error('服务器功能需要安装或更新服务端插件。浏览器缓存及内存诊断可继续使用。');
+        this.roots = access.roots;
+        return access;
+    }
+
+    rootName(id) { return this.roots?.find(root => root.id === id)?.label ?? (id === 'data' ? '其余酒馆数据目录' : id); }
+
+    mountOverview() {
+        const output = element('div');
+        const scan = button('扫描存储', () => this.run(async (signal, current) => {
+            this.client.checkIdle();
+            await this.getAccess(signal);
+            this.report('正在扫描文件元数据…');
+            await this.client.scan({ mode: 'overview' }, signal, progress => {
+                if (!current()) return;
+                this.overview = progress;
+                this.lastScanAt = progress.at;
+                this.report(`${progress.done ? '扫描结束' : '扫描中'} · 已检查 ${number(progress.visited)} 项`);
+                if (progress.done) this.renderOverview(output);
+            });
+        }));
+        const stop = button('停止扫描', () => {
+            if (!this.work) return;
+            this.work.abort();
+            this.work = null;
+            if (this.overview && !this.overview.done) this.overview = { ...this.overview, partial: true };
+            this.renderOverview(output);
+            this.report('已停止，已返回的扫描结果已保留。');
+        });
+        const system = button('查看服务器资源', () => this.run(async (signal, current) => {
+            const access = await this.getAccess(signal);
+            if (!access.admin) throw new Error('服务器资源限管理员查看。');
+            this.system = await this.client.request('/system', { signal });
+            if (current()) { this.renderOverview(output); this.report('服务器资源已更新'); }
+        }));
+        this.main.append(toolbar(scan, stop, system), output);
+        this.renderOverview(output);
+    }
+
+    renderOverview(output) {
+        output.replaceChildren();
+        const result = this.overview;
+        if (result) {
+            output.append(heading('目录占用'),
+                note(`扫描时间 ${date(result.at)}${result.partial || !result.done ? ' · 部分结果' : ''} · 跳过 ${number(result.skipped)} 项。容量按普通文件统计。`),
+                pairs(Object.entries(result.totals).map(([id, value]) => [this.rootName(id), `${size(value.size)} 逻辑大小 · ${size(value.allocated)} 分配块`])),
+                pairs([['可安全清理估计', `${number(result.safe.files)} 项 · ${size(result.safe.size)} 逻辑大小`]]));
+            const categories = Object.entries(result.categories).sort(([, a], [, b]) => b.size - a.size);
+            const total = categories.reduce((sum, [, value]) => sum + value.size, 0);
+            const distribution = element('div', null, 'cla-resource-distribution');
+            distribution.setAttribute('aria-label', '文件逻辑大小分布');
+            categories.forEach(([key, value], index) => {
+                if (!value.size) return;
+                const part = element('span');
+                part.style.flexGrow = String(value.size / total);
+                part.style.background = CATEGORY_COLORS[index % CATEGORY_COLORS.length];
+                part.title = `${CATEGORIES[key]} · ${size(value.size)}`;
+                distribution.append(part);
+            });
+            output.append(heading('分类占用'), distribution,
+                pairs(categories.map(([key, value]) => [CATEGORIES[key], `${size(value.size)} · 分配块 ${size(value.allocated)}`])));
+            for (const [title, entries, directories] of [['大文件', result.files, false], ['大目录', result.directories, true]]) {
+                const details = element('details', null, 'cla-advanced');
+                details.append(element('summary', title));
+                const list = element('div', null, 'cla-resource-rank');
+                for (const item of entries) {
+                    const control = button(`${this.rootName(item.root)}/${item.path} · ${size(item.size)}`, () => {
+                        this.fileState = { ...this.fileState, root: item.root,
+                            path: directories ? item.path : item.path.split('/').slice(0, -1).join('/'),
+                            q: directories ? '' : item.path.split('/').at(-1), min: '', category: '', page: 0 };
+                        this.choose('files');
+                    });
+                    list.append(control);
+                }
+                details.append(list);
+                output.append(details);
+            }
+        }
+        if (!result && this.lastScanAt) output.append(note(`上次扫描 ${date(this.lastScanAt)}。点击「扫描存储」更新统计。`));
+        if (this.system) {
+            const { disks, system } = this.system;
+            output.append(heading('服务器可见文件系统'));
+            if (system.container) output.append(note('检测到容器环境。磁盘数据来自容器可见文件系统，系统内存视图与容器限制分别显示。'));
+            for (const disk of disks) {
+                const progress = element('progress');
+                progress.max = disk.total || 1;
+                progress.value = disk.used ?? 0;
+                progress.hidden = disk.total == null;
+                progress.setAttribute('aria-label', disk.label);
+                output.append(pairs([[disk.label, `总计 ${size(disk.total)} · 已用 ${size(disk.used)} · 可用 ${size(disk.available)}${disk.total ? ' · ' + Math.round(disk.used / disk.total * 100) + '%' : ''}`]]), progress);
+            }
+            output.append(heading('服务器与 Node.js 进程'), pairs([
+                ['CPU 核心 / 进程可用并行度', `${number(system.cores)} / ${number(system.availableCores)}`],
+                ['系统负载 1 / 5 / 15 分钟', system.load?.map(value => value.toFixed(2)).join(' / ') ?? UNAVAILABLE],
+                ['物理内存 总计 / 已用 / 可用', [system.memory.total, system.memory.used, system.memory.available].map(size).join(' / ')],
+                ['Swap 已用 / 总计', [system.swap.used, system.swap.total].map(size).join(' / ')],
+                ...(system.container ? [['容器内存 已用 / 限制', [system.cgroup.used, system.cgroup.limit].map(size).join(' / ')]] : []),
+                ['Node.js RSS', size(system.process.rss)],
+                ['Node.js Heap Used / Total', `${size(system.process.heapUsed)} / ${size(system.process.heapTotal)}`],
+                ['Node.js External / ArrayBuffers', `${size(system.process.external)} / ${size(system.process.arrayBuffers)}`],
+                ['服务运行时间', `${number(Math.floor(system.process.uptime / 60))} 分钟`],
+            ]));
+        }
+    }
+
+    mountFiles() {
+        const state = this.fileState;
+        const roots = select('目录范围', []);
+        const query = element('input', null, 'text_pole');
+        query.type = 'search';
+        query.placeholder = '搜索当前目录';
+        query.setAttribute('aria-label', query.placeholder);
+        query.value = state.q;
+        const sort = select('排序', [['name', '名称'], ['size', '大小'], ['time', '修改时间']]);
+        sort.value = state.sort;
+        const order = select('排序方向', [['asc', '升序'], ['desc', '降序']]);
+        order.value = state.direction;
+        const minimum = select('文件大小筛选', [['', '全部大小'], ['10', '> 10 MiB'], ['100', '> 100 MiB'], ['1024', '> 1 GiB']]);
+        minimum.value = state.min;
+        const category = select('文件类型', [['', '全部类型'], ...Object.entries(CATEGORIES)]);
+        category.value = state.category;
+        const reload = () => this.loadFiles(roots);
+        const change = (key, value) => { this.fileState[key] = value; this.fileState.page = 0; void reload(); };
+        let searchTimer;
+        query.addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => change('q', query.value), 220);
+        });
+        this.tabController.signal.addEventListener('abort', () => clearTimeout(searchTimer), { once: true });
+        for (const [control, key] of [[sort, 'sort'], [order, 'direction'], [minimum, 'min'], [category, 'category']]) {
+            control.addEventListener('change', () => change(key, control.value));
+        }
+        roots.addEventListener('change', () => {
+            this.rememberScroll();
+            this.fileState.path = '';
+            this.renderedFolder = null;
+            this.fileRows.replaceChildren();
+            change('root', roots.value);
+        });
+        this.fileCrumbs = toolbar();
+        this.fileCrumbs.classList.add('cla-resource-crumbs');
+        this.fileCount = element('p', '', 'cla-resource-note');
+        this.fileSelected = element('p', '', 'cla-resource-note');
+        this.fileRows = element('div', null, 'cla-resource-file-list');
+        this.fileActions = toolbar();
+        this.filePaging = toolbar();
+        this.main.append(toolbar(roots, query, sort, order, minimum, category, button('刷新', reload)),
+            this.fileCrumbs, this.fileCount, this.fileActions, this.fileSelected, this.fileRows, this.filePaging);
+        this.fileControls = { roots, query };
+        void reload();
+    }
+
+    rememberScroll() {
+        const key = this.renderedFolder;
+        if (!key || !this.main) return;
+        const scroller = this.main;
+        this.anchors.set(key, this.pendingAnchor ?? this.captureAnchor(scroller));
+        if (this.anchors.size > 32) this.anchors.delete(this.anchors.keys().next().value);
+    }
+
+    captureAnchor(scroller) {
+        const top = scroller.getBoundingClientRect().top;
+        const row = Array.from(this.fileRows.children).find(item => item.getBoundingClientRect().bottom >= top);
+        return { scroll: scroller.scrollTop, key: row?.dataset.path, offset: row?.getBoundingClientRect().top - top };
+    }
+
+    showFolder(path, root = this.fileState.root) {
+        this.rememberScroll();
+        this.pendingAnchor = null;
+        this.fileState.root = root;
+        this.fileState.path = path;
+        this.fileState.page = 0;
+        this.fileState.q = '';
+        this.fileControls.query.value = '';
+        void this.loadFiles(this.fileControls.roots);
+    }
+
+    loadFiles(roots) {
+        return this.run(async (signal, current) => {
+            this.client.checkIdle();
+            const access = await this.getAccess(signal);
+            if (!current()) return;
+            const state = this.fileState;
+            if (!access.roots.some(root => root.id === state.root)) Object.assign(state, { root: 'user', path: '', page: 0 });
+            if (!roots.options.length) {
+                for (const root of access.roots) {
+                    const option = element('option', root.label);
+                    option.value = root.id;
+                    roots.append(option);
+                }
+            }
+            roots.value = state.root;
+            this.report('正在读取目录…');
+            const folderKey = entryKey(state);
+            const result = await this.client.request('/list', { query: state, signal });
+            if (!current()) return;
+            this.rememberScroll();
+            state.page = result.page;
+            this.renderFileRows(result, folderKey);
+            this.report('');
+        }, { replace: true });
+    }
+
+    renderFileRows(result, folderKey) {
+        const state = this.fileState;
+        const parts = state.path.split('/').filter(Boolean);
+        this.fileCrumbs.replaceChildren(button(this.rootName(state.root), () => this.showFolder('')));
+        for (const [index, part] of parts.entries()) this.fileCrumbs.append(element('span', '/'), button(part, () => this.showFolder(parts.slice(0, index + 1).join('/'))));
+        if (parts.length) this.fileCrumbs.append(button('上一级', () => this.showFolder(parts.slice(0, -1).join('/'))));
+        this.fileCount.textContent = `${number(result.files)} 个文件 · ${number(result.folders)} 个子目录 · 匹配 ${number(result.total)} 项${result.partial ? ' · 部分结果' : ''}`;
+        const showSelection = this.updateFileSelection.bind(this);
+        const refreshChecks = () => {
+            for (const row of this.fileRows.children) if (row.dataset.path) {
+                row.firstElementChild.checked = this.selection.has(entryKey({ root: state.root, path: row.dataset.path }));
+            }
+            showSelection();
+        };
+        const pageSelection = () => {
+            for (const item of result.rows) {
+                if (CAN_DELETE.has(item.risk) && this.selection.size < 200) this.selection.set(entryKey(item), item);
+            }
+            refreshChecks();
+        };
+        this.fileActions.replaceChildren(button('全选本页可删除文件', pageSelection),
+            button('取消选择', () => { this.selection.clear(); refreshChecks(); }),
+            button('预览删除所选', () => this.previewSelection()),
+            ...(parts.length && ['user', 'character-cache'].includes(state.root) ? [button('预览目录内缓存清理', () => {
+                const options = { mode: 'deep', root: state.root, path: state.path };
+                void this.scanCleanup(options, this.fileRows, () => this.loadFiles(this.fileControls.roots));
+            })] : []));
+        const fragment = document.createDocumentFragment();
+        for (const item of result.rows) {
+            const row = element('article', null, 'cla-resource-file');
+            row.dataset.path = item.path;
+            const selector = check('选择 ' + item.name, this.selection.has(entryKey(item)));
+            selector.disabled = !CAN_DELETE.has(item.risk);
+            selector.addEventListener('change', () => {
+                if (selector.checked && this.selection.size >= 200) {
+                    selector.checked = false;
+                    this.report('每次最多选择 200 个文件。');
+                    return;
+                }
+                if (selector.checked) this.selection.set(entryKey(item), item);
+                else this.selection.delete(entryKey(item));
+                showSelection();
+            });
+            const name = item.directory ? button(item.name, () => this.showFolder(item.path, item.root)) : element('strong', item.name);
+            const data = element('div', null, 'cla-resource-file-meta');
+            data.append(name, element('small', `${item.directory ? '文件夹' : size(item.size)} · ${CATEGORIES[item.category]} · ${RISKS[item.risk]}`),
+                element('small', date(item.modified)));
+            const copy = button('复制路径', () => {
+                void copyDiagnosticText(`${this.rootName(item.root)}/${item.path}`).then(() => this.report('相对路径已复制'), error => this.report(error.message));
+            });
+            row.append(selector, data, copy);
+            fragment.append(row);
+        }
+        if (!result.rows.length) fragment.append(note('没有符合条件的文件或文件夹。'));
+        this.fileRows.replaceChildren(fragment);
+        this.renderedFolder = folderKey;
+        const anchor = this.pendingAnchor ?? this.anchors.get(folderKey);
+        this.pendingAnchor = null;
+        if (anchor) {
+            const row = [...this.fileRows.children].find(item => item.dataset.path === anchor.key);
+            this.main.scrollTop = row ? this.main.scrollTop + row.getBoundingClientRect().top - this.main.getBoundingClientRect().top - anchor.offset : anchor.scroll;
+        } else this.main.scrollTop = 0;
+        const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
+        const page = delta => {
+            this.anchors.delete(folderKey);
+            this.renderedFolder = null;
+            this.fileState.page = result.page + delta;
+            void this.loadFiles(this.fileControls.roots);
+        };
+        const previous = button('上一页', () => page(-1));
+        previous.disabled = result.page <= 0;
+        const next = button('下一页', () => page(1));
+        next.disabled = result.page + 1 >= pages;
+        this.filePaging.replaceChildren(previous, element('span', `${result.page + 1} / ${pages}`), next);
+        this.updateFileSelection();
+    }
+
+    updateFileSelection() {
+        if (!this.fileSelected) return;
+        const entries = [...this.selection.values()];
+        this.fileSelected.textContent = `已选 ${entries.length} 项 · 预计释放 ${size(entries.reduce((sum, item) => sum + (item.allocated ?? item.size), 0))}`;
+    }
+
+    previewSelection() {
+        return this.run(async (signal, current) => {
+            this.client.checkIdle();
+            if (!this.selection.size) throw new Error('请选择允许删除的文件。');
+            const data = await this.client.request('/preview', { body: { entries: [...this.selection.values()].map(({ root, path, stamp }) => ({ root, path, stamp })) }, signal });
+            if (current()) this.showServerConfirmation(data, this.fileRows, () => this.loadFiles(this.fileControls.roots), true);
+        });
+    }
+
+    scanCleanup(options, target, refresh) {
+        return this.run(async (signal, current) => {
+            this.client.checkIdle();
+            await this.getAccess(signal);
+            this.report('正在扫描可清理缓存…');
+            const response = await this.client.scan(options, signal, progress => {
+                if (current()) this.report(`已检查 ${number(progress.visited)} 项${progress.partial ? ' · 部分结果' : ''}`);
+            });
+            if (current()) {
+                this.showServerConfirmation(response, target, refresh, false);
+                if (!response.plan && response.progress.partial) this.report('本批扫描未发现可清理文件，结果为部分扫描。');
+            }
+        });
+    }
+
+    showServerConfirmation(data, target, refresh, manual) {
+        if (!data.plan || !data.entries.length) {
+            this.report('本次扫描未发现符合条件的文件。');
+            return;
+        }
+        this.discardPlan();
+        this.pendingPlan = data.plan;
+        const box = element('section', null, 'cla-resource-confirm');
+        this.main.querySelector('.cla-resource-confirm')?.remove();
+        const title = heading('确认删除所选文件');
+        const totals = note('');
+        const verify = check('确认永久删除所选用户数据');
+        const verifyLabel = element('label', ' 我确认永久删除所选用户数据');
+        verifyLabel.prepend(verify);
+        const selected = new Map();
+        const list = element('div', null, 'cla-resource-confirm-list');
+        for (const item of data.entries) {
+            const control = check(`删除 ${item.name}`, true);
+            const label = element('label');
+            label.append(control, element('span', `${this.rootName(item.root)}/${item.path} · ${size(item.size)} · ${RISKS[item.risk]}`));
+            list.append(label);
+            selected.set(entryKey(item), { item, control });
+            control.addEventListener('change', update);
+        }
+        const files = () => [...selected.values()].filter(({ control }) => control.checked).map(({ item }) => item);
+        const deleteButton = button('确认删除', () => this.run(async (signal, current) => {
+            this.client.checkIdle();
+            deleteButton.disabled = true;
+            try {
+                const result = await this.client.request('/delete', { body: { plan: data.plan, entries: files().map(entryKey), confirmUserData: verify.checked }, signal });
+                if (!current()) return;
+                this.pendingPlan = null;
+                box.remove();
+                this.overview = null;
+                if (manual || this.tab === 'files') this.selection.clear();
+                if (this.tab === 'files') {
+                    this.pendingAnchor = this.captureAnchor(this.main);
+                    const tab = this.tabController;
+                    this.work = null;
+                    await refresh();
+                    if (this.tabController !== tab || !this.dialog) return;
+                }
+                if (this.tabController && !signal.aborted) this.renderResults(result, false);
+            } finally { update(); }
+        }, { writing: true }));
+        function update() {
+            const entries = files();
+            const userData = entries.some(item => item.risk === 'backup' || item.risk === 'user-image');
+            verifyLabel.hidden = !userData;
+            deleteButton.disabled = !entries.length || userData && !verify.checked;
+            const allocated = entries.every(item => item.allocated != null) ? entries.reduce((sum, item) => sum + item.allocated, 0) : null;
+            totals.textContent = `选中 ${entries.length} 项 · 逻辑大小 ${size(entries.reduce((sum, item) => sum + item.size, 0))} · 分配块 ${size(allocated)}`;
+        }
+        verify.addEventListener('change', update);
+        box.append(title, note('失效缩略图的原图已不存在。可重建缓存下次访问可能重新生成。历史备份及上传图片无法自动恢复，旧聊天中的图片引用可能失效。'),
+            list, totals, verifyLabel, toolbar(deleteButton, button('取消', () => { box.remove(); this.discardPlan(); this.report('已取消删除'); })));
+        update();
+        target.before(box);
+        this.report(data.progress?.partial ? '部分扫描结果。请核对本批文件。' : '请核对所选文件及影响。');
+    }
+
+    renderResults(result, browser, target = this.main) {
+        this.report(`删除成功 ${result.success} · 失败 ${result.failed} · 跳过 ${result.skipped} · ${browser ? '已知响应长度' : '已删除逻辑大小'} ${size(result.size)}`);
+        const panel = element('div', null, 'cla-resource-clean-results');
+        if (result.allocated !== undefined) panel.append(note(`已删除文件的分配块 ${size(result.allocated)}。`));
+        for (const item of result.issues) panel.append(note(`${item.path} · ${item.reason}`));
+        this.main.querySelector('.cla-resource-clean-results')?.remove();
+        target.append(panel);
+    }
+
+    mountCache() {
+        const browser = element('div', null, 'cla-resource-cache');
+        const server = element('div');
+        const inspect = () => this.run(async (signal, current) => {
+            this.client.checkIdle();
+            this.report('正在读取浏览器缓存元数据…');
+            const data = await inspectResourceCaches(this.options.cacheController, signal);
+            if (current()) { this.renderBrowserCache(browser, data); this.report('浏览器存储信息已更新'); }
+        });
+        const cancel = button('取消当前操作', () => {
+            if (!this.work) return;
+            this.work.abort();
+            this.work = null;
+            this.report('已停止处理。已删除的项目会反映在下次读取中。');
+        });
+        browser.append(button('读取浏览器缓存', inspect));
+        server.append(toolbar(button('一键安全清理预览', () => this.scanCleanup({ mode: 'safe' }, server, null)),
+            button('深度缓存清理预览', () => this.scanCleanup({ mode: 'deep' }, server, null))));
+        const browserSection = element('section');
+        const serverSection = element('section');
+        browserSection.append(heading('浏览器缓存'), note('HTTP 磁盘缓存由浏览器管理。站点存储估计包含该站点的其他数据。'), browser);
+        serverSection.append(heading('服务器缓存'), note('安全清理仅预览失效缩略图。深度清理可选择重建缓存。实际删除前都会显示候选项目。'), server);
+        this.main.append(cancel, browserSection, serverSection);
+    }
+
+    renderBrowserCache(target, data) {
+        const inspect = () => this.run(async (signal, current) => {
+            this.client.checkIdle();
+            const fresh = await inspectResourceCaches(this.options.cacheController, signal);
+            if (current()) this.renderBrowserCache(target, fresh);
+        });
+        target.replaceChildren(toolbar(button('刷新浏览器缓存', inspect)),
+            pairs([['站点使用量估计', size(data.estimate?.usage)], ['站点配额估计', size(data.estimate?.quota)]]));
+        if (!data.supported) { target.append(note('当前环境无法读取 Cache Storage。')); return; }
+        if (!data.groups.length) { target.append(note('加速器暂无静态资源缓存。')); return; }
+        if (data.partial) target.append(note('达到读取上限，显示部分结果。'));
+        const rows = element('div', null, 'cla-resource-confirm-list');
+        const choices = data.groups.map(group => {
+            const label = element('label');
+            const control = check(`${group.version} ${group.type}`);
+            label.append(control, element('span', `${group.version} · ${group.current ? '当前版本' : group.obsolete ? '失效版本' : '使用中版本'} · ${group.type} · ${group.count} 项 · ${group.sized ? size(group.size) + '（' + group.sized + ' 项有容量）' : '容量未知'}`));
+            rows.append(label);
+            return { group, control };
+        });
+        const clear = obsoleteOnly => {
+            const groups = obsoleteOnly ? data.groups.filter(group => group.obsolete) : choices.filter(item => item.control.checked).map(item => item.group);
+            if (!groups.length) { this.report('没有符合条件的缓存。'); return; }
+            target.querySelector('.cla-resource-confirm')?.remove();
+            const box = element('section', null, 'cla-resource-confirm');
+            const count = groups.reduce((sum, item) => sum + item.count, 0);
+            const known = groups.reduce((sum, item) => sum + item.size, 0);
+            box.append(heading('确认清理浏览器缓存'),
+                note(`${count} 项 · 已知响应长度 ${size(known)}。仍在使用的静态资源会在后续访问时重新下载。`),
+                toolbar(button('确认清理', () => this.run(async (signal, current) => {
+                    this.client.checkIdle();
+                    const result = await clearResourceCacheSelection(this.options.cacheController, groups, signal, { obsoleteOnly });
+                    if (!current()) return;
+                    const fresh = await inspectResourceCaches(this.options.cacheController, signal);
+                    if (!current()) return;
+                    this.renderBrowserCache(target, fresh);
+                    this.renderResults(result, true, target);
+                }, { writing: true })), button('取消', () => box.remove())));
+            target.append(box);
+        };
+        target.append(rows, toolbar(button('清理选中缓存', () => clear(false)), button('清理失效版本', () => clear(true))));
+    }
+}
