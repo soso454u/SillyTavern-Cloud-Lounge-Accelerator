@@ -8,15 +8,15 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const prefix='/scripts/extensions/third-party/cla/';
 const assets=new Map(await Promise.all([
-    'modules/chat-optimizer.js','modules/interaction-diagnostics.js','modules/interaction-recovery-guard.js','client-core.js','utils/scheduler.js',
+    'modules/chat-optimizer.js','modules/chat-generation-code.js','modules/interaction-diagnostics.js','modules/interaction-recovery-guard.js','client-core.js','utils/scheduler.js',
 ].map(async file=>[prefix+file,await readFile(new URL('../'+file,import.meta.url),'utf8')])));
 assets.set('/scripts/power-user.js','export const power_user={chat_truncation:100};');
 assets.set('/lib.js',`export const hljs={highlightElement(code){window.highlights++;code.innerHTML='<span class="hljs-keyword">'+code.textContent+'</span>';code.dataset.highlighted='yes';}};`);
 assets.set('/script.js',`
     export const callbacks=new Map();
     export const eventSource={on(n,fn){callbacks.set(n,[...(callbacks.get(n)||[]),fn]);},removeListener(n,fn){callbacks.set(n,(callbacks.get(n)||[]).filter(x=>x!==fn));}};
-    export const event_types={GENERATION_STARTED:'start',GENERATION_ENDED:'end'};
-    export function emit(n){for(const fn of callbacks.get(n)||[])fn();}
+    export const event_types={GENERATE_AFTER_DATA:'data',GENERATION_ENDED:'end'};
+    export function emit(n,...args){for(const fn of callbacks.get(n)||[])fn(...args);}
     export function addCopyToCodeBlocks(root){window.copyScopes.push(root.localName);for(const code of root.querySelectorAll('pre code'))window.addButton(code);}
 `);
 const html=`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -24,6 +24,7 @@ const html=`<!doctype html><meta name="viewport" content="width=device-width,ini
 <div id="chat"></div><textarea id="send_textarea"></textarea><button id="other">Other</button>
 <script type="module">
 import {ChatOptimizer} from '${prefix}modules/chat-optimizer.js';
+import {ChatGenerationCode} from '${prefix}modules/chat-generation-code.js';
 import {InteractionDiagnostics} from '${prefix}modules/interaction-diagnostics.js';
 import {InteractionRecoveryGuard} from '${prefix}modules/interaction-recovery-guard.js';
 import {FrameScheduler} from '${prefix}utils/scheduler.js';
@@ -37,7 +38,7 @@ window.scheduler=new FrameScheduler();
 window.optimizer=new ChatOptimizer({eventSource,eventTypes:event_types,chat:[{mes:'text'}],isGenerating:()=>generating,getCurrentChatId:()=>null,scheduler});
 window.diagnostics=new InteractionDiagnostics();diagnostics.start();
 window.guard=new InteractionRecoveryGuard();guard.start();
-await optimizer.start();window.ready=true;
+await optimizer.start();optimizer.generationCode=new ChatGenerationCode(optimizer);optimizer.startCodeObservation();window.ready=true;
 </script>`;
 const server=createServer((req,res)=>{res.setHeader('Content-Type',assets.has(req.url)?'text/javascript':'text/html');res.end(assets.get(req.url)||html);});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -74,16 +75,27 @@ try{
         assert.equal(await page.evaluate(()=>getSelection().toString()===selected),true,'selection remains intact');
         await page.evaluate(()=>getSelection().removeAllRanges());
         await page.waitForFunction(()=>late.dataset.claHighlighted==='1');
+        assert.equal(await page.evaluate(()=>{emit('data',{},true);return optimizer.generationCode.paused;}),false,'dry run keeps the chat observer connected');
         await page.evaluate(async()=>{
             window.popupScans=0;const old=guard.scheduleScan.bind(guard);guard.scheduleScan=()=>{popupScans++;old();};
             window.codeScans=0;const scan=optimizer.observeCodeBlocks.bind(optimizer);optimizer.observeCodeBlocks=deadline=>{codeScans++;scan(deadline);};
-            generating=true;emit('start');
+            generating=true;document.body.dataset.generating='true';emit('data',{},false);
             const tail=document.querySelector('.mes:last-child .mes_text');
             for(let i=0;i<25;i++){tail.innerHTML='<p>'+Array.from({length:120},(_,n)=>'<span class="text_segment">'+n+'</span>').join('')+'</p>';await new Promise(requestAnimationFrame);}
         });
         assert.deepEqual(await page.evaluate(()=>({codeScans,popupScans})),{codeScans:0,popupScans:0},'streaming does not trigger plugin code or popup subtree scans');
-        await page.evaluate(()=>{generating=false;emit('end');});
-        await page.waitForFunction(()=>codeScans>0);
+        await page.evaluate(()=>{
+            const tail=document.querySelector('.mes:last-child');
+            const replacement=tail.cloneNode(false);
+            replacement.innerHTML='<pre><code id="replace-tail">const replacement = 1;</code></pre>';
+            const appended=tail.cloneNode(false);appended.setAttribute('mesid',3);
+            appended.innerHTML='<pre><code id="appended-tail">const appended = 1;</code></pre>';
+            tail.replaceWith(replacement,appended);
+            emit('end');
+        });
+        assert.equal(await page.evaluate(()=>optimizer.generationCode.paused),true,'stop signal can precede unlock');
+        await page.evaluate(()=>{generating=false;delete document.body.dataset.generating;});
+        await page.waitForFunction(()=>['replace-tail','appended-tail'].every(id=>document.getElementById(id).dataset.claHighlighted==='1'));
         await page.evaluate(()=>{
             const chat=document.querySelector('#chat');
             const old=document.createElement('div');old.className='mes';

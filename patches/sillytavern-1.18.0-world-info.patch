@@ -9,7 +9,38 @@
  import { extension_settings, getContext } from './extensions.js';
  import { NOTE_MODULE_NAME, metadata_keys, shouldWIAddPrompt } from './authors-note.js';
  import { isMobile } from './RossAscends-mods.js';
-@@ -2009,6 +2009,8 @@
+@@ -232,6 +232,9 @@
+      */
+     #startDepth = 0;
+
++    /** @type {Map<string, RegExp|null>} Compiled keys for this scan only. */
++    #keyRegexes = new Map();
++
+     /**
+      * Initialize the buffer with the given messages.
+      * @param {string[]} messages Array of messages to add to the buffer
+@@ -336,9 +339,17 @@
+      */
+     matchKeys(haystack, needle, entry) {
+         // If the needle is a regex, we do regex pattern matching and override all the other options
+-        const keyRegex = parseRegexFromString(needle);
+-        if (keyRegex) {
+-            return keyRegex.test(haystack);
++        if (needle.startsWith('/')) {
++            let keyRegex = this.#keyRegexes.get(needle);
++            if (keyRegex === undefined) {
++                keyRegex = parseRegexFromString(needle);
++                if (this.#keyRegexes.size < 1024 && needle.length <= 512) this.#keyRegexes.set(needle, keyRegex);
++            }
++            if (keyRegex) {
++                // The native path creates a fresh RegExp for each match.
++                if (keyRegex.global || keyRegex.sticky) keyRegex.lastIndex = 0;
++                return keyRegex.test(haystack);
++            }
+         }
+
+         // Otherwise we do normal matching of plaintext with the chosen entry settings
+@@ -2009,6 +2020,8 @@
  }
 
 
@@ -18,7 +49,7 @@
  /**
   * Loads the given world into the World Editor.
   *
-@@ -2021,8 +2023,9 @@
+@@ -2021,8 +2034,9 @@
          return;
      }
 
@@ -29,7 +60,7 @@
  }
 
  /**
-@@ -2084,6 +2087,7 @@
+@@ -2084,6 +2098,7 @@
  }
 
  async function hideWorldEditor() {
@@ -37,7 +68,7 @@
      await displayWorldEntries(null, null);
  }
 
-@@ -2213,105 +2217,66 @@
+@@ -2213,105 +2228,67 @@
      toastr.info('Create or import a new World Info file first.', 'World Info is not set', { timeOut: 10000, preventDuplicates: true });
  }
 
@@ -130,6 +161,7 @@
 -                console.debug('Select2 destroy failed:', e);
 -            }
 +function clearEntryList($list) {
++    if (!$list[0]?.firstElementChild) return;
 +    // jQuery's empty runs widget remove hooks, including autocomplete cleanup.
 +    // Destroy Select2 first because it also owns dropdowns outside this list.
 +    $list.find('.inline-drawer-content:animated').stop(true);
@@ -190,7 +222,7 @@
      worldEntriesList.show();
 
      if (!data || !('entries' in data)) {
-@@ -2320,8 +2285,10 @@
+@@ -2320,8 +2297,10 @@
          $('#world_popup_export').off('click').on('click', nullWorldInfo);
          $('#world_popup_delete').off('click').on('click', nullWorldInfo);
          $('#world_duplicate').off('click').on('click', nullWorldInfo);
@@ -202,7 +234,7 @@
          return;
      }
 
-@@ -2355,7 +2322,7 @@
+@@ -2355,7 +2334,7 @@
      // Before printing the WI, we check if we should enable/disable search sorting
      verifyWorldInfoSearchSortRule();
 
@@ -211,7 +243,7 @@
          // Convert the data.entries object into an array
          let entriesArray = Object.keys(data.entries).map(uid => {
              const entry = data.entries[uid];
-@@ -2371,12 +2338,13 @@
+@@ -2371,12 +2350,13 @@
          entriesArray = worldInfoFilter.applyFilters(entriesArray);
          entriesArray = sortWorldInfoEntries(entriesArray);
 
@@ -230,7 +262,7 @@
          return entriesArray;
      }
 
-@@ -2385,18 +2353,19 @@
+@@ -2385,18 +2365,19 @@
      let startPage = 1;
 
      if (navigation === navigation_option.previous) {
@@ -257,7 +289,7 @@
          pageSize: Number(accountStorage.getItem(storageKey)) || perPageDefault,
          sizeChangerOptions: [10, 25, 50, 100, 500, 1000],
          showSizeChanger: true,
-@@ -2409,15 +2378,20 @@
+@@ -2409,15 +2390,20 @@
          formatNavigator: PAGINATION_TEMPLATE,
          showNavigator: true,
          callback: async function (/** @type {object[]} */ page) {
@@ -278,7 +310,7 @@
                          if (block) {
                              blocks.push(block);
                          }
-@@ -2433,8 +2407,27 @@
+@@ -2433,8 +2419,27 @@
                      });
                  }
 
@@ -308,7 +340,7 @@
              } catch (error) {
                  console.error('Error while rendering WI entries:', error);
              }
-@@ -2442,31 +2435,8 @@
+@@ -2442,31 +2447,8 @@
          afterSizeSelectorChange: function (e) {
              accountStorage.setItem(storageKey, e.target.value);
          },
@@ -340,7 +372,7 @@
      $('#world_popup_new').off('click').on('click', () => {
          const entry = createWorldInfoEntry(name, data);
          if (entry) updateEditor(entry.uid);
-@@ -2476,7 +2446,7 @@
+@@ -2476,7 +2458,7 @@
          await renameWorldInfo(name, data);
      });
 
@@ -349,7 +381,7 @@
          let counter = 0;
          for (const entry of Object.values(data.entries)) {
              if (!entry.comment && Array.isArray(entry.key) && entry.key.length > 0) {
-@@ -2493,7 +2463,7 @@
+@@ -2493,7 +2475,7 @@
          }
      });
 
@@ -358,7 +390,7 @@
          const entryCount = Object.keys(data.entries).length;
          const moreThan100 = entryCount > 100;
 
-@@ -2567,12 +2537,6 @@
+@@ -2567,12 +2549,6 @@
          }
      });
 
@@ -371,7 +403,7 @@
      worldEntriesList.sortable({
          items: '.world_entry',
          delay: getSortableDelay(),
-@@ -2594,8 +2558,6 @@
+@@ -2594,8 +2570,6 @@
                  item.displayIndex = minDisplayIndex + index;
                  setWIOriginalDataValue(data, uid, 'extensions.display_index', item.displayIndex);
              });
@@ -380,7 +412,7 @@
 
              await saveWorldInfo(name, data);
          },
-@@ -2866,9 +2828,9 @@
+@@ -2866,9 +2840,9 @@
 
      function templateStyling(item, { searchStyle = false } = {}) {
          const content = $('<span>').addClass('item').text(item.text).attr('title', `${item.text}\n\nClick to edit`);
@@ -393,7 +425,7 @@
              content.addClass('regex_item').prepend($('<span>').addClass('regex_icon').text('•*').attr('title', 'Regex'));
          }
          if (searchStyle && item.count) {
-@@ -2882,7 +2844,23 @@
+@@ -2882,7 +2856,23 @@
      if (isFancyInput) {
          select2ModifyOptions(input, entry[entryPropName], { select: true, changeEventArgs: { skipReset: true, noSave: true } });
          input.select2({
@@ -418,7 +450,7 @@
              tags: true,
              tokenSeparators: [','],
              // @ts-ignore
-@@ -3447,31 +3425,30 @@
+@@ -3447,31 +3437,30 @@
          await moveWorldInfoEntry(sourceWorld, selectedValue, sourceUid, { deleteOriginal });
      });
 
@@ -465,7 +497,7 @@
      function addEditorDrawerContent() {
          const editTemplate = WI_ENTRY_EDIT_TEMPLATE.clone();
 
-@@ -3489,8 +3466,7 @@
+@@ -3489,8 +3478,7 @@
              power_user.wi_key_input_plaintext = !power_user.wi_key_input_plaintext;
              saveSettingsDebounced();
              const uid = ($(this).parents('.world_entry')).data('uid');
@@ -475,7 +507,7 @@
          }).each((_, icon) => {
              $(icon).attr('title', $(icon).data(power_user.wi_key_input_plaintext ? 'tooltip-on' : 'tooltip-off'));
              $(icon).text($(icon).data(power_user.wi_key_input_plaintext ? 'icon-on' : 'icon-off'));
-@@ -3588,9 +3564,11 @@
+@@ -3588,9 +3576,11 @@
          // Content
          const counter = editTemplate.find('.world_entry_form_token_counter');
          const countTokensDebounced = debounce(async function (counter, value) {
@@ -489,7 +521,7 @@
          const contentInputId = `world_entry_content_${entry.uid}`;
          const contentInput = editTemplate.find('textarea[name="content"]');
          contentInput.data('uid', entry.uid);
-@@ -3618,7 +3596,7 @@
+@@ -3618,7 +3608,7 @@
              !noSave && await saveWorldInfo(name, data);
          });
          outletNameInput.val(entry.outletName ?? '').trigger('input', { noSave: true });
@@ -498,7 +530,7 @@
 
          // Scan depth
          const scanDepthInput = editTemplate.find('input[name="scanDepth"]');
-@@ -3654,7 +3632,7 @@
+@@ -3654,7 +3644,7 @@
              !noSave && await saveWorldInfo(name, data);
          });
          groupInput.val(entry.group ?? '').trigger('input', { noSave: true });
@@ -507,7 +539,7 @@
 
          // Inclusion priority
          const groupOverrideInput = editTemplate.find('input[name="groupOverride"]');
-@@ -3744,7 +3722,7 @@
+@@ -3744,7 +3734,7 @@
              !noSave && await saveWorldInfo(name, data);
          });
          automationIdInput.val(entry.automationId ?? '').trigger('input', { noSave: true });
@@ -516,7 +548,7 @@
 
          // Generation Type Triggers
          const generationTypeTriggers = editTemplate.find('select[name="triggers"]');
-@@ -3910,22 +3888,22 @@
+@@ -3910,22 +3900,22 @@
          }
      };
 
@@ -555,7 +587,7 @@
      });
  }
 
-@@ -6092,6 +6070,7 @@
+@@ -6092,6 +6082,7 @@
      });
 
      $('#world_editor_select').on('change', async () => {
@@ -563,7 +595,7 @@
          $('#world_info_search').val('');
          worldInfoFilter.setFilterData(FILTER_TYPES.WORLD_INFO_SEARCH, '', true);
          const selectedIndex = String($('#world_editor_select').find(':selected').val());
-@@ -6278,12 +6257,6 @@
+@@ -6278,12 +6269,6 @@
      }
 
      $('#WorldInfo').on('scroll', () => {

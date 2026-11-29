@@ -28,7 +28,7 @@ test('keeps every published version source in sync', async () => {
         import('../manifest.json', { with: { type: 'json' } }),
         import('../package.json', { with: { type: 'json' } }),
     ]);
-    assert.equal(CLIENT_VERSION, '2.2.10');
+    assert.equal(CLIENT_VERSION, '2.2.11');
     assert.equal(manifest.version, CLIENT_VERSION);
     assert.equal(packageJson.version, CLIENT_VERSION);
     assert.equal(ACCELERATOR_VERSION, CLIENT_VERSION);
@@ -137,8 +137,9 @@ test('removes the public safe-mode navigation entry and global takeover wording'
 });
 
 test('pauses chat scanning during generation and leaves native sortable ownership untouched', async () => {
-    const [chatSource, interactionSource, promptToggleSource, regexRefreshSource, regexUiSource, styles] = await Promise.all([
+    const [chatSource, generationSource, interactionSource, promptToggleSource, regexRefreshSource, regexUiSource, styles] = await Promise.all([
         readFile(new URL('../modules/chat-optimizer.js', import.meta.url), 'utf8'),
+        readFile(new URL('../modules/chat-generation-code.js', import.meta.url), 'utf8'),
         readFile(new URL('../modules/interaction-optimizer.js', import.meta.url), 'utf8'),
         readFile(new URL('../adapters/prompt-toggle.js', import.meta.url), 'utf8'),
         readFile(new URL('../modules/regex-refresh.js', import.meta.url), 'utf8'),
@@ -151,9 +152,9 @@ test('pauses chat scanning during generation and leaves native sortable ownershi
     assert.match(chatSource, /restoreHistoryAnchor/);
     assert.match(chatSource, /settleInitialBottom/);
     assert.match(chatSource, /scrollToBottom/);
-    assert.match(chatSource, /GENERATION_STARTED/);
-    assert.match(chatSource, /GENERATION_STOPPED/);
-    assert.match(chatSource, /GENERATION_ENDED/);
+    assert.match(generationSource, /GENERATE_AFTER_DATA/);
+    assert.match(generationSource, /GENERATION_STOPPED/);
+    assert.match(generationSource, /GENERATION_ENDED/);
     assert.match(chatSource, /if \(this\.isGenerating\?\.\(\)\) return/);
     assert.doesNotMatch(interactionSource, /SortableBridge|PointerDragEngine|PresetPanelAdapter|DrawerAnimationAdapter/);
     assert.doesNotMatch(interactionSource, /KeyboardOverlayGuard|MobileViewportGuard|visualViewport/);

@@ -1,5 +1,8 @@
 const CAPTURE_MS = 30000;
+const HEAP_SAMPLE_MS = 10000;
 const SAMPLE_LIMIT = 32;
+const GENERATION_LIMIT = 4;
+const STAGE_LIMIT = 24;
 const SCROLL_IDLE_MS = 180;
 const WORLD_LOAD_PATH = '/api/worldinfo/get';
 const ACCELERATOR_PATH = new URL('../', import.meta.url).pathname;
@@ -9,6 +12,7 @@ const KNOWN_SCRIPTS = new Map([
     ['/scripts/utils.js', 'native-utilities'],
     ['/scripts/RossAscends-mods.js', 'native-interface'],
     ['/scripts/openai.js', 'native-presets'],
+    ['/scripts/PromptManager.js', 'native-prompt-manager'],
     ['/scripts/extensions/regex/engine.js', 'native-regex'],
     ['/lib/select2.min.js', 'select2'],
     ['/lib/pagination.js', 'pagination'],
@@ -38,12 +42,60 @@ function summarizeScripts(scripts, origin) {
         longest.sort((a, b) => b.duration - a.duration);
         if (longest.length > 4) longest.pop();
     }
-    return longest.map(script => ({
-        category: scriptCategory(script.sourceURL, origin),
-        durationMs: ms(script.duration),
-        forcedStyleAndLayoutMs: ms(script.forcedStyleAndLayoutDuration),
-    }));
+    return longest.map(script => {
+        const category = scriptCategory(script.sourceURL, origin);
+        const knownSource = category.startsWith('native-') || ['accelerator', 'select2', 'pagination'].includes(category);
+        const functionName = knownSource && safeCodeName(script.sourceFunctionName);
+        const invoker = knownSource && safeCodeName(script.invoker);
+        return {
+            category,
+            ...(functionName ? { functionName } : {}),
+            ...(invoker ? { invoker } : {}),
+            invokerType: safeInvokerType(script.invokerType),
+            ...(knownSource && Number.isSafeInteger(script.sourceCharPosition) && script.sourceCharPosition >= 0
+                ? { sourceOffset: script.sourceCharPosition } : {}),
+            durationMs: ms(script.duration),
+            forcedStyleAndLayoutMs: ms(script.forcedStyleAndLayoutDuration),
+        };
+    });
 }
+
+function safeCodeName(value) {
+    if (typeof value !== 'string' || value.length > 120) return null;
+    return /^[A-Za-z_$][\w$]*(?:[.$][A-Za-z_$][\w$]*)*$/u.test(value) ? value : null;
+}
+
+function safeInvokerType(value) {
+    const allowed = new Set([
+        'user-callback', 'event-listener', 'resolve-promise', 'reject-promise',
+        'classic-script', 'module-script', 'setTimeout', 'setInterval',
+        'requestAnimationFrame', 'requestIdleCallback', 'unknown',
+    ]);
+    return allowed.has(value) ? value : 'other';
+}
+
+function summarizeLongTaskAttribution(entry, origin) {
+    const attribution = [...(entry.attribution || [])].slice(0, 4).map(item => {
+        let containerOrigin = 'unknown';
+        try {
+            if (item.containerSrc) containerOrigin = new URL(item.containerSrc, origin).origin === origin ? 'same-origin' : 'cross-origin';
+        } catch { /* Exclude source strings and retain only the unknown bucket. */ }
+        const type = ['window', 'iframe', 'embed', 'object'].includes(item.containerType) ? item.containerType : 'other';
+        return {
+            containerType: type,
+            containerOrigin,
+            containerIdPresent: Boolean(item.containerId),
+            containerNamePresent: Boolean(item.containerName),
+        };
+    });
+    return attribution;
+}
+
+const GENERATION_PATHS = new Set([
+    '/api/backends/chat-completions/generate', '/api/backends/text-completions/generate',
+    '/api/backends/kobold/generate', '/api/backends/koboldhorde/generate', '/api/novelai/generate',
+]);
+const GENERATION_TYPES = new Set(['normal', 'regenerate', 'continue', 'swipe', 'impersonate']);
 
 const ms = value => Math.round(value);
 function elapsedFrom(timestamp, start) {
@@ -64,10 +116,28 @@ function worldClick(target) {
 }
 
 export class PerformanceDiagnostics {
-    constructor(windowRef = globalThis.window) {
+    constructor(windowRef = globalThis.window, {
+        eventSource = null, eventTypes = null, scheduler = null, getLifecycleDiagnostics = null,
+    } = {}) {
         this.window = windowRef;
         this.document = windowRef?.document;
         this.performance = windowRef?.performance;
+        this.eventSource = eventSource;
+        this.eventTypes = eventTypes;
+        this.scheduler = scheduler;
+        this.getLifecycleDiagnostics = getLifecycleDiagnostics;
+        this.readHeap = () => {
+            try {
+                const memory = this.performance?.memory;
+                if (memory && Number.isFinite(memory.usedJSHeapSize)) return {
+                    support: 'chromium-estimate',
+                    usedBytes: Math.round(memory.usedJSHeapSize),
+                    allocatedBytes: Number.isFinite(memory.totalJSHeapSize) ? Math.round(memory.totalJSHeapSize) : null,
+                    limitBytes: Number.isFinite(memory.jsHeapSizeLimit) ? Math.round(memory.jsHeapSizeLimit) : null,
+                };
+            } catch { /* Browser-specific, on-demand estimates only. */ }
+            return { support: 'unavailable', usedBytes: null };
+        };
         this.session = null;
         this.report = null;
     }
@@ -80,18 +150,78 @@ export class PerformanceDiagnostics {
             start: this.performance.now(), onFinish,
             listeners: [], observers: [], frames: new Set(), interactions: [],
             longtask: [], 'long-animation-frame': [], dropped: {}, supported: [],
-            world: null, scroll: null, scrollTimer: null, timer: null,
+            generationRequests: [], worldRequests: [],
+            world: null, scroll: null, scrollTimer: null, timer: null, heapTimer: null,
+            heapStages: [{ stage: 'start', atMs: 0, ...this.readHeap() }],
+            generations: [], generation: null, regenerateClickAt: null,
         };
         const listen = (element, name, callback) => {
             if (!element) return;
             element.addEventListener(name, callback, { capture: true, passive: true });
             current.listeners.push(() => element.removeEventListener(name, callback, true));
         };
+        const listenEvent = (name, callback) => {
+            const event = this.eventTypes?.[name];
+            if (!event || !this.eventSource?.on) return;
+            this.eventSource.on(event, callback);
+            current.listeners.push(() => this.eventSource.removeListener?.(event, callback));
+        };
         const worldRoot = this.document.getElementById('WI-SP-button');
         const worldPanel = this.document.getElementById('WorldInfo');
         const worldList = this.document.getElementById('world_popup_entries_list');
         const worldSelect = this.document.getElementById('world_editor_select');
         const chat = this.document.getElementById('chat');
+
+        listen(this.document, 'click', event => {
+            if (event.target?.closest?.('#option_regenerate')) current.regenerateClickAt = this.eventTime(event);
+            else if (event.target?.closest?.('#extensionsMenuButton, #extensions-settings-button .drawer-toggle')) {
+                this.afterFrame(current, 'extensions-toggle', this.eventTime(event));
+            } else if (event.target?.closest?.('#ai-config-button .drawer-toggle, #completion_prompt_manager .prompt-manager-toggle-action')) {
+                this.afterFrame(current, 'preset-toggle', this.eventTime(event));
+            } else if (event.target?.closest?.('#regex_container :is(.inline-drawer-toggle, .cla-regex-organizer-toggle, .cla-regex-collection-toggle)')) {
+                this.afterFrame(current, 'regex-toggle', this.eventTime(event));
+            }
+        });
+        listenEvent('GENERATION_STARTED', (type, _options, dryRun = false) => {
+            this.beginGeneration(current, type, dryRun);
+        });
+        listenEvent('GENERATION_AFTER_COMMANDS', (type, _options, dryRun = false) => {
+            if (current.generation?.dryRun === dryRun) this.generationStage(current, 'commands-complete');
+        });
+        listenEvent('MESSAGE_DELETED', () => {
+            if (!current.generation?.dryRun) this.generationStage(current, 'old-message-removed');
+        });
+        listenEvent('WORLDINFO_ENTRIES_LOADED', () => this.generationStage(current, 'world-entries-loaded', true));
+        listenEvent('WORLDINFO_SCAN_DONE', () => this.generationStage(current, 'first-world-scan-pass-complete', true));
+        listenEvent('WORLD_INFO_ACTIVATED', () => this.generationStage(current, 'world-entries-activated', true));
+        listenEvent('GENERATE_BEFORE_COMBINE_PROMPTS', () => this.generationStage(current, 'prompt-combine-start'));
+        listenEvent('GENERATE_AFTER_COMBINE_PROMPTS', () => this.generationStage(current, 'prompt-combine-end'));
+        listenEvent('CHAT_COMPLETION_PROMPT_READY', () => this.generationStage(current, 'prompt-ready'));
+        listenEvent('CHAT_COMPLETION_SETTINGS_READY', settings => {
+            if (!current.generation?.dryRun && settings?.type !== 'quiet') this.generationStage(current, 'request-settings-ready');
+        });
+        listenEvent('GENERATE_AFTER_DATA', (_data, dryRun = false) => {
+            if (current.generation?.dryRun !== dryRun) return;
+            this.generationStage(current, 'generation-data-ready');
+            if (dryRun) this.endGeneration(current, 'dry-run-complete');
+        });
+        listenEvent('STREAM_TOKEN_RECEIVED', () => {
+            const generation = current.generation;
+            if (!generation || generation.dryRun || generation.firstToken) return;
+            generation.firstToken = true;
+            this.generationStage(current, 'first-token');
+            this.generationDisplayFrame(current, generation);
+        });
+        listenEvent('CHARACTER_MESSAGE_RENDERED', () => {
+            if (!current.generation?.dryRun) this.generationStage(current, 'message-rendered', true);
+        });
+        for (const name of ['GENERATION_STOPPED', 'GENERATION_ENDED']) listenEvent(name, () => {
+            if (!current.generation?.dryRun) this.endGeneration(current, name.toLowerCase().replace('_', '-'));
+        });
+        listenEvent('CHAT_CHANGED', () => {
+            this.endGeneration(current, 'chat-changed');
+            current.regenerateClickAt = null;
+        });
 
         listen(worldRoot, 'click', event => {
             const target = event.target;
@@ -147,9 +277,84 @@ export class PerformanceDiagnostics {
         listen(chat, 'scrollend', event => {
             if (event.target === chat) this.finishScroll(current);
         });
-        for (const type of ['longtask', 'long-animation-frame']) this.observe(current, type);
+        for (const type of ['longtask', 'long-animation-frame', 'resource']) this.observe(current, type);
+        const sampleHeap = () => {
+            if (this.session !== current) return;
+            const atMs = ms(this.performance.now() - current.start);
+            current.heapStages.push({ stage: `${Math.round(atMs / 1000)}s`, atMs, ...this.readHeap() });
+            current.heapTimer = this.window.setTimeout(sampleHeap, HEAP_SAMPLE_MS);
+        };
+        current.heapTimer = this.window.setTimeout(sampleHeap, HEAP_SAMPLE_MS);
         current.timer = this.window.setTimeout(() => this.stop(), CAPTURE_MS);
         return true;
+    }
+
+    beginGeneration(current, type, dryRun) {
+        this.endGeneration(current, 'another-generation-started');
+        // Quiet requests may run alongside a foreground stream; their
+        // unlabelled events cannot be attributed to that stream.
+        if (type === 'quiet') return;
+        if (current.generations.length >= GENERATION_LIMIT) {
+            current.dropped.generations = (current.dropped.generations || 0) + 1;
+            return;
+        }
+        const generation = {
+            type: GENERATION_TYPES.has(type) ? type : 'other', dryRun,
+            startAtMs: ms(this.performance.now() - current.start),
+            stages: [],
+            firstToken: false,
+        };
+        if (type === 'regenerate' && !dryRun && current.regenerateClickAt !== null) {
+            generation.clickAtMs = ms(current.regenerateClickAt - current.start);
+        }
+        if (!dryRun) current.regenerateClickAt = null;
+        current.generation = generation;
+        current.generations.push(generation);
+        this.generationStage(current, 'generation-started');
+    }
+
+    endGeneration(current, stage) {
+        this.generationStage(current, stage);
+        current.generation = null;
+    }
+
+    generationStage(current, stage, once = false) {
+        const generation = current.generation;
+        if (!generation) return;
+        if (once && generation.stages.some(item => item.stage === stage)) return;
+        if (generation.stages.length >= STAGE_LIMIT) {
+            current.dropped.generationStages = (current.dropped.generationStages || 0) + 1;
+            return;
+        }
+        const chat = this.document.getElementById?.('chat');
+        let renderedMessages = null, iframes = null;
+        if (['generation-started', 'old-message-removed', 'generation-ended', 'generation-stopped'].includes(stage)) {
+            try {
+                renderedMessages = chat?.querySelectorAll?.('.mes[mesid]')?.length ?? null;
+                iframes = chat?.querySelectorAll?.('iframe')?.length ?? null;
+            } catch { /* Stage timing must not disturb generation. */ }
+        }
+        generation.stages.push({
+            stage,
+            atMs: ms(this.performance.now() - current.start),
+            heap: this.readHeap(),
+            renderedMessages,
+            iframes,
+            scheduler: this.scheduler?.getDiagnostics?.() || null,
+            lifecycle: this.getLifecycleDiagnostics?.() || null,
+        });
+    }
+
+    generationDisplayFrame(current, generation) {
+        if (current.frames.size >= 8) {
+            current.dropped.generationDisplayFrame = (current.dropped.generationDisplayFrame || 0) + 1;
+            return;
+        }
+        const handle = this.window.requestAnimationFrame(() => {
+            current.frames.delete(handle);
+            if (this.session === current && current.generation === generation) this.generationStage(current, 'first-frame-after-token');
+        });
+        current.frames.add(handle);
     }
 
     eventTime(event) {
@@ -228,6 +433,29 @@ export class PerformanceDiagnostics {
         const origin = this.window.location.origin;
         for (const entry of entries.slice(-SAMPLE_LIMIT)) {
             if (entry.startTime < current.start) continue;
+            if (type === 'resource') {
+                try {
+                    const url = new URL(entry.name, origin);
+                    if (url.origin !== origin) continue;
+                    if (url.pathname === WORLD_LOAD_PATH) {
+                        this.record(current, 'worldRequests', {
+                            atMs: ms(entry.startTime - current.start),
+                            totalMs: ms(entry.duration),
+                            fetchToFirstByteMs: entry.responseStart > 0 ? ms(entry.responseStart - entry.fetchStart) : null,
+                            receiveMs: entry.responseStart > 0 ? ms(entry.responseEnd - entry.responseStart) : null,
+                        });
+                    } else if (GENERATION_PATHS.has(url.pathname)) {
+                        this.record(current, 'generationRequests', {
+                            startAtMs: ms(entry.startTime - current.start),
+                            requestAtMs: elapsedFrom(entry.requestStart, current.start),
+                            firstByteAtMs: elapsedFrom(entry.responseStart, current.start),
+                            endAtMs: elapsedFrom(entry.responseEnd, current.start),
+                            durationMs: ms(entry.duration),
+                        });
+                    }
+                } catch { /* Never retain or export resource URLs. */ }
+                continue;
+            }
             const summary = { atMs: ms(entry.startTime - current.start), durationMs: ms(entry.duration) };
             if (type === 'long-animation-frame') {
                 Object.assign(summary, {
@@ -238,6 +466,9 @@ export class PerformanceDiagnostics {
                     scriptsInspected: Math.min(entry.scripts?.length || 0, 64),
                     scriptsCapped: (entry.scripts?.length || 0) > 64,
                 });
+            } else {
+                const attribution = summarizeLongTaskAttribution(entry, origin);
+                if (attribution.length) summary.attribution = attribution;
             }
             this.record(current, type, summary);
         }
@@ -246,22 +477,16 @@ export class PerformanceDiagnostics {
         }
     }
 
-    readWorldRequests(start) {
-        const origin = this.window.location.origin;
-        const entries = this.performance.getEntriesByName?.(origin + WORLD_LOAD_PATH, 'resource') || [];
-        return entries.filter(entry => entry.startTime >= start).slice(-SAMPLE_LIMIT).map(entry => ({
-            atMs: ms(entry.startTime - start),
-            totalMs: ms(entry.duration),
-            fetchToFirstByteMs: entry.responseStart > 0 ? ms(entry.responseStart - entry.fetchStart) : null,
-            receiveMs: entry.responseStart > 0 ? ms(entry.responseEnd - entry.responseStart) : null,
-        }));
-    }
-
     stop() {
         const current = this.session;
         if (!current) return this.report;
+        this.endGeneration(current, 'capture-ended');
         this.session = null;
         this.window.clearTimeout(current.timer);
+        this.window.clearTimeout(current.heapTimer);
+        const endAtMs = ms(this.performance.now() - current.start);
+        const lastHeapStage = current.heapStages.at(-1);
+        if (lastHeapStage?.atMs !== endAtMs) current.heapStages.push({ stage: 'end', atMs: endAtMs, ...this.readHeap() });
         this.finishScroll(current, true);
         for (const dispose of current.listeners) dispose();
         for (const handle of current.frames) this.window.cancelAnimationFrame(handle);
@@ -270,6 +495,7 @@ export class PerformanceDiagnostics {
             observer.disconnect();
         }
         this.report = {
+            schema: 2,
             sampledMs: ms(this.performance.now() - current.start),
             supported: current.supported,
             interactions: current.interactions,
@@ -277,7 +503,17 @@ export class PerformanceDiagnostics {
             pendingFrameSamples: current.frames.size,
             longTasks: current.longtask,
             longAnimationFrames: current['long-animation-frame'],
-            worldBookResourceTimings: this.readWorldRequests(current.start),
+            heapStages: current.heapStages,
+            heapCoverage: 'numeric snapshots during opt-in capture; no forced GC or retained heap objects',
+            generations: current.generations.map(({ firstToken, ...generation }) => generation),
+            resourceLifecycle: {
+                scopedToOptInCapture: true,
+                activeObservers: 0,
+                pendingTimers: 0,
+                queuedTasks: this.scheduler?.getDiagnostics?.() || null,
+            },
+            generationRequestTimings: current.generationRequests,
+            worldBookResourceTimings: current.worldRequests,
             dropped: current.dropped,
         };
         current.onFinish?.();

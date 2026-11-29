@@ -77,7 +77,6 @@ export class ChatOptimizer {
         this.highlightPointerId = null;
         this.highlightObserver = null;
         this.codeScanJob = null;
-        this.generationEndTimer = null;
         this.touchState = null;
         this.swipeSuppressUntil = 0;
         this.chatPageSize = CHAT_PAGE_SIZE;
@@ -128,9 +127,7 @@ export class ChatOptimizer {
         if (!this.started || this.codeObservationStarted) return;
         this.codeObservationStarted = true;
         this.scrollActivity?.start(this.chatElement);
-        this.bind(this.eventTypes.GENERATION_STARTED, () => this.pauseCodeScanning());
-        this.bind(this.eventTypes.GENERATION_STOPPED, () => this.refreshAfterGeneration());
-        this.bind(this.eventTypes.GENERATION_ENDED, () => this.refreshAfterGeneration());
+        this.generationCode?.start();
         this.refreshChatBindings(true);
         this.onStatus?.('chat', '自动');
     }
@@ -162,7 +159,6 @@ export class ChatOptimizer {
     }
 
     collectAddedCode(records) {
-        if (this.isGenerating?.()) return;
         let removedElements = false;
         for (const { target, addedNodes, removedNodes } of records) {
             // Native copy icons and the highlighter's spans are inside code.
@@ -178,22 +174,25 @@ export class ChatOptimizer {
                 if (node.nodeType === 1) { removedElements = true; break; }
             }
         }
-        if (removedElements) {
-            if (this.codeScanCursor && !this.chatElement?.contains(this.codeScanCursor.root)) this.codeScanCursor = null;
-            for (const root of this.addedCodeRoots) if (!this.chatElement?.contains(root)) this.addedCodeRoots.delete(root);
-            for (const element of this.observedHighlights) {
-                if (this.chatElement?.contains(element)) continue;
-                this.highlightObserver?.unobserve(element);
-                this.observedHighlights.delete(element);
-            }
-            for (const element of this.deferredHighlights.keys()) {
-                if (!this.chatElement?.contains(element)) this.deferredHighlights.delete(element);
-            }
-        }
+        if (removedElements) this.releaseDetachedCode();
         this.queueCodeScan();
     }
 
+    releaseDetachedCode() {
+        if (this.codeScanCursor && !this.chatElement?.contains(this.codeScanCursor.root)) this.codeScanCursor = null;
+        for (const root of this.addedCodeRoots) if (!this.chatElement?.contains(root)) this.addedCodeRoots.delete(root);
+        for (const element of this.observedHighlights) {
+            if (this.chatElement?.contains(element)) continue;
+            this.highlightObserver?.unobserve(element);
+            this.observedHighlights.delete(element);
+        }
+        for (const element of this.deferredHighlights.keys()) {
+            if (!this.chatElement?.contains(element)) this.deferredHighlights.delete(element);
+        }
+    }
+
     pauseCodeScanning() {
+        this.generationCode?.reset();
         this.domObserver?.disconnect();
         this.highlightJobs?.abort();
         this.highlightJobs = null;
@@ -210,7 +209,7 @@ export class ChatOptimizer {
     }
 
     resumeCodeObservation() {
-        if (this.chatElement && this.started && !this.isGenerating?.()) {
+        if (this.chatElement && this.started && !this.generationCode?.paused) {
             this.domObserver?.observe(this.chatElement, { childList: true, subtree: true });
         }
     }
@@ -224,14 +223,15 @@ export class ChatOptimizer {
     }
 
     queueCodeScan(scanAll = false) {
-        if (!this.codeObservationStarted || this.isGenerating?.()) return;
+        if (!this.codeObservationStarted) return;
         this.scanAllCode ||= scanAll;
+        if (this.generationCode?.paused || this.isGenerating?.()) return;
         if (this.codeScanJob) return;
         if (!this.scanAllCode && !this.deferredHighlights.size && !this.addedCodeRoots.size && !this.codeScanCursor) return;
         if (this.highlightBlocked()) return;
         const job = this.codeScanJob = new AbortController();
         void this.scheduler.schedule(deadline => {
-            if (this.isGenerating?.() || this.highlightBlocked()) return;
+            if (this.generationCode?.paused || this.isGenerating?.() || this.highlightBlocked()) return;
             this.observeCodeBlocks(deadline);
         }, { priority: 3, signal: job.signal }).catch(error => {
             if (error?.name !== 'AbortError') console.debug(LOG_PREFIX, '代码块扫描失败', error);
@@ -242,26 +242,13 @@ export class ChatOptimizer {
         });
     }
 
-    refreshAfterGeneration() {
-        clearTimeout(this.generationEndTimer);
-        const waitForUnlock = () => {
-            this.generationEndTimer = null;
-            if (!this.started) return;
-            if (this.isGenerating?.()) {
-                this.generationEndTimer = setTimeout(waitForUnlock, 80);
-                return;
-            }
-            this.refreshChatBindings(true);
-        };
-        waitForUnlock();
-    }
-
     handleChatChanged() {
         if (this.powerUser) this.powerUser.chat_truncation = this.chatPageSize;
-        this.refreshChatBindings();
-
         const chatId = this.getCurrentChatId?.();
         const nextChatKey = chatId == null ? null : String(chatId);
+        // Native reloads and card replacement can reuse the same chat ID.
+        this.pauseCodeScanning();
+        this.refreshChatBindings(true);
         if (nextChatKey === null) {
             this.activeChatKey = null;
             this.scrollActivity?.reset();
@@ -516,7 +503,9 @@ export class ChatOptimizer {
                 for (const { target, isIntersecting } of entries) {
                     if (!isIntersecting || !this.observedHighlights.delete(target)) continue;
                     observer.unobserve(target);
-                    if (this.chatElement?.contains(target)) this.queueHighlight(target, true);
+                    if (!this.chatElement?.contains(target)) continue;
+                    if (this.generationCode?.paused || this.isGenerating?.()) this.deferHighlight(target, true);
+                    else this.queueHighlight(target, true);
                 }
             }, { root: this.chatElement, rootMargin: '180px 0px' });
             this.observedHighlights.add(element);
@@ -531,7 +520,10 @@ export class ChatOptimizer {
         void this.scheduler.schedule(async () => {
             if (signal.aborted) return;
             if (!element.isConnected || !this.chatElement?.contains(element) || element.dataset.claHighlighted === '1') return;
-            if (this.isGenerating?.()) return;
+            if (this.generationCode?.paused || this.isGenerating?.()) {
+                this.deferHighlight(element, force);
+                return;
+            }
             if (this.highlightBlocked()) {
                 this.deferHighlight(element, true);
                 return;
@@ -665,8 +657,6 @@ export class ChatOptimizer {
         this.domObserver?.disconnect();
         this.domObserver = null;
         this.pauseCodeScanning();
-        clearTimeout(this.generationEndTimer);
-        this.generationEndTimer = null;
         if (this.highlightLibrary) {
             for (const [name, wrapper] of this.highlightWrappers) {
                 if (this.highlightLibrary[name] === wrapper) this.highlightLibrary[name] = this.originalHighlights.get(name);
@@ -703,6 +693,7 @@ export class ChatOptimizer {
         this.powerUser = null;
         this.originalTruncation = null;
     }
+
 }
 
 export function isHeavyHtmlCodeText({ text = '' } = {}) {

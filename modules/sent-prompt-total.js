@@ -83,20 +83,22 @@ export class SentPromptTotal {
         const pending = this.pending;
         // An unrelated background request can use the same endpoint.
         if (!pending || JSON.stringify(pending.settings) !== body) return;
+        const { scope } = pending;
         this.clearPending();
-        if (!this.isCurrent(pending.scope)) return;
+        if (!this.isCurrent(scope)) return;
         const model = this.tokenizerModel();
         if (!model) return;
         this.job?.abort();
         const job = this.job = new AbortController();
-        const current = () => !job.signal.aborted && this.isCurrent(pending.scope);
+        const current = () => !job.signal.aborted && this.isCurrent(scope);
         void Promise.resolve(response).then(async result => {
             if (!result.ok || !current()) return;
             const { messages } = JSON.parse(body);
+            body = null;
             const text = messages.map(tokenizerMessage).filter(Boolean);
             const count = text.length ? await this.count(text, model, job.signal) : 0;
             if (!current()) return;
-            this.snapshot = { scope: pending.scope, count };
+            this.snapshot = { scope, count };
             this.render();
         }).finally(() => {
             if (this.job === job) this.job = null;

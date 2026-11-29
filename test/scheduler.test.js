@@ -68,6 +68,47 @@ test('background work waits when foreground work has used its share of the frame
     assert.ok(await background < 6);
 });
 
+test('completed scheduled tasks detach their abort listener from a longer-lived signal', async t => {
+    const callbacks = [];
+    globalThis.requestAnimationFrame = callback => { callbacks.push(callback); return callbacks.length; };
+    globalThis.cancelAnimationFrame = () => {};
+    const scheduler = new FrameScheduler();
+    t.after(() => scheduler.destroy());
+    const controller = new AbortController();
+    let callbacksAttached = 0, callbacksRemoved = 0;
+    const add = controller.signal.addEventListener.bind(controller.signal);
+    const remove = controller.signal.removeEventListener.bind(controller.signal);
+    controller.signal.addEventListener = (type, callback, options) => {
+        if (type === 'abort') callbacksAttached++;
+        return add(type, callback, options);
+    };
+    controller.signal.removeEventListener = (type, callback, options) => {
+        if (type === 'abort') callbacksRemoved++;
+        return remove(type, callback, options);
+    };
+    const result = scheduler.schedule(() => 'done', { signal: controller.signal });
+    callbacks.shift()(0);
+    assert.equal(await result, 'done');
+    assert.equal(callbacksAttached, 1);
+    assert.equal(callbacksRemoved, 1);
+    assert.deepEqual(scheduler.getDiagnostics().pendingByPriority, [0, 0, 0, 0, 0]);
+});
+
+test('aborted queued work is removed immediately instead of retaining its callback until a frame', async t => {
+    const callbacks = [];
+    globalThis.requestAnimationFrame = callback => { callbacks.push(callback); return callbacks.length; };
+    globalThis.cancelAnimationFrame = () => {};
+    const scheduler = new FrameScheduler();
+    t.after(() => scheduler.destroy());
+    const controller = new AbortController();
+    const result = scheduler.schedule(() => assert.fail('aborted work must not run'), { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(result, { name: 'AbortError' });
+    assert.equal(scheduler.pendingCount, 0);
+    assert.deepEqual(scheduler.getDiagnostics().pendingByPriority, [0, 0, 0, 0, 0]);
+    callbacks.shift()?.(0);
+});
+
 test('calculates a single DOM insertion point from item midpoints', () => {
     const rects = [
         { top: 0, height: 40 },

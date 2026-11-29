@@ -135,7 +135,7 @@ try {
         }
 
         const header = page.locator('#saved_regex_scripts [data-cla-regex-fold="月下美化"]');
-        await header.locator('.cla-regex-collection-select').click();
+        await header.getByRole('button', { name: '选择此分组' }).click();
         assert.equal(await page.locator('#a1 .regex_bulk_checkbox').isChecked(), true);
         assert.equal(await page.locator('#a2 .regex_bulk_checkbox').isChecked(), true);
         assert.equal(await page.locator('#preset-a .regex_bulk_checkbox').isChecked(), false);
@@ -327,7 +327,8 @@ try {
         });
         await page.waitForFunction(() => document.querySelector('#scoped-plain').dataset.claRegexCollection === '手机工具');
         assert.equal(await page.locator('#saved_regex_scripts [data-cla-regex-fold="新分组2"]').count(), 1);
-        await page.locator('#saved_regex_scripts [data-cla-regex-fold="社交动态"] .cla-regex-collection-select').click();
+        await page.locator('#saved_regex_scripts [data-cla-regex-fold="社交动态"]')
+            .getByRole('button', { name: '选择此分组' }).click();
         assert.equal(await page.locator('#a1 .regex_bulk_checkbox').isChecked(), true);
         assert.equal(await page.locator('#a2 .regex_bulk_checkbox').isChecked(), true);
         await page.evaluate(() => {

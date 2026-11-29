@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChatOptimizer } from '../modules/chat-optimizer.js';
+import { ChatGenerationCode } from '../modules/chat-generation-code.js';
 import { ChatScrollActivity } from '../modules/chat-scroll-activity.js';
 
 function fixture(t, { text = 'const a = 1;', copy = true } = {}) {
@@ -118,19 +119,48 @@ test('queued work cannot highlight or rebuild copy controls after stop/restart',
     assert.deepEqual(f.copyScopes,[]);
 });
 
-test('generation disconnects chat mutations and unlock resumes observation with a scheduled scan', t => {
+test('generation keeps existing offscreen highlights and scans replacement and appended tail messages on unlock', t => {
     const f = fixture(t);
-    let disconnected=0,observed=0;
-    f.optimizer.codeObservationStarted = true;
-    f.optimizer.domObserver = {disconnect(){disconnected++;},observe(){observed++;}};
-    f.generating=true;
-    f.optimizer.pauseCodeScanning();
-    assert.equal(disconnected,1);
-    assert.equal(observed,0);
-    f.generating=false;
-    f.optimizer.refreshAfterGeneration();
-    assert.equal(observed,1);
-    assert.equal(f.jobs.length,1);
+    const { optimizer } = f;
+    const generation = optimizer.generationCode = new ChatGenerationCode(optimizer);
+    const chat = optimizer.chatElement;
+    const message = previousElementSibling => ({ previousElementSibling, parentElement: chat, matches: () => true });
+    const anchor = message(null);
+    chat.lastElementChild = message(anchor);
+    let disconnected = 0, observed = 0;
+    optimizer.codeObservationStarted = true;
+    optimizer.domObserver = { takeRecords: () => [], disconnect() { disconnected++; }, observe() { observed++; } };
+    optimizer.observedHighlights.add(f.code);
+    f.generating = true;
+    generation.suspend();
+    assert.equal(disconnected, 1);
+    assert.equal(observed, 0);
+    const replacement = message(anchor);
+    const appended = message(replacement);
+    chat.lastElementChild = { previousElementSibling: appended, matches: () => false };
+    f.generating = false;
+    generation.resume();
+    assert.equal(observed, 1);
+    assert.deepEqual([...optimizer.addedCodeRoots], [appended, replacement]);
+    assert.equal(optimizer.observedHighlights.has(f.code), true);
+    assert.equal(generation.anchor, null);
+    assert.equal(f.jobs.length, 1);
+    assert.equal(f.optimizer.scanAllCode, false);
+});
+
+test('replacing the whole chat during generation requests a safe rescan', t => {
+    const { optimizer } = fixture(t);
+    const generation = optimizer.generationCode = new ChatGenerationCode(optimizer);
+    const chat = optimizer.chatElement;
+    const anchor = { parentElement: chat, matches: () => true };
+    chat.lastElementChild = { previousElementSibling: anchor, matches: () => true };
+    optimizer.codeObservationStarted = true;
+    optimizer.domObserver = { takeRecords: () => [], disconnect() {}, observe() {} };
+    generation.suspend();
+    anchor.parentElement = null;
+    generation.resume();
+    assert.equal(optimizer.scanAllCode, true);
+    assert.equal(generation.anchor, null);
 });
 
 test('old offscreen code is observed without reading its contents', t => {

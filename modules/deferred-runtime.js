@@ -16,6 +16,7 @@ import { copyDiagnosticText } from './interaction-diagnostics.js';
 import { collectMemoryDiagnostics } from './memory-diagnostics.js';
 import { PerformanceDiagnostics } from './performance-diagnostics.js';
 import { ChatScrollActivity } from './chat-scroll-activity.js';
+import { ChatGenerationCode } from './chat-generation-code.js';
 export { repairAccelerator } from './repair.js';
 export { SettingsPanel } from '../ui/panel.js';
 
@@ -29,11 +30,23 @@ export function createDeferredRuntime({
     const chatScrollActivity = new ChatScrollActivity({
         onIdle: () => chatOptimizer?.queueCodeScan(),
     });
-    if (chatOptimizer) chatOptimizer.scrollActivity = chatScrollActivity;
+    const chatGenerationCode = chatOptimizer ? new ChatGenerationCode(chatOptimizer) : null;
+    if (chatOptimizer) {
+        chatOptimizer.scrollActivity = chatScrollActivity;
+        chatOptimizer.generationCode = chatGenerationCode;
+    }
     const regexRefresh = new RegexRefreshController({
         chat, eventSource, eventTypes, getCurrentChatId, isGenerating, scheduler, onStatus,
     });
     const regexUiAdapter = new RegexUiAdapter({ onSaved: () => regexRefresh.noteChange(), extensionSettings });
+    const streamingRender = new StreamingRenderOptimizer({ eventSource, eventTypes, getStreamingProcessor });
+    const performanceDiagnostics = new PerformanceDiagnostics(globalThis.window, {
+        eventSource, eventTypes, scheduler,
+        getLifecycleDiagnostics: () => ({
+            chat: chatGenerationCode?.getDiagnostics() || null,
+            streaming: streamingRender?.getLifecycleDiagnostics?.() || null,
+        }),
+    });
     const miniFeatures = new MiniFeatures({ regexUiAdapter, factories: {
         presetEntryActions: () => new PresetEntryActions({ isGenerating, extensionSettings, saveSettings: () => scriptApi.saveSettingsDebounced() }),
         presetTokenPreview: () => new PresetTokenPreview({ sentOptions: { eventSource, eventTypes, getCurrentChatId, getRequestHeaders } }),
@@ -48,10 +61,10 @@ export function createDeferredRuntime({
         interactionOptimizer: new InteractionOptimizer({ isGenerating, eventSource, eventTypes, onStatus }),
         performanceConfig: new PerformanceConfigController({ getRequestHeaders }),
         regexRefresh,
-        streamingRender: new StreamingRenderOptimizer({ eventSource, eventTypes, getStreamingProcessor }),
+        streamingRender,
         regexUiAdapter,
         chatScrollActivity,
-        performanceDiagnostics: new PerformanceDiagnostics(),
+        performanceDiagnostics,
         async getPanelStatus(settings, runtimeStatus) {
             const { cacheController, interactionOptimizer, performanceConfig, startupOptimizer } = this;
             const backendMissing = cacheController.backendMissing === true;

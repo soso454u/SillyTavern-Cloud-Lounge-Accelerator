@@ -939,54 +939,46 @@ export class RegexUiAdapter {
         this.collectionGroups = [];
     }
 
-    rowMatchesOrganizer(row) {
-        if (!this.organizerOpen) return true;
-        const root = this.organizerRoot;
-        return matchesRegexOrganizerFilter({
-            name: String(row.querySelector('.regex_script_name')?.textContent || '').trim(),
-            collection: row.dataset.claRegexCollection,
-            scope: row.dataset.claRegexScope,
+    applyOrganizerFilters() {
+        const grouped = this.autoCollapseCollections && !this.reorderMode;
+        const root = this.organizerOpen ? this.organizerRoot : null;
+        const filter = root && {
             query: root?.querySelector('[data-cla-regex-search]')?.value || '',
             selectedCollection: root?.querySelector('[data-cla-regex-collection]')?.value || 'all',
             selectedScope: root?.querySelector('[data-cla-regex-scope]')?.value || 'all',
-        });
-    }
-
-    applyOrganizerFilters() {
-        const grouped = this.autoCollapseCollections && !this.reorderMode;
+        };
         const rows = this.getRows();
+        const matchedRows = filter && new Set();
         let visible = 0;
         for (const row of rows) {
-            const show = this.rowMatchesOrganizer(row)
-                && shouldShowRegexOrganizerRow({
-                    collection: row.dataset.claRegexCollection,
-                    scope: row.dataset.claRegexScope,
-                    autoCollapse: grouped,
-                    openCollections: this.openCollections,
-                });
-            row.hidden = !show;
+            const { claRegexCollection: collection, claRegexScope: scope } = row.dataset;
+            const matches = !filter || matchesRegexOrganizerFilter({
+                ...filter, collection, scope,
+                name: filter.query ? row.querySelector('.regex_script_name')?.textContent : '',
+            });
+            if (matches) matchedRows?.add(row);
+            const show = matches && (!grouped || this.openCollections.has(getRegexCollectionKey(scope, collection)));
+            if (row.hidden === show) row.hidden = !show;
             if (show) visible += 1;
         }
         for (const group of this.collectionGroups) {
             const { header, toggle, count, key, rows: members, collection, scope } = group;
-            group.matchingRows = members.filter(row => this.rowMatchesOrganizer(row));
+            group.matchingRows = matchedRows ? members.filter(row => matchedRows.has(row)) : members;
             const matching = group.matchingRows.length;
-            const emptyMatches = !this.organizerOpen || matchesRegexOrganizerFilter({
-                name: collection, collection, scope,
-                query: this.organizerRoot?.querySelector('[data-cla-regex-search]')?.value || '',
-                selectedCollection: this.organizerRoot?.querySelector('[data-cla-regex-collection]')?.value || 'all',
-                selectedScope: this.organizerRoot?.querySelector('[data-cla-regex-scope]')?.value || 'all',
-            });
-            header.hidden = members.length ? matching === 0 : !emptyMatches;
-            toggle.setAttribute('aria-expanded', String(this.openCollections.has(key)));
-            count.textContent = `${matching} 条`;
+            const hidden = members.length ? matching === 0
+                : Boolean(filter && !matchesRegexOrganizerFilter({ ...filter, name: collection, collection, scope }));
+            if (header.hidden !== hidden) header.hidden = hidden;
+            const expanded = String(this.openCollections.has(key));
+            if (toggle.getAttribute('aria-expanded') !== expanded) toggle.setAttribute('aria-expanded', expanded);
+            const countText = `${matching} 条`;
+            if (count.textContent !== countText) count.textContent = countText;
         }
-        this.updateOrganizerCount(visible);
+        this.updateOrganizerCount(visible, rows);
     }
 
-    updateOrganizerCount(visible = this.getVisibleRows().length) {
+    updateOrganizerCount(visible = this.getVisibleRows().length, rows = this.getRows()) {
         let selected = 0;
-        for (const row of this.getRows()) {
+        for (const row of rows) {
             const checked = Boolean(row.querySelector('.regex_bulk_checkbox')?.checked);
             row.classList?.toggle?.('cla-regex-selected', this.collectionsEnabled && checked);
             if (checked) selected++;

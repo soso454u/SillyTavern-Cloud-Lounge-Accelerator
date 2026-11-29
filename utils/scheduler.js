@@ -14,6 +14,7 @@ export class FrameScheduler {
         this.frameInterval = DEFAULT_FRAME_MS;
         this.generation = 0;
         this.destroyed = false;
+        this.inFlightCount = 0;
     }
 
     schedule(callback, { priority = 2, signal = null } = {}) {
@@ -22,7 +23,18 @@ export class FrameScheduler {
         const queueIndex = Math.min(PRIORITY_COUNT - 1, Math.max(0, Math.trunc(Number(priority)) || 0));
         const generation = this.generation;
         return new Promise((resolve, reject) => {
-            this.queues[queueIndex].push({ callback, resolve, reject, signal, generation, priority: queueIndex });
+            const task = { callback, resolve, reject, signal, generation, priority: queueIndex, abort: null };
+            if (signal?.addEventListener) {
+                task.abort = () => {
+                    const index = this.queues[queueIndex].indexOf(task);
+                    if (index < 0) return;
+                    this.queues[queueIndex].splice(index, 1);
+                    task.abort = null;
+                    reject(signal.reason || new DOMException('任务已取消', 'AbortError'));
+                };
+                signal.addEventListener('abort', task.abort, { once: true });
+            }
+            this.queues[queueIndex].push(task);
             this.#requestFrame();
         });
     }
@@ -40,7 +52,11 @@ export class FrameScheduler {
         this.frameId = this.lastFrameTime = null;
         const error = new DOMException(reason, 'AbortError');
         for (const queue of this.queues) {
-            for (const task of queue.splice(0)) task.reject(error);
+            for (const task of queue.splice(0)) {
+                if (task.abort) task.signal?.removeEventListener?.('abort', task.abort);
+                task.abort = null;
+                task.reject(error);
+            }
         }
     }
 
@@ -51,6 +67,16 @@ export class FrameScheduler {
 
     get pendingCount() {
         return this.queues.reduce((total, queue) => total + queue.length, 0);
+    }
+
+    getDiagnostics() {
+        return {
+            pending: this.pendingCount,
+            pendingByPriority: this.queues.map(queue => queue.length),
+            inFlight: this.inFlightCount,
+            frameRequested: this.frameId !== null,
+            flushing: this.flushing,
+        };
     }
 
     #requestFrame() {
@@ -92,6 +118,8 @@ export class FrameScheduler {
             for (let now = performance.now(); now < deadline; now = performance.now()) {
                 const task = this.#nextTask(now < backgroundDeadline);
                 if (!task) break;
+                if (task.abort) task.signal?.removeEventListener?.('abort', task.abort);
+                task.abort = null;
                 if (task.generation !== this.generation || task.signal?.aborted) {
                     task.reject(task.signal?.reason || new DOMException('任务已取消', 'AbortError'));
                     continue;
@@ -99,7 +127,13 @@ export class FrameScheduler {
                 try {
                     // Callbacks can check the same deadline between small units of work.
                     const taskDeadline = task.priority < BACKGROUND_PRIORITY ? deadline : backgroundDeadline;
-                    Promise.resolve(task.callback(taskDeadline)).then(task.resolve, error => {
+                    const result = Promise.resolve(task.callback(taskDeadline));
+                    this.inFlightCount += 1;
+                    result.then(value => {
+                        this.inFlightCount -= 1;
+                        task.resolve(value);
+                    }, error => {
+                        this.inFlightCount -= 1;
                         task.reject(error);
                         this.onError?.(error);
                     });

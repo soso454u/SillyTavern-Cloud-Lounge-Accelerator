@@ -42,6 +42,14 @@ test('model changes invalidate an in-flight count and do not reuse prior model c
 test('switching prompt scope invalidates the prior count',async t=>{
     const f=await fixture(t);f.manager.loadPromptIntoEditForm(f.prompt);let release;f.preview.count=()=>new Promise(resolve=>release=resolve);const pending=f.preview.refresh();f.manager.serviceSettings.prompts=[{...f.prompt,content:'another preset'}];release(999);await pending;assert.equal(f.rowPreview(),undefined);
 });
+test('large drafts keep their count without being retained in the preview cache', async t => {
+    const f = await fixture(t);
+    f.manager.loadPromptIntoEditForm(f.prompt);
+    f.fields.prompt.value = 'a'.repeat(10000);
+    await f.preview.refresh();
+    assert.equal(f.rowPreview(), '10006');
+    assert.equal(f.preview.cache.size, 0);
+});
 test('a newly saved draft continues counting after its prompt array is replaced',async t=>{
     const f=await fixture(t);const draft={identifier:'id',role:'system',content:'new draft'};f.manager.serviceSettings.prompts=[];f.manager.loadPromptIntoEditForm(draft);await f.preview.refresh();
     f.manager.serviceSettings.prompts=[{...draft,content:'saved draft'}];f.manager.clearEditForm();await f.manager.renderPromptManagerListItems();await f.preview.refresh();assert.equal(f.rowPreview(),'17');assert.equal(f.preview.badge,null);

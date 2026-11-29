@@ -225,6 +225,18 @@ export class StreamingRenderOptimizer {
             timing: 'native-preview-including-awaited-work', version: 4 };
     }
 
+    getLifecycleDiagnostics() {
+        const state = this.current;
+        return {
+            started: this.started,
+            attached: Boolean(state),
+            framePending: Boolean(state && state.frameId !== null),
+            awaitingFrame: Boolean(state?.awaitingFrame),
+            touchActive: Boolean(this.touch),
+            eventHandlers: this.handlers.length,
+        };
+    }
+
     watchFrame(state) {
         if (state.frameId !== null) return;
         state.frameStartedAt = this.now();

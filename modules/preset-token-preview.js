@@ -7,6 +7,7 @@ const NATIVE_CONTEXT_IDS = new Set([
     'charDescription', 'charPersonality', 'scenario', 'personaDescription',
 ]);
 const RAW_TOKENS = 'data-cla-preset-raw-tokens';
+const MAX_CACHED_PROMPT_CHARS = 8192;
 
 function canPreview(prompt) {
     return Boolean(prompt?.identifier && !prompt.marker && !NATIVE_CONTEXT_IDS.has(prompt.identifier));
@@ -136,6 +137,11 @@ export class PresetTokenPreview {
         if (this.running) { this.queued = true; return; }
         this.running = true;
         const generation = this.generation, revision = this.revision, scope = this.scope(), model = this.model();
+        if (this.cacheScope?.deref() !== scope || this.cacheModel !== model) {
+            this.cache.clear();
+            this.cacheScope = scope ? new WeakRef(scope) : null;
+            this.cacheModel = model;
+        }
         const valid = () => this.started && this.generation === generation && this.revision === revision
             && this.scope() === scope && this.model() === model;
         try {
@@ -159,16 +165,15 @@ export class PresetTokenPreview {
                 // Macro expansion can execute setvar/custom macros. Count raw
                 // editor text only; never run prompt macros just for a preview.
                 const prepared = { role, content };
-                const key = typeof content === 'string'
-                    ? JSON.stringify([model, role]) + content
-                    : JSON.stringify([model, role, content]);
-                let count = this.cache.get(key);
+                const key = typeof content === 'string' && content.length <= MAX_CACHED_PROMPT_CHARS
+                    ? JSON.stringify(role) + content : null;
+                let count = key === null ? undefined : this.cache.get(key);
                 if (count === undefined) {
                     count = content ? await this.count(prepared) : 0;
                     // The native list may have been rebuilt while counting.
                     if (content && valid()) cell = this.rowPlaceholder(id);
                     if (!Number.isFinite(count) || count < 0) throw new Error('token count unavailable');
-                    if (valid()) {
+                    if (key !== null && valid()) {
                         this.cache.set(key, count);
                         if (this.cache.size > 64) this.cache.delete(this.cache.keys().next().value);
                     }
@@ -211,5 +216,6 @@ export class PresetTokenPreview {
         this.badge?.remove(); this.badge = null; this.draft = null;
         for (const cell of this.previewCells) cell.removeAttribute(RAW_TOKENS);
         this.previewCells.clear(); this.cache.clear(); this.tracked = new WeakMap();
+        this.cacheScope = this.cacheModel = null;
     }
 }

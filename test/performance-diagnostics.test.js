@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PerformanceDiagnostics } from '../modules/performance-diagnostics.js';
+
+function fixture() {
+    let now = 0, timerId = 0, heap = 100;
+    const timers = new Map();
+    const observers = [];
+    class Observer {
+        static supportedEntryTypes = ['longtask', 'long-animation-frame'];
+        constructor(callback) { this.callback = callback; observers.push(this); }
+        observe({ type }) { this.type = type; }
+        takeRecords() { return []; }
+        disconnect() { this.disconnected = true; }
+    }
+    const windowRef = {
+        document: {
+            getElementById: () => null,
+            addEventListener() {},
+            removeEventListener() {},
+        },
+        location: { origin: 'https://tavern.example' },
+        performance: { now: () => now, memory: { get usedJSHeapSize() { return heap; }, totalJSHeapSize: 200, jsHeapSizeLimit: 1000 } },
+        PerformanceObserver: Observer,
+        setTimeout(callback, delay) { const id = ++timerId; timers.set(id, { callback, delay }); return id; },
+        clearTimeout(id) { timers.delete(id); },
+        requestAnimationFrame(callback) { return ++timerId; },
+        cancelAnimationFrame() {},
+    };
+    return {
+        windowRef, timers, observers,
+        advance(value) { now = value; },
+        setHeap(value) { heap = value; },
+        runTimer(delay) {
+            const [id, timer] = [...timers].find(([, item]) => item.delay === delay) || [];
+            assert.ok(timer, `expected timer with ${delay}ms delay`);
+            timers.delete(id);
+            timer.callback();
+        },
+    };
+}
+
+test('long-frame diagnostics include safe function and code-offset attribution without source URLs', () => {
+    const env = fixture();
+    const diagnostics = new PerformanceDiagnostics(env.windowRef);
+    diagnostics.start(() => {});
+    const current = diagnostics.session;
+    diagnostics.readEntries(current, 'long-animation-frame', [{
+        startTime: 10, duration: 3500, blockingDuration: 3450,
+        renderStart: 11, styleAndLayoutStart: 12,
+        scripts: [{
+            sourceURL: 'https://tavern.example/scripts/utils.js?user=private',
+            sourceFunctionName: 'resetScrollHeight', invoker: 'setTimeout', invokerType: 'user-callback',
+            sourceCharPosition: 12345, duration: 3400, forcedStyleAndLayoutDuration: 3000,
+        }, {
+            sourceURL: 'https://tavern.example/scripts/extensions/third-party/private/index.js',
+            sourceFunctionName: 'privateName', invoker: 'privateInvoker', sourceCharPosition: 888,
+            duration: 75, forcedStyleAndLayoutDuration: 50,
+        }],
+    }]);
+    const script = current['long-animation-frame'][0].scripts[0];
+    assert.deepEqual(script, {
+        category: 'native-utilities', functionName: 'resetScrollHeight', invoker: 'setTimeout',
+        invokerType: 'user-callback', sourceOffset: 12345, durationMs: 3400, forcedStyleAndLayoutMs: 3000,
+    });
+    assert.doesNotMatch(JSON.stringify(current['long-animation-frame']), /private|user=/);
+    diagnostics.stop();
+});
+
+test('long-task attribution exports only coarse frame metadata, never frame URLs or names', () => {
+    const env = fixture();
+    const diagnostics = new PerformanceDiagnostics(env.windowRef);
+    diagnostics.start(() => {});
+    diagnostics.readEntries(diagnostics.session, 'longtask', [{
+        startTime: 3, duration: 100,
+        attribution: [{
+            containerType: 'iframe', containerId: 'private-id', containerName: 'private-name',
+            containerSrc: 'https://other.example/private?token=secret',
+        }],
+    }]);
+    const summary = diagnostics.session.longtask[0];
+    assert.deepEqual(summary.attribution, [{
+        containerType: 'iframe', containerOrigin: 'cross-origin',
+        containerIdPresent: true, containerNamePresent: true,
+    }]);
+    assert.doesNotMatch(JSON.stringify(summary), /private|secret|other\.example/);
+    diagnostics.stop();
+});
+
+test('opt-in capture samples only numeric heap stages and clears its sample timer on stop', () => {
+    const env = fixture();
+    const diagnostics = new PerformanceDiagnostics(env.windowRef);
+    diagnostics.start(() => {});
+    env.setHeap(250);
+    env.advance(10000);
+    env.runTimer(10000);
+    env.setHeap(500);
+    env.advance(15000);
+    const report = diagnostics.stop();
+    assert.deepEqual(report.heapStages.map(({ stage, usedBytes }) => [stage, usedBytes]), [
+        ['start', 100], ['10s', 250], ['end', 500],
+    ]);
+    assert.equal(report.schema, 2);
+    assert.equal(report.heapCoverage.includes('no forced GC'), true);
+    assert.equal([...env.timers.values()].some(timer => timer.delay === 10000), false);
+    assert.equal(env.observers.every(observer => observer.disconnected), true);
+});
+
+test('generation diagnostics distinguish regeneration and dry-run stages and release temporary listeners', () => {
+    const env = fixture();
+    const handlers = new Map();
+    const eventSource = {
+        on(name, callback) { handlers.set(name, callback); },
+        removeListener(name, callback) { if (handlers.get(name) === callback) handlers.delete(name); },
+    };
+    const eventTypes = Object.fromEntries([
+        'GENERATION_STARTED', 'GENERATION_AFTER_COMMANDS', 'MESSAGE_DELETED', 'WORLDINFO_ENTRIES_LOADED', 'WORLDINFO_SCAN_DONE',
+        'GENERATE_BEFORE_COMBINE_PROMPTS', 'GENERATE_AFTER_COMBINE_PROMPTS',
+        'CHAT_COMPLETION_PROMPT_READY', 'GENERATE_AFTER_DATA', 'STREAM_TOKEN_RECEIVED',
+        'CHARACTER_MESSAGE_RENDERED', 'GENERATION_ENDED', 'GENERATION_STOPPED',
+    ].map(name => [name, name]));
+    const diagnostics = new PerformanceDiagnostics(env.windowRef, { eventSource, eventTypes });
+    diagnostics.start(() => {});
+    handlers.get('GENERATION_STARTED')('regenerate');
+    handlers.get('MESSAGE_DELETED')();
+    handlers.get('GENERATE_BEFORE_COMBINE_PROMPTS')();
+    handlers.get('GENERATE_AFTER_COMBINE_PROMPTS')();
+    handlers.get('CHAT_COMPLETION_PROMPT_READY')();
+    handlers.get('GENERATE_AFTER_DATA')();
+    handlers.get('STREAM_TOKEN_RECEIVED')();
+    handlers.get('CHARACTER_MESSAGE_RENDERED')();
+    handlers.get('GENERATION_ENDED')();
+    handlers.get('GENERATION_STARTED')('normal', {}, true);
+    handlers.get('GENERATION_AFTER_COMMANDS')('normal', {}, true);
+    handlers.get('WORLDINFO_ENTRIES_LOADED')();
+    handlers.get('WORLDINFO_SCAN_DONE')();
+    handlers.get('WORLDINFO_SCAN_DONE')();
+    handlers.get('GENERATE_AFTER_DATA')({}, true);
+    handlers.get('STREAM_TOKEN_RECEIVED')();
+    const report = diagnostics.stop();
+    assert.deepEqual(report.generations.map(({ type, dryRun }) => [type, dryRun]), [['regenerate', false], ['normal', true]]);
+    assert.deepEqual(report.generations[0].stages.map(item => item.stage), [
+        'generation-started', 'old-message-removed', 'prompt-combine-start',
+        'prompt-combine-end', 'prompt-ready', 'generation-data-ready', 'first-token',
+        'message-rendered', 'generation-ended',
+    ]);
+    assert.deepEqual(report.generations[1].stages.map(item => item.stage), [
+        'generation-started', 'commands-complete', 'world-entries-loaded', 'first-world-scan-pass-complete',
+        'generation-data-ready', 'dry-run-complete',
+    ]);
+    assert.equal(handlers.size, 0);
+});
+
+test('resource timing capture stores only bounded numeric timings, not request URLs', () => {
+    const env = fixture();
+    const diagnostics = new PerformanceDiagnostics(env.windowRef);
+    diagnostics.start(() => {});
+    diagnostics.readEntries(diagnostics.session, 'resource', [{
+        name: 'https://tavern.example/api/backends/chat-completions/generate?token=private',
+        startTime: 10, requestStart: 11, responseStart: 40, responseEnd: 100, duration: 90,
+    }, {
+        name: 'https://tavern.example/api/worldinfo/get?token=private',
+        startTime: 20, fetchStart: 20, responseStart: 22, responseEnd: 25, duration: 5,
+    }, {
+        name: 'https://other.example/api/backends/chat-completions/generate',
+        startTime: 20, requestStart: 21, responseStart: 22, responseEnd: 25, duration: 5,
+    }, {
+        name: 'https://tavern.example/api/settings/get?token=private',
+        startTime: 20, requestStart: 21, responseStart: 22, responseEnd: 25, duration: 5,
+    }]);
+    const report = diagnostics.stop();
+    assert.deepEqual(report.generationRequestTimings, [{
+        startAtMs: 10, requestAtMs: 11, firstByteAtMs: 40, endAtMs: 100, durationMs: 90,
+    }]);
+    assert.deepEqual(report.worldBookResourceTimings, [{ atMs: 20, totalMs: 5, fetchToFirstByteMs: 2, receiveMs: 3 }]);
+    assert.doesNotMatch(JSON.stringify(report), /private|token=|api\/backends|api\/worldinfo|other\.example/);
+});
