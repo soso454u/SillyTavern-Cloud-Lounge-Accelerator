@@ -7,6 +7,7 @@ import path from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url);
+const { version } = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'));
 const css = await readFile(new URL('resource.css', root), 'utf8');
 const token = 'fixture-csrf';
 const html = `<!doctype html><html lang="zh"><meta charset="utf-8">
@@ -155,7 +156,7 @@ try {
     await mobile.getByText(/服务器功能需要安装/).waitFor();
     await mobile.getByRole('button', { name: '刷新', exact: true }).click();
     assert.equal(accessRequests, 1);
-    const cacheName = 'cloud-lounge-static-v2-2.3.0';
+    const cacheName = 'cloud-lounge-static-v2-' + version;
     await mobile.evaluate(async name => {
         const own = await caches.open(name);
         await own.put('/fixture.css', new Response('abc', { headers: { 'Content-Length': '3' } }));
@@ -165,7 +166,7 @@ try {
     }, cacheName);
     await mobile.getByRole('button', { name: '缓存清理', exact: true }).click();
     await mobile.getByRole('button', { name: '读取浏览器缓存' }).click();
-    await mobile.getByRole('checkbox', { name: '2.3.0 样式' }).check();
+    await mobile.getByRole('checkbox', { name: version + ' 样式' }).check();
     await mobile.getByRole('button', { name: '清理选中缓存' }).click();
     await mobile.getByRole('button', { name: '确认清理', exact: true }).click();
     await mobile.getByText(/删除成功 1/).waitFor();

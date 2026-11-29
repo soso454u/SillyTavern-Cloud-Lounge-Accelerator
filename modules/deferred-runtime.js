@@ -40,12 +40,15 @@ export function createDeferredRuntime({
     });
     const regexUiAdapter = new RegexUiAdapter({ onSaved: () => regexRefresh.noteChange(), extensionSettings });
     const streamingRender = new StreamingRenderOptimizer({ eventSource, eventTypes, getStreamingProcessor });
+    const getLifecycleDiagnostics = () => ({
+        chat: chatGenerationCode?.getDiagnostics() || null,
+        streaming: streamingRender.getLifecycleDiagnostics(),
+        scheduler: scheduler?.getDiagnostics?.() || null,
+        regex: { refreshing: regexRefresh.refreshing, dirty: regexRefresh.dirty },
+    });
     const performanceDiagnostics = new PerformanceDiagnostics(globalThis.window, {
         eventSource, eventTypes, scheduler,
-        getLifecycleDiagnostics: () => ({
-            chat: chatGenerationCode?.getDiagnostics() || null,
-            streaming: streamingRender?.getLifecycleDiagnostics?.() || null,
-        }),
+        getLifecycleDiagnostics,
     });
     const miniFeatures = new MiniFeatures({ regexUiAdapter, factories: {
         presetEntryActions: () => new PresetEntryActions({ isGenerating, extensionSettings, saveSettings: () => scriptApi.saveSettingsDebounced() }),
@@ -111,6 +114,7 @@ export function createDeferredRuntime({
                 streaming: this.streamingRender.getReport(),
                 scrolling: this.chatScrollActivity.getReport(),
                 performanceCapture: this.performanceDiagnostics.stop(),
+                resourceLifecycle: getLifecycleDiagnostics(),
                 memory: collectMemoryDiagnostics({ chat, characters: scriptApi?.characters }),
             };
             await copyDiagnosticText(JSON.stringify(report, null, 2));

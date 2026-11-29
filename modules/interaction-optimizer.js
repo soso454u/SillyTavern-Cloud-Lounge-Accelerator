@@ -8,7 +8,7 @@ import { PresetDragGuard } from './preset-drag-guard.js';
 export class InteractionOptimizer {
     constructor({ isGenerating, eventSource, eventTypes, onStatus = null } = {}) {
         this.onStatus = onStatus;
-        this.diagnostics = new InteractionDiagnostics();
+        this.diagnostics = new InteractionDiagnostics({ eventSource, eventTypes });
         this.promptToggle = new PromptToggleAdapter({ isGenerating, eventSource, eventTypes });
         this.presetDragGuard = new PresetDragGuard();
         this.mobileGuard = new MobileInteractionGuard({

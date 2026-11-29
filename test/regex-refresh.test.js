@@ -88,3 +88,30 @@ test('automatic refresh queries chat once and measures only matched messages', a
     assert.equal(scheduled, 3, 'two matching slices followed by one render slice');
     assert.deepEqual(updated, [1]);
 });
+
+test('a queued re-render skips an active message editor and any row replaced before its turn', async () => {
+    const chat = [{ mes: 'editing' }, { mes: 'old tail' }, { mes: 'renderable' }];
+    const textarea = {};
+    const rows = chat.map((_, id) => ({
+        isConnected: true,
+        getAttribute: () => String(id),
+        querySelector: selector => id === 0 && selector === '.mes_text > textarea#curEditTextarea' ? textarea : null,
+    }));
+    const updated = [], events = [];
+    const controller = new RegexRefreshController({
+        chat,
+        eventSource: { emit: (_type, id) => events.push(id) },
+        eventTypes: { MESSAGE_UPDATED: 'message-updated' },
+        scheduler: { schedule(callback) {
+            rows[1].isConnected = false;
+            chat[1] = { mes: 'new tail sharing the same ID' };
+            return callback(Infinity);
+        } },
+        importChatApi: async () => ({ updateMessageBlock: id => updated.push(id) }),
+    });
+    controller.getDescriptors = () => rows.map((element, messageId) => ({ element, messageId, visible: true }));
+    const result = await controller.reapply();
+    assert.equal(result.completed, 1);
+    assert.deepEqual(updated, [2]);
+    assert.deepEqual(events, [2]);
+});

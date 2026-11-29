@@ -1,8 +1,33 @@
+import { CLIENT_VERSION } from '../client-core.js';
+import { summarizeRejection } from './diagnostic-source.js';
+
 const STORAGE_KEY = 'cla-interaction-diagnostic-v1';
 const EVENT_LIMIT = 48;
 const PERSISTED_EVENT_LIMIT = 16;
 const CLICK_WAIT_MS = 850;
 const ERROR_WINDOW_MS = 2000;
+const CHAT_ACTION_SELECTOR = '#option_regenerate, .mes_edit_done';
+const CHAT_ACTION_WINDOW_MS = 30000;
+const CHAT_ACTION_LIMIT = 16;
+const CHAT_ACTION_EVENTS = {
+    CHAT_CHANGED: 'chat-changed',
+    MESSAGE_EDITED: 'message-edited',
+    MESSAGE_UPDATED: 'message-updated',
+    ITEMIZED_PROMPTS_SAVED: 'prompt-cache-saved',
+    GENERATION_STARTED: 'generation-started',
+    GENERATION_AFTER_COMMANDS: 'generation-after-commands',
+    MESSAGE_DELETED: 'message-deleted',
+    GENERATE_AFTER_DATA: 'generation-data-ready',
+    GENERATION_STOPPED: 'generation-stopped',
+    GENERATION_ENDED: 'generation-ended',
+    CHARACTER_MESSAGE_RENDERED: 'message-rendered',
+};
+const CHAT_REQUESTS = {
+    '/api/chats/save': 'chat-save',
+    '/api/chats/group/save': 'group-chat-save',
+    '/api/ping': 'server-ping',
+};
+const CHAT_GENERATION_TYPES = new Set(['regenerate', 'normal', 'continue', 'swipe', 'impersonate']);
 const CLIPBOARD_CORRELATION_MS = 15000;
 const BUSY_THRESHOLD_MS = 250;
 const MAX_REPORT_BYTES = 12000;
@@ -157,10 +182,11 @@ function detectBlocker(documentRef, event) {
     return null;
 }
 
-function errorDescriptor(event) {
+function errorDescriptor(event, origin) {
     const reason = event?.reason;
     const error = event?.error;
-    const name = safeToken(error?.name || reason?.name || event?.type || 'Error', 48) || 'Error';
+    const rejection = event?.type === 'unhandledrejection' ? summarizeRejection(reason, origin) : null;
+    const name = rejection?.name ?? (safeToken(error?.name || event?.type || 'Error', 48) || 'Error');
     let source = '';
     try {
         const pathname = new URL(event?.filename || '', globalThis.location?.origin || 'https://localhost').pathname;
@@ -178,6 +204,7 @@ function errorDescriptor(event) {
         resourceTag: sourceType === 'resource' ? resourceTag : undefined,
         name,
         source: source || undefined,
+        ...(rejection ? { frames: rejection.frames } : {}),
         line: Number.isFinite(event?.lineno) ? event.lineno : undefined,
         column: Number.isFinite(event?.colno) ? event.colno : undefined,
     };
@@ -288,12 +315,33 @@ export async function copyDiagnosticText(text, {
     return true;
 }
 
+function chatRequestTimings(windowRef, since) {
+    const entries = [];
+    const { performance, location } = windowRef ?? {};
+    if (!performance?.getEntriesByName || !location?.origin) return entries;
+    for (const [path, operation] of Object.entries(CHAT_REQUESTS)) {
+        const resource = performance.getEntriesByName(new URL(path, location.origin).href, 'resource');
+        for (let index = Math.max(0, resource.length - 4); index < resource.length; index++) {
+            const entry = resource[index];
+            if (!Number.isFinite(entry.startTime) || entry.startTime < since || !Number.isFinite(entry.duration)) continue;
+            entries.push({
+                operation,
+                atMs: Math.round(entry.startTime - since),
+                durationMs: Math.round(entry.duration),
+                ...(Number.isInteger(entry.responseStatus) && entry.responseStatus > 0 ? { status: entry.responseStatus } : {}),
+            });
+        }
+    }
+    return entries.sort((a, b) => a.atMs - b.atMs);
+}
+
 export class InteractionDiagnostics {
     constructor({
         documentRef = globalThis.document,
         windowRef = globalThis.window,
         navigatorRef = globalThis.navigator,
         storage = globalThis.localStorage,
+        eventSource = null, eventTypes = null,
         now = () => Date.now(),
         monotonicNow = () => globalThis.performance?.now?.() ?? Date.now(),
         setTimer = (...args) => globalThis.setTimeout(...args),
@@ -303,12 +351,16 @@ export class InteractionDiagnostics {
         this.window = windowRef;
         this.navigator = navigatorRef;
         this.storage = storage;
+        this.eventSource = eventSource;
+        this.eventTypes = eventTypes;
         this.now = now;
         this.monotonicNow = monotonicNow;
         this.setTimer = setTimer;
         this.clearTimer = clearTimer;
         this.events = [];
         this.listeners = [];
+        this.chatListeners = [];
+        this.chatAction = null;
         this.activePointer = null;
         this.lastUserState = null;
         this.lastSelectionAt = -Infinity;
@@ -339,6 +391,20 @@ export class InteractionDiagnostics {
         }
         this.listen(this.window, 'error', event => this.onError(event), true);
         this.listen(this.window, 'unhandledrejection', event => this.onError(event), true);
+        for (const [key, stage] of Object.entries(CHAT_ACTION_EVENTS)) {
+            const type = this.eventTypes?.[key];
+            if (!type || !this.eventSource?.on) continue;
+            const handler = (value, _options, dryRun) => {
+                if (key === 'CHAT_CHANGED') { this.chatAction = null; return; }
+                if (!this.currentChatAction()) return;
+                const generationEvent = key === 'GENERATION_STARTED' || key === 'GENERATION_AFTER_COMMANDS';
+                if (generationEvent && (dryRun || !CHAT_GENERATION_TYPES.has(value))) return;
+                if (key === 'GENERATE_AFTER_DATA' && _options === true) return;
+                this.recordChatStage(stage, generationEvent ? value : undefined);
+            };
+            this.eventSource.on(type, handler);
+            this.chatListeners.push([type, handler]);
+        }
         return true;
     }
 
@@ -383,12 +449,13 @@ export class InteractionDiagnostics {
             elementState: [],
             popups: [],
             phases: {},
-            targetElement: event.target,
+            // A pointer can disappear without an up/cancel event.
+            targetElement: event.target && typeof WeakRef === 'function' ? new WeakRef(event.target) : null,
         };
     }
 
     inspectPointerState(state) {
-        const target = state?.targetElement;
+        const target = state?.targetElement?.deref();
         if (!target || state.inspected || target.isConnected === false) return;
         state.inspected = true;
         const inspected = inspectElementChain(target, this.window);
@@ -407,9 +474,34 @@ export class InteractionDiagnostics {
         return pointerId === this.activePointer.pointerId ? this.activePointer : null;
     }
 
+    currentChatAction() {
+        if (this.chatAction && this.monotonicNow() - this.chatAction.lastClickAt > CHAT_ACTION_WINDOW_MS) {
+            this.chatAction = null;
+        }
+        return this.chatAction;
+    }
+
+    recordChatClick(target) {
+        const control = target?.closest?.(CHAT_ACTION_SELECTOR);
+        if (!control) return;
+        const stage = control.id === 'option_regenerate' ? 'regenerate-click' : 'edit-confirm-click';
+        const now = this.monotonicNow();
+        const action = this.currentChatAction();
+        if (!action || stage === 'edit-confirm-click') this.chatAction = { startAt: now, lastClickAt: now, stages: [] };
+        this.chatAction.lastClickAt = now;
+        this.recordChatStage(stage);
+    }
+
+    recordChatStage(stage, generationType) {
+        const { startAt, stages } = this.chatAction;
+        stages.push({ stage, atMs: Math.round(this.monotonicNow() - startAt), ...(generationType ? { generationType } : {}) });
+        if (stages.length > CHAT_ACTION_LIMIT) stages.splice(1, 1);
+    }
+
     onPointerEvent(event, phase) {
         if (!this.started) return;
         if (event.type !== 'pointercancel' && Number.isFinite(event.button) && event.button > 0) return;
+        if (event.type === 'click' && phase === 'capture') this.recordChatClick(event.target);
         if (event.type === 'pointerdown' && phase === 'capture') {
             if (this.activePointer) this.activePointer.targetElement = null;
             this.activePointer = this.createPointerState(event);
@@ -470,7 +562,7 @@ export class InteractionDiagnostics {
                 || (state.phases.upCapture && !state.phases.upBubble)
                 || state.phases.clickCapture)) this.inspectPointerState(state);
             try {
-                const target = state.targetElement;
+                const target = state.targetElement?.deref();
                 if (target?.hasPointerCapture?.(state.pointerId)) state.pointerCaptureStuck = true;
             } catch {
                 // Pointer capture support differs across WebKit versions.
@@ -492,14 +584,24 @@ export class InteractionDiagnostics {
     }
 
     onError(event) {
-        const error = errorDescriptor(event);
+        const error = errorDescriptor(event, this.window?.location?.origin);
         this.record(error.type, error);
         if (error.sourceType === 'resource') return;
         const state = this.activePointer && (!this.lastUserState
             || this.activePointer.startedAt >= this.lastUserState.startedAt)
             ? this.activePointer : this.lastUserState;
-        if (!state || this.monotonicNow() - state.startedAt > ERROR_WINDOW_MS) return;
-        this.persistAnomaly('business-exception', state, { error });
+        const recentPointer = state && this.monotonicNow() - state.startedAt <= ERROR_WINDOW_MS ? state : null;
+        const action = error.type === 'unhandledrejection' ? this.currentChatAction() : null;
+        if (!recentPointer && !action) return;
+        let chatAction;
+        if (action) {
+            this.recordChatStage('unhandled-rejection');
+            chatAction = {
+                stages: action.stages.slice(),
+                requests: chatRequestTimings(this.window, action.startAt),
+            };
+        }
+        this.persistAnomaly('business-exception', recentPointer, { error, ...(chatAction ? { chatAction } : {}) });
     }
 
     persistAnomaly(kind, state, extra = {}) {
@@ -511,12 +613,13 @@ export class InteractionDiagnostics {
             if (previous?.kind && previous.kind !== 'unconfirmed') return;
             this.lastUnconfirmedActivityAt = this.lastClipboardActivityAt;
         }
-        if (previous?.kind && previous.kind !== kind
+        if (!extra.chatAction && previous?.kind && previous.kind !== kind
             && Number.isFinite(previousAt) && this.now() - previousAt < 30000
             && (ANOMALY_PRIORITY[previous.kind] || 0) > (ANOMALY_PRIORITY[kind] || 0)) return;
         this.inspectPointerState(state);
         const report = {
             schema: 1,
+            pluginVersion: CLIENT_VERSION,
             recordedAt: new Date(this.now()).toISOString(),
             kind,
             environment: Number(this.navigator?.maxTouchPoints || 0) > 0 ? 'touch' : 'desktop',
@@ -573,6 +676,9 @@ export class InteractionDiagnostics {
             target.removeEventListener?.(type, handler, capture);
         }
         this.listeners = [];
+        for (const [type, handler] of this.chatListeners) this.eventSource?.removeListener?.(type, handler);
+        this.chatListeners.length = 0;
+        this.chatAction = null;
         if (this.analysisTimer !== null) this.clearTimer(this.analysisTimer);
         this.analysisTimer = null;
         for (const timer of this.delayTimers.values()) this.clearTimer(timer);

@@ -252,10 +252,14 @@ export class RegexRefreshController {
                     const updateEvents = [];
                     batch = getAdaptiveBatchSize({ previousFrameMs, currentBatch: batch });
                     for (let count = 0; cursor < descriptors.length && count < batch && isCurrent(); count++) {
-                        const { messageId, visible, recent } = descriptors[cursor];
+                        const { element, messageId, visible, recent } = descriptors[cursor];
                         if (visible !== lead.visible || (!visible && recent !== lead.recent)) break;
                         cursor += 1;
-                        if (!this.chat[messageId]) continue;
+                        if (!this.chat[messageId] || !element || element.isConnected === false
+                            || element.getAttribute('mesid') !== String(messageId)) continue;
+                        // Native rendering replaces .mes_text, including an
+                        // editor whose contents have not been saved yet.
+                        if (element.querySelector?.('.mes_text > textarea#curEditTextarea')) continue;
                         try {
                             api.updateMessageBlock(messageId, this.chat[messageId], { rerenderMessage: true });
                             if (this.eventTypes?.MESSAGE_UPDATED) {

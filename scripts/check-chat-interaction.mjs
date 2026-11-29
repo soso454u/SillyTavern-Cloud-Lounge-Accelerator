@@ -8,7 +8,7 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const prefix='/scripts/extensions/third-party/cla/';
 const assets=new Map(await Promise.all([
-    'modules/chat-optimizer.js','modules/chat-generation-code.js','modules/interaction-diagnostics.js','modules/interaction-recovery-guard.js','client-core.js','utils/scheduler.js',
+    'modules/chat-optimizer.js','modules/chat-generation-code.js','modules/interaction-diagnostics.js', 'modules/diagnostic-source.js','modules/interaction-recovery-guard.js','client-core.js','utils/scheduler.js',
 ].map(async file=>[prefix+file,await readFile(new URL('../'+file,import.meta.url),'utf8')])));
 assets.set('/scripts/power-user.js','export const power_user={chat_truncation:100};');
 assets.set('/lib.js',`export const hljs={highlightElement(code){window.highlights++;code.innerHTML='<span class="hljs-keyword">'+code.textContent+'</span>';code.dataset.highlighted='yes';}};`);

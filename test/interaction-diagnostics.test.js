@@ -175,3 +175,80 @@ test('a failed control receives a deferred snapshot and a cancelled pointer rele
     diagnostics.onPointerEvent({type:'pointercancel',target,pointerId:2}, 'capture');
     assert.equal(state.targetElement, null);
 });
+
+test('captures regeneration rejection frames and native milestones outside a performance recording', () => {
+    let clock = 100;
+    const native = new Map();
+    const windowListeners = new Map(), documentListeners = new Map();
+    const listen = registry => ({
+        addEventListener: (type, fn, capture) => registry.set(type + ':' + capture, fn),
+        removeEventListener: (type, _fn, capture) => registry.delete(type + ':' + capture),
+    });
+    const eventTypes = Object.fromEntries([
+        'MESSAGE_EDITED', 'MESSAGE_UPDATED', 'GENERATION_STARTED', 'MESSAGE_DELETED', 'GENERATE_AFTER_DATA', 'CHAT_CHANGED',
+    ].map(type => [type, type]));
+    const diagnostics = new InteractionDiagnostics({
+        storage: memoryStorage(), now: () => 2000 + clock, monotonicNow: () => clock,
+        documentRef: listen(documentListeners),
+        windowRef: { ...listen(windowListeners), location: { origin: 'https://tavern.test' },
+            performance: { getEntriesByName: name => name.endsWith('/api/chats/save') ? [{
+                startTime: 400, duration: 50, responseStatus: 200, name: name + '?private',
+            }] : [] } },
+        eventTypes,
+        eventSource: { on: (type, fn) => native.set(type, fn), removeListener: type => native.delete(type) },
+    });
+    diagnostics.start();
+    diagnostics.start();
+    const click = name => documentListeners.get('click:true')({
+        type: 'click', target: { closest: selector => selector.includes(name) ? { id: name.slice(1) } : null },
+    });
+    click('.mes_edit_done');
+    clock = 110;
+    native.get('MESSAGE_EDITED')();
+    clock = 250;
+    native.get('MESSAGE_UPDATED')();
+    clock = 3600;
+    click('#option_regenerate');
+    native.get('GENERATION_STARTED')('quiet');
+    native.get('GENERATION_STARTED')('normal', {}, true);
+    clock = 3650;
+    native.get('GENERATION_STARTED')('regenerate', {}, false);
+    clock = 4150;
+    native.get('MESSAGE_DELETED')();
+    clock = 4700;
+    const reject = () => windowListeners.get('unhandledrejection:true')({
+        type: 'unhandledrejection',
+        reason: { name: 'Error', stack: 'Error: private message\n    at Generate (https://tavern.test/script.js?token=private:5300:21)' },
+        preventDefault: () => assert.fail('the browser must still receive the rejection'),
+    });
+    reject();
+    const report = diagnostics.getReport();
+    assert.equal(report.kind, 'business-exception');
+    assert.equal(report.pointer, null, 'keyboard/programmatic click does not require a pointer state');
+    assert.deepEqual(report.error.frames, [{ category: 'native-core', line: 5300, column: 21 }]);
+    assert.deepEqual(report.chatAction.stages.map(({ stage }) => stage), [
+        'edit-confirm-click', 'message-edited', 'message-updated', 'regenerate-click',
+        'generation-started', 'message-deleted', 'unhandled-rejection',
+    ]);
+    assert.equal(report.chatAction.stages[4].generationType, 'regenerate');
+    assert.equal(report.chatAction.stages.at(-1).atMs, 4600);
+    assert.deepEqual(report.chatAction.requests, [{ operation: 'chat-save', atMs: 300, durationMs: 50, status: 200 }]);
+    assert.doesNotMatch(JSON.stringify(report), /private|https?:/);
+    native.get('CHAT_CHANGED')();
+    clock += 1000;
+    reject();
+    assert.deepEqual(diagnostics.getReport(), report, 'a later error must not inherit milestones from the old chat');
+    diagnostics.stop();
+    assert.equal(native.size + documentListeners.size + windowListeners.size, 0);
+});
+
+test('an interrupted pointer keeps only a weak reference to the clicked message', () => {
+    const diagnostics = new InteractionDiagnostics({ documentRef: {}, windowRef: {} });
+    diagnostics.started = true;
+    const target = { localName: 'div', classList: ['mes'], closest: () => null, isConnected: true };
+    diagnostics.onPointerEvent({ type: 'pointerdown', target, pointerId: 7 }, 'capture');
+    assert.ok(diagnostics.activePointer.targetElement instanceof WeakRef);
+    assert.equal(diagnostics.activePointer.targetElement.deref(), target);
+    assert.notEqual(diagnostics.activePointer.targetElement, target);
+    diagnostics.stop();
+});
