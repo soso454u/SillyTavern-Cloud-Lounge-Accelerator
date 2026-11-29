@@ -6,6 +6,8 @@ function fixture() {
     let now = 0, timerId = 0, heap = 100;
     const timers = new Map();
     const observers = [];
+    const documentListeners = new Map();
+    const windowListeners = new Map();
     class Observer {
         static supportedEntryTypes = ['longtask', 'long-animation-frame'];
         constructor(callback) { this.callback = callback; observers.push(this); }
@@ -16,9 +18,11 @@ function fixture() {
     const windowRef = {
         document: {
             getElementById: () => null,
-            addEventListener() {},
-            removeEventListener() {},
+            addEventListener(type, listener) { documentListeners.set(type, listener); },
+            removeEventListener(type) { documentListeners.delete(type); },
         },
+        addEventListener(type, listener) { windowListeners.set(type, listener); },
+        removeEventListener(type) { windowListeners.delete(type); },
         location: { origin: 'https://tavern.example' },
         performance: { now: () => now, memory: { get usedJSHeapSize() { return heap; }, totalJSHeapSize: 200, jsHeapSizeLimit: 1000 } },
         PerformanceObserver: Observer,
@@ -28,7 +32,7 @@ function fixture() {
         cancelAnimationFrame() {},
     };
     return {
-        windowRef, timers, observers,
+        windowRef, timers, observers, documentListeners, windowListeners,
         advance(value) { now = value; },
         setHeap(value) { heap = value; },
         runTimer(delay) {
@@ -106,7 +110,7 @@ test('opt-in capture samples only numeric heap stages and clears its sample time
     assert.equal(env.observers.every(observer => observer.disconnected), true);
 });
 
-test('generation diagnostics distinguish regeneration and dry-run stages and release temporary listeners', () => {
+test('generation diagnostics keep the native render event after unlock and distinguish dry-run stages', () => {
     const env = fixture();
     const handlers = new Map();
     const eventSource = {
@@ -128,8 +132,9 @@ test('generation diagnostics distinguish regeneration and dry-run stages and rel
     handlers.get('CHAT_COMPLETION_PROMPT_READY')();
     handlers.get('GENERATE_AFTER_DATA')();
     handlers.get('STREAM_TOKEN_RECEIVED')();
-    handlers.get('CHARACTER_MESSAGE_RENDERED')();
     handlers.get('GENERATION_ENDED')();
+    handlers.get('CHARACTER_MESSAGE_RENDERED')(12, 'first_message');
+    handlers.get('CHARACTER_MESSAGE_RENDERED')(13, 'regenerate');
     handlers.get('GENERATION_STARTED')('normal', {}, true);
     handlers.get('GENERATION_AFTER_COMMANDS')('normal', {}, true);
     handlers.get('WORLDINFO_ENTRIES_LOADED')();
@@ -142,13 +147,48 @@ test('generation diagnostics distinguish regeneration and dry-run stages and rel
     assert.deepEqual(report.generations[0].stages.map(item => item.stage), [
         'generation-started', 'old-message-removed', 'prompt-combine-start',
         'prompt-combine-end', 'prompt-ready', 'generation-data-ready', 'first-token',
-        'message-rendered', 'generation-ended',
+        'generation-ended', 'message-rendered',
     ]);
     assert.deepEqual(report.generations[1].stages.map(item => item.stage), [
         'generation-started', 'commands-complete', 'world-entries-loaded', 'first-world-scan-pass-complete',
         'generation-data-ready', 'dry-run-complete',
     ]);
     assert.equal(handlers.size, 0);
+});
+
+test('a regenerate click and a rejection before generation start remain visible in the same capture', () => {
+    const env = fixture();
+    const diagnostics = new PerformanceDiagnostics(env.windowRef);
+    diagnostics.start();
+    env.advance(20);
+    env.documentListeners.get('click')({ timeStamp: 20, target: { closest: selector => selector === '#option_regenerate' } });
+    env.advance(673);
+    const reason = new Error('private response text');
+    reason.stack = [
+        'Error: private response text',
+        '    at privateName (https://tavern.example/script.js?token=secret:4277:19)',
+        'privateAsync@https://tavern.example/scripts/PromptManager.js:872:22',
+        '    at https://tavern.example/scripts/extensions/third-party/private-extension/main.js:12:13',
+        '    at https://other.example/private-handler.js:101:102',
+        '    at https://tavern.example/scripts/utils.js:99:21',
+    ].join('\n');
+    const rejection = { timeStamp: 673, reason, preventDefault: () => assert.fail('rejection must remain visible to the browser') };
+    env.windowListeners.get('unhandledrejection')(rejection);
+    const report = diagnostics.stop();
+    assert.ok(Number.isFinite(Date.parse(report.startedAt)));
+    assert.deepEqual(report.generations, []);
+    assert.deepEqual(report.interactions, [{ operation: 'regenerate-click', atMs: 20 }]);
+    assert.deepEqual(report.unhandledRejections, [{
+        atMs: 673, name: 'Error', frames: [
+            { category: 'native-core', line: 4277, column: 19 },
+            { category: 'native-prompt-manager', line: 872, column: 22 },
+            { category: 'third-party-extension' },
+            { category: 'external' },
+        ],
+    }]);
+    assert.doesNotMatch(JSON.stringify(report), /private|token=|secret|https?:/);
+    assert.equal(env.windowListeners.size, 0);
+    assert.equal(env.documentListeners.size, 0);
 });
 
 test('resource timing capture stores only bounded numeric timings, not request URLs', () => {

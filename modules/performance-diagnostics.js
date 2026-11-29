@@ -13,6 +13,9 @@ const KNOWN_SCRIPTS = new Map([
     ['/scripts/RossAscends-mods.js', 'native-interface'],
     ['/scripts/openai.js', 'native-presets'],
     ['/scripts/PromptManager.js', 'native-prompt-manager'],
+    ['/scripts/events.js', 'native-events'],
+    ['/scripts/group-chats.js', 'native-group-chats'],
+    ['/scripts/tokenizers.js', 'native-tokenizers'],
     ['/scripts/extensions/regex/engine.js', 'native-regex'],
     ['/lib/select2.min.js', 'select2'],
     ['/lib/pagination.js', 'pagination'],
@@ -32,6 +35,10 @@ function scriptCategory(source, origin) {
     }
 }
 
+function isKnownScript(category) {
+    return category.startsWith('native-') || ['accelerator', 'select2', 'pagination'].includes(category);
+}
+
 function summarizeScripts(scripts, origin) {
     const longest = [];
     const limit = Math.min(scripts?.length || 0, 64);
@@ -44,7 +51,7 @@ function summarizeScripts(scripts, origin) {
     }
     return longest.map(script => {
         const category = scriptCategory(script.sourceURL, origin);
-        const knownSource = category.startsWith('native-') || ['accelerator', 'select2', 'pagination'].includes(category);
+        const knownSource = isKnownScript(category);
         const functionName = knownSource && safeCodeName(script.sourceFunctionName);
         const invoker = knownSource && safeCodeName(script.invoker);
         return {
@@ -58,6 +65,30 @@ function summarizeScripts(scripts, origin) {
             forcedStyleAndLayoutMs: ms(script.forcedStyleAndLayoutDuration),
         };
     });
+}
+
+const REJECTION_NAMES = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'AbortError', 'TimeoutError']);
+
+function summarizeRejection(reason, origin) {
+    const frames = [];
+    let name = 'other';
+    try {
+        const candidate = reason?.name;
+        if (REJECTION_NAMES.has(candidate)) name = candidate;
+        const stack = reason?.stack;
+        if (typeof stack === 'string') {
+            for (const line of stack.slice(0, 8192).split('\n', 16)) {
+                // Chromium and Firefox/WebKit serialize stack locations differently.
+                const location = /^\s*(?:at\s+(?:.*?\()?|[^@]*@)(https?:\/\/[^\s()]+):(\d{1,8}):(\d{1,8})\)?\s*$/u.exec(line);
+                if (!location) continue;
+                const [, address, lineNumber, column] = location;
+                const category = scriptCategory(address, origin);
+                frames.push(isKnownScript(category) ? { category, line: Number(lineNumber), column: Number(column) } : { category });
+                if (frames.length === 4) break;
+            }
+        }
+    } catch { /* A rejection reason may be an arbitrary object. */ }
+    return { name, frames };
 }
 
 function safeCodeName(value) {
@@ -147,13 +178,13 @@ export class PerformanceDiagnostics {
     start(onFinish) {
         if (this.active || !this.performance?.now) return false;
         const current = this.session = {
-            start: this.performance.now(), onFinish,
+            start: this.performance.now(), startedAt: new Date().toISOString(), onFinish,
             listeners: [], observers: [], frames: new Set(), interactions: [],
             longtask: [], 'long-animation-frame': [], dropped: {}, supported: [],
-            generationRequests: [], worldRequests: [],
+            generationRequests: [], worldRequests: [], unhandledRejections: [],
             world: null, scroll: null, scrollTimer: null, timer: null, heapTimer: null,
             heapStages: [{ stage: 'start', atMs: 0, ...this.readHeap() }],
-            generations: [], generation: null, regenerateClickAt: null,
+            generations: [], generation: null, awaitingRendered: null, regenerateClickAt: null,
         };
         const listen = (element, name, callback) => {
             if (!element) return;
@@ -173,14 +204,22 @@ export class PerformanceDiagnostics {
         const chat = this.document.getElementById('chat');
 
         listen(this.document, 'click', event => {
-            if (event.target?.closest?.('#option_regenerate')) current.regenerateClickAt = this.eventTime(event);
-            else if (event.target?.closest?.('#extensionsMenuButton, #extensions-settings-button .drawer-toggle')) {
+            if (event.target?.closest?.('#option_regenerate')) {
+                current.regenerateClickAt = this.eventTime(event);
+                this.record(current, 'interactions', { operation: 'regenerate-click', atMs: ms(current.regenerateClickAt - current.start) });
+            } else if (event.target?.closest?.('#extensionsMenuButton, #extensions-settings-button .drawer-toggle')) {
                 this.afterFrame(current, 'extensions-toggle', this.eventTime(event));
             } else if (event.target?.closest?.('#ai-config-button .drawer-toggle, #completion_prompt_manager .prompt-manager-toggle-action')) {
                 this.afterFrame(current, 'preset-toggle', this.eventTime(event));
             } else if (event.target?.closest?.('#regex_container :is(.inline-drawer-toggle, .cla-regex-organizer-toggle, .cla-regex-collection-toggle)')) {
                 this.afterFrame(current, 'regex-toggle', this.eventTime(event));
             }
+        });
+        listen(this.window, 'unhandledrejection', event => {
+            this.record(current, 'unhandledRejections', {
+                atMs: ms(this.eventTime(event) - current.start),
+                ...summarizeRejection(event.reason, this.window.location.origin),
+            });
         });
         listenEvent('GENERATION_STARTED', (type, _options, dryRun = false) => {
             this.beginGeneration(current, type, dryRun);
@@ -212,14 +251,29 @@ export class PerformanceDiagnostics {
             this.generationStage(current, 'first-token');
             this.generationDisplayFrame(current, generation);
         });
-        listenEvent('CHARACTER_MESSAGE_RENDERED', () => {
-            if (!current.generation?.dryRun) this.generationStage(current, 'message-rendered', true);
+        listenEvent('CHARACTER_MESSAGE_RENDERED', (_messageId, type) => {
+            if (current.generation && !current.generation.dryRun) {
+                this.generationStage(current, 'message-rendered', true);
+            } else if (current.awaitingRendered && current.awaitingRendered.type === type) {
+                this.generationStage(current, 'message-rendered', true, current.awaitingRendered);
+                current.awaitingRendered = null;
+            }
         });
-        for (const name of ['GENERATION_STOPPED', 'GENERATION_ENDED']) listenEvent(name, () => {
-            if (!current.generation?.dryRun) this.endGeneration(current, name.toLowerCase().replace('_', '-'));
+        listenEvent('GENERATION_ENDED', () => {
+            const generation = current.generation;
+            if (!generation || generation.dryRun) return;
+            // Native streaming unlocks the UI before emitting the final render event.
+            if (generation.firstToken && !generation.stages.some(item => item.stage === 'message-rendered')) {
+                current.awaitingRendered = generation;
+            }
+            this.endGeneration(current, 'generation-ended');
+        });
+        listenEvent('GENERATION_STOPPED', () => {
+            if (!current.generation?.dryRun) this.endGeneration(current, 'generation-stopped');
         });
         listenEvent('CHAT_CHANGED', () => {
             this.endGeneration(current, 'chat-changed');
+            current.awaitingRendered = null;
             current.regenerateClickAt = null;
         });
 
@@ -291,6 +345,7 @@ export class PerformanceDiagnostics {
 
     beginGeneration(current, type, dryRun) {
         this.endGeneration(current, 'another-generation-started');
+        current.awaitingRendered = null;
         // Quiet requests may run alongside a foreground stream; their
         // unlabelled events cannot be attributed to that stream.
         if (type === 'quiet') return;
@@ -318,8 +373,7 @@ export class PerformanceDiagnostics {
         current.generation = null;
     }
 
-    generationStage(current, stage, once = false) {
-        const generation = current.generation;
+    generationStage(current, stage, once = false, generation = current.generation) {
         if (!generation) return;
         if (once && generation.stages.some(item => item.stage === stage)) return;
         if (generation.stages.length >= STAGE_LIMIT) {
@@ -496,6 +550,7 @@ export class PerformanceDiagnostics {
         }
         this.report = {
             schema: 2,
+            startedAt: current.startedAt,
             sampledMs: ms(this.performance.now() - current.start),
             supported: current.supported,
             interactions: current.interactions,
@@ -506,6 +561,7 @@ export class PerformanceDiagnostics {
             heapStages: current.heapStages,
             heapCoverage: 'numeric snapshots during opt-in capture; no forced GC or retained heap objects',
             generations: current.generations.map(({ firstToken, ...generation }) => generation),
+            unhandledRejections: current.unhandledRejections,
             resourceLifecycle: {
                 scopedToOptInCapture: true,
                 activeObservers: 0,
