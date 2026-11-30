@@ -109,6 +109,11 @@ test('compares card metadata and images and keeps separately named chat historie
     await put('chats/A/same.jsonl.gz', gzipSync(chat('shared', 23)));
     await put('chats/B/other.jsonl', chat('global'));
     const [first, second, third, fourth] = await all('characters');
+    assert.equal(first.edit.kind, 'character');
+    assert.equal(first.native, null, 'a newly written card can open in the native editor before deletion becomes available');
+    const settings = (await all('')).find(item => item.name === 'settings.json');
+    assert.equal(settings.edit, null);
+    assert.equal(settings.native, null);
     const preview = await call('/content', first);
     assert.equal(preview.type, 'character');
     assert.equal(preview.card.embedded.count, 1);
@@ -223,4 +228,26 @@ test('combined delete skips the card if any selected history fails', async () =>
     assert.deepEqual(actions, ['chat']);
     assert.equal(result.failed, 1);
     assert.equal(result.skipped, 1);
+});
+
+test('an active card does not block deletion of other selected cards', async () => {
+    const client = new ResourceClient({ isBusy: () => false });
+    const removed = [];
+    client.request = async (method, { body }) => {
+        if (method === '/native/prepare') return { receipt: 'fixture' };
+        if (method === '/native/execute') { removed.push(body.key); return {}; }
+        if (method === '/native/result') return { removed: true, size: 1, allocated: 1 };
+        return {};
+    };
+    const entries = ['active.png', 'other.png'].map(name => ({ root: 'user', path: 'characters/' + name, native: { kind: 'character', name } }));
+    const result = await client.deleteItems('opaque', entries, {
+        confirmUserData: true,
+        signal: new AbortController().signal,
+        prepareNative: async action => {
+            if (action.name === 'active.png') throw new Error('角色正在当前聊天中使用');
+            return execute => execute();
+        },
+    });
+    assert.deepEqual(removed, [entryKey(entries[1])]);
+    assert.deepEqual([result.success, result.failed, result.skipped], [1, 1, 0]);
 });

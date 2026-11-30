@@ -2,7 +2,7 @@ import path from 'node:path';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, unlinkSync } from 'node:fs';
 import { lstat, open, opendir, realpath, statfs } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { archivedChat, hasVectorHeader, isVectorIndex, nativeAction, stableFile } from './resource-rules.js';
+import { archivedChat, hasVectorHeader, isVectorIndex, nativeAction, nativeIdentity, stableFile } from './resource-rules.js';
 
 export const PAGE_SIZE = 50;
 export const MAX_SELECTION = 200;
@@ -157,12 +157,20 @@ async function verifiedVector(root, relative, stat) {
 export async function describe(root, relative, stat) {
     const directory = stat.isDirectory();
     const category = categoryFor(root, relative, directory);
-    const native = nativeAction(root, relative, stat);
+    const edit = !directory && stat.nlink === 1n && stat.dev === root.device && stat.ino ? nativeIdentity(root, relative) : null;
+    const native = edit && stableFile(root, stat) ? edit : null;
     const vector = category === 'vectors' && await verifiedVector(root, relative, stat);
     const archive = archivedChat(root, relative, stat);
+    const risk = native ? 'native' : vector ? 'vector' : archive ? 'archived-chat' : await riskFor(root, relative, stat, category);
+    let protection = null;
+    if (directory) protection = '请展开文件夹并选择其中的文件';
+    else if (!native && edit) protection = '最近一分钟内有变更，请稍后刷新再删除';
+    else if (stat.nlink !== 1n || stat.dev !== root.device || !stat.ino) protection = '文件与其他位置共享或文件系统标识无法核实';
+    else if (risk === 'protected' || root.kind !== 'user' && root.kind !== 'character-cache') protection = '系统、配置或来源无法核实的数据';
+    else if (['unknown', 'user'].includes(risk)) protection = '酒馆未提供已核实的管理方式';
     return {
         root: root.id, path: relative, name: relative.split('/').at(-1),
-        directory, category, native, risk: native ? 'native' : vector ? 'vector' : archive ? 'archived-chat' : await riskFor(root, relative, stat, category),
+        directory, category, native, edit, risk, protection,
         size: directory ? null : Number(stat.size), allocated: directory ? null : alloc(stat),
         modified: Number(stat.mtimeMs), stamp: stamp(stat),
     };

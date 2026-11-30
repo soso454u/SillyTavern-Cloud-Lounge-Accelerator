@@ -36,8 +36,8 @@ export function archivedChat(root, relative, stat) {
         && (chat.length === 2 && NATIVE_FILENAME.test(chat[0]) && !chat[0].includes('.png') || inDirectory(root, full, 'groupChats').length === 1);
 }
 
-export function nativeAction(root, relative, stat) {
-    if (root.kind !== 'user' || !stableFile(root, stat)) return null;
+export function nativeIdentity(root, relative) {
+    if (root.kind !== 'user') return null;
     const target = path.join(root.path, relative);
     const name = path.basename(target);
     if (CORE_NAME.test(name) || !NATIVE_FILENAME.test(name)) return null;
@@ -54,6 +54,10 @@ export function nativeAction(root, relative, stat) {
         }
     }
     return null;
+}
+
+export function nativeAction(root, relative, stat) {
+    return stableFile(root, stat) ? nativeIdentity(root, relative) : null;
 }
 
 export function isVectorIndex(root, relative, stat) {

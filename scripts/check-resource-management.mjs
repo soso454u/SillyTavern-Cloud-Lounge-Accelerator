@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium, webkit } = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url);
 const { version } = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'));
 const css = await readFile(new URL('resource.css', root), 'utf8');
@@ -25,12 +25,17 @@ import { PerformanceDiagnostics } from '/modules/performance-diagnostics.js';
 if (location.search.includes('light')) document.documentElement.classList.add('light');
 const performanceDiagnostics = new PerformanceDiagnostics(window);
 window.performanceDiagnostics = performanceDiagnostics;
+const scriptApi = {
+    characters: [{avatar:'示范角色.png'}, {avatar:'权限示例.png'}, {avatar:'编辑示例.png'}],
+    async selectCharacterById(index) { this.this_chid = index; window.nativeCharacter = this.characters[index].avatar; },
+    async printCharacters() {}, setCharacterId(index) { this.this_chid = index; },
+};
 const cacheController = { findRegistration: async () => null, isOurs: () => false, cancelWarmup() {} };
 new SettingsPanel({
     settings: {}, getStatus: async () => ({}),
     worldInfoPageSize: { read: async () => 25, set: async () => {} },
     resourceOptions: {
-        cacheController, performanceDiagnostics, isBusy: () => false, chat: [{ mes: 'Fixture' }],
+        cacheController, performanceDiagnostics, scriptApi, isBusy: () => false, chat: [{ mes: 'Fixture' }],
         getChatId: () => 'fixture', getRequestHeaders: () => ({ 'X-CSRF-Token': '${token}' }),
     },
 }).mount();
@@ -42,6 +47,12 @@ const rows = Array.from({ length: 40 }, (_, i) => ({
     risk: 'user-image', size: 512, allocated: 4096, modified: Date.now(), stamp: 'fixture-' + i,
 }));
 const folder = { root: 'user', path: 'vault', name: '图片文件夹', directory: true, category: 'images', risk: 'user' };
+const characters = Array.from({ length: 32 }, (_, index) => {
+    const name = ['权限示例.png', '编辑示例.png', '示范角色.png'][index - 29] ?? `角色-${index}.png`;
+    const native = { kind: 'character', name };
+    return { ...rows[index], category: 'characters', path: 'characters/' + name, name, risk: 'native', native, edit: native };
+});
+let nativeDeletes = 0;
 const noServer = new Set();
 let preview, scanCount = 0, cancelled = 0, deletes = 0;
 const server = createServer(async (request, response) => {
@@ -62,15 +73,41 @@ const server = createServer(async (request, response) => {
             for await (const chunk of request) raw += chunk;
             data = JSON.parse(raw);
         }
-        if (endpoint === '/access') return json({ ok: true, admin: false, roots: [{ id: 'user', label: '我的数据' }] });
+        if (endpoint === '/access') return json({ ok: true, admin: false, relations: true, collections: { characters: 'characters' }, roots: [{ id: 'user', label: '我的数据' }] });
         if (endpoint === '/list') {
-            const matching = url.searchParams.get('path') ? rows.filter(item => item.name.includes(url.searchParams.get('q') || '')) : [folder];
+            const selectedPath = url.searchParams.get('path');
+            const matching = (selectedPath === 'characters' ? characters : selectedPath ? rows : [folder])
+                .filter(item => item.name.includes(url.searchParams.get('q') || ''));
             return json({ ok: true, rows: matching, page: 0, pageSize: 50, total: matching.length, files: matching.length, folders: 1 });
         }
+        if (endpoint === '/content') {
+            const item = characters.find(character => character.path === url.searchParams.get('path'));
+            if (item?.name === '权限示例.png') return json({ ok: false, error: '当前会话无法读取示例角色卡' }, 403);
+            if (item) return json({
+                ok: true, type: 'character', item, card: { name: item.name, spec: 'chara_card_v3', fields: {}, alternateGreetings: [] },
+                refs: [], groups: [], issues: [], history: { rows: [], total: 0, page: 0, pageSize: 24 },
+            });
+        }
         if (endpoint === '/preview') {
-            preview = rows.filter(item => data.entries.some(entry => entry.path === item.path));
+            preview = [...rows, ...characters].filter(item => data.entries.some(entry => entry.path === item.path));
+            if (preview.some(item => item.name === '权限示例.png')) return json({ ok: false, error: '服务端拒绝删除示例角色卡' }, 403);
             return json({ ok: true, plan: 'fixture-plan', entries: preview });
         }
+        if (endpoint === '/native/prepare') {
+            assert.equal(data.confirmUserData, true);
+            return json({ ok: true, receipt: 'fixture-receipt' });
+        }
+        if (endpoint === '/native/execute') {
+            assert.equal(data.receipt, 'fixture-receipt');
+            assert.equal(data.confirmLinkedCache, false);
+            const [, selectedPath] = JSON.parse(data.key);
+            const index = characters.findIndex(item => item.path === selectedPath);
+            assert.ok(index >= 0);
+            characters.splice(index, 1);
+            nativeDeletes++;
+            return json({ ok: true });
+        }
+        if (endpoint === '/native/result') return json({ ok: true, removed: true, size: 512, allocated: 4096 });
         if (endpoint === '/delete') {
             assert.equal(data.confirmUserData, true);
             assert.equal(data.plan, 'fixture-plan');
@@ -89,6 +126,7 @@ const server = createServer(async (request, response) => {
         return json({ ok: false }, 404);
     }
     const file = url.pathname.slice(1);
+    if (file === 'group-chats.js') return response.writeHead(200, { 'Content-Type': 'application/javascript' }).end('export const groups = []; export const selected_group = null;');
     if (file === 'resource.css') return response.writeHead(200, { 'Content-Type': 'application/javascript' }).end('export default ' + JSON.stringify(css));
     if (!/^(?:style\.css|(?:ui|modules|utils)\/[a-z0-9-]+\.js|client-core\.js)$/.test(file)) return response.writeHead(404).end();
     try {
@@ -100,7 +138,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = 'http://127.0.0.1:' + server.address().port;
 let browser;
 try {
-    browser = await chromium.launch({ headless: true, ...(process.env.CLA_BROWSER_EXECUTABLE ? { executablePath: process.env.CLA_BROWSER_EXECUTABLE } : {}) });
+    browser = await (process.env.CLA_RESOURCE_WEBKIT === '1' ? webkit : chromium).launch({ headless: true, ...(process.env.CLA_BROWSER_EXECUTABLE ? { executablePath: process.env.CLA_BROWSER_EXECUTABLE } : {}) });
     const desktop = await browser.newPage({ viewport: { width: 1280, height: 840 } });
     const errors = [];
     desktop.on('pageerror', error => errors.push(error));
@@ -147,6 +185,48 @@ try {
     assert.equal(await desktop.getByRole('dialog').count(), 0);
     assert.deepEqual(errors, []);
 
+    for (const touch of [false, true]) {
+        const page = await browser.newPage(touch ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 840 } });
+        await page.goto(url);
+        await open(page);
+        await page.getByRole('button', { name: '文件管理' }).click();
+        await page.getByRole('button', { name: '角色卡', exact: true }).click();
+        const row = name => page.locator('.cla-resource-file').filter({ has: page.getByRole('button', { name, exact: true }) });
+        const denied = row('权限示例.png');
+        await denied.scrollIntoViewIfNeeded();
+        await denied.getByRole('button', { name: '展开角色' }).click();
+        const details = page.locator('#cla-resource-inline-detail');
+        await details.getByText('当前会话无法读取示例角色卡').waitFor();
+        assert.equal(await details.evaluate(element => element.previousElementSibling.dataset.path), 'characters/权限示例.png');
+        assert.equal(await details.getByRole('button', { name: '重试' }).isVisible(), true);
+        await denied.getByRole('button', { name: '删除角色卡' }).click();
+        await denied.getByText('服务端拒绝删除示例角色卡').waitFor();
+        assert.equal(await page.getByRole('button', { name: '确认删除', exact: true }).count(), 0);
+
+        const target = row(touch ? '角色-27.png' : '示范角色.png');
+        await target.getByRole('button', { name: '展开角色' }).click();
+        await details.getByText('关联聊天', { exact: true }).waitFor();
+        assert.equal(await details.evaluate(element => element.previousElementSibling.dataset.path), touch ? 'characters/角色-27.png' : 'characters/示范角色.png');
+        const select = target.getByRole('checkbox');
+        assert.equal(await select.isEnabled(), true);
+        await select.check();
+        if (touch) await target.getByRole('button', { name: '删除角色卡' }).tap();
+        else await page.getByRole('button', { name: '预览删除所选' }).click();
+        const confirmCard = page.getByRole('button', { name: '确认删除', exact: true });
+        await confirmCard.waitFor();
+        assert.equal(await confirmCard.isEnabled(), false);
+        await page.getByRole('checkbox', { name: '确认永久删除所选用户数据' }).check();
+        await confirmCard.click();
+        await page.getByText(/删除成功 1/).waitFor();
+        assert.equal(await target.count(), 0);
+        assert.equal(await denied.count(), 1);
+        await row('编辑示例.png').getByRole('button', { name: '在酒馆编辑' }).click();
+        await page.waitForFunction(() => window.nativeCharacter === '编辑示例.png');
+        await page.getByRole('dialog').waitFor({ state: 'hidden' });
+        await page.close();
+    }
+    assert.equal(nativeDeletes, 2);
+
     const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: 'resource-fixture-mobile' });
     let accessRequests = 0;
     mobile.on('request', request => { if (request.url().endsWith('/resources/access')) accessRequests++; });
@@ -182,7 +262,7 @@ try {
     }));
     assert.ok(dimensions.width <= dimensions.inner && !dimensions.overflow, JSON.stringify(dimensions));
     if (process.env.CLA_SCREENSHOT_DIR) await mobile.screenshot({ path: path.join(process.env.CLA_SCREENSHOT_DIR, 'resource-mobile.png') });
-    console.log('Resource management desktop, mobile, cleanup, diagnostics teardown and UI-only checks passed.');
+    console.log('Resource management desktop/touch selection, inline preview, native edit, permissions, deletion, diagnostics and UI-only checks passed.');
 } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

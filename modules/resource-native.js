@@ -23,17 +23,82 @@ function forgetWorld(worldApi, name) {
     worldApi.world_names.splice(index, 1);
 }
 
+async function openNativeGroup(name) {
+    const api = await import('../../../../group-chats.js');
+    const groups = api.groups?.filter(group => group.chats?.includes(name)) ?? [];
+    if (groups.length !== 1) throw new Error('酒馆无法确认此聊天关联的唯一群组');
+    return { api, group: groups[0] };
+}
+
+function indexFor(scriptApi, avatar) {
+    return scriptApi?.characters?.findIndex(character => character.avatar === avatar) ?? -1;
+}
+
+export async function prepareNativeEdit(action, { scriptApi, checkIdle }) {
+    checkIdle();
+    const { kind, name } = action;
+    if (kind === 'character' || kind === 'chat') {
+        const avatar = kind === 'character' ? name : action.avatar;
+        if (typeof scriptApi?.selectCharacterById !== 'function' || indexFor(scriptApi, avatar) < 0) {
+            throw new Error('酒馆角色列表中未找到对应角色');
+        }
+        if (kind === 'chat' && typeof scriptApi.openCharacterChat !== 'function') throw new Error('当前酒馆无法打开这份历史聊天');
+        return async () => {
+            checkIdle();
+            const index = indexFor(scriptApi, avatar);
+            if (index < 0) throw new Error('酒馆角色列表已变化');
+            await scriptApi.selectCharacterById(index);
+            if (scriptApi.characters[scriptApi.this_chid]?.avatar !== avatar) throw new Error('酒馆未确认切换角色');
+            if (kind === 'chat' && scriptApi.getCurrentChatId?.() !== name) await scriptApi.openCharacterChat(name);
+            else if (kind === 'character' && typeof scriptApi.select_selected_character === 'function') scriptApi.select_selected_character(index, { switchMenu: true });
+            if (kind === 'character' && !document.getElementById('rightNavHolder')?.classList.contains('openDrawer')) {
+                document.getElementById('rightNavDrawerIcon')?.click();
+            }
+        };
+    }
+    if (kind === 'group-chat') {
+        const { api, group } = await openNativeGroup(name);
+        if (typeof api.openGroupChat !== 'function') throw new Error('当前酒馆无法打开这份群聊');
+        return () => { checkIdle(); return api.openGroupChat(group.id, name); };
+    }
+    if (kind === 'world') {
+        const api = await import('../../../../world-info.js');
+        if (!api.world_names?.includes(name) || typeof api.openWorldInfoEditor !== 'function') throw new Error('酒馆世界书列表中未找到此文件');
+        return () => {
+            checkIdle();
+            if (!api.world_names.includes(name)) throw new Error('酒馆世界书列表已变化');
+            api.openWorldInfoEditor(name);
+        };
+    }
+    if (kind === 'preset') {
+        const { getPresetManager } = await import('../../../../preset-manager.js');
+        const manager = getPresetManager(action.apiId);
+        if (typeof manager?.selectPreset !== 'function' || manager.findPreset?.(name) == null) throw new Error('酒馆预设选择器中未找到此文件');
+        return () => {
+            checkIdle();
+            const value = manager.findPreset(name);
+            if (value == null) throw new Error('酒馆预设列表已变化');
+            manager.selectPreset(value);
+            const drawer = manager.select?.closest?.('.drawer-content');
+            if (drawer && !drawer.classList.contains('openDrawer')) drawer.parentElement?.querySelector('.drawer-icon')?.click();
+            manager.select?.scrollIntoView({ block: 'nearest' });
+            manager.select?.focus({ preventScroll: true });
+        };
+    }
+    throw new Error('酒馆未提供此项目的编辑入口');
+}
+
 export async function prepareNativeDelete(action, { scriptApi, checkIdle, getRequestHeaders, deletingCharacter }) {
     checkIdle();
     const { kind, name } = action;
     if (kind === 'chat' || kind === 'group-chat') {
         const checkChat = () => {
             checkIdle();
-            if (name === scriptApi.getCurrentChatId?.()) throw new Error('当前聊天受保护，请先切换聊天');
+            if (name === scriptApi?.getCurrentChatId?.()) throw new Error('当前聊天受保护，请先切换聊天');
         };
         checkChat();
         if (kind === 'chat') {
-            const index = scriptApi.characters?.findIndex(character => character.avatar === action.avatar) ?? -1;
+            const index = indexFor(scriptApi, action.avatar);
             if (index < 0 || typeof scriptApi.deleteCharacterChatByName !== 'function') throw new Error('酒馆无法确认此聊天关联的角色');
             return async () => {
                 checkChat();
@@ -46,23 +111,24 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
                 } else await scriptApi.deleteCharacterChatByName(String(index), name);
             };
         }
-        const api = await import('../../../../group-chats.js');
-        const groups = api.groups?.filter(group => group.chats?.includes(name)) ?? [];
-        if (groups.length !== 1 || typeof api.deleteGroupChatByName !== 'function') throw new Error('酒馆无法确认此聊天关联的唯一群组');
+        const { api, group } = await openNativeGroup(name);
+        if (typeof api.deleteGroupChatByName !== 'function') throw new Error('当前酒馆无法删除这份群聊');
         return async () => {
             checkChat();
-            if (!groups[0].chats.includes(name)) throw new Error('群组聊天列表已变化');
-            await api.deleteGroupChatByName(groups[0].id, name);
+            if (!group.chats.includes(name)) throw new Error('群组聊天列表已变化');
+            await api.deleteGroupChatByName(group.id, name);
         };
     }
     if (kind === 'character') {
         const groupApi = await import('../../../../group-chats.js');
         const requireInactive = () => {
             checkIdle();
-            if (scriptApi.characters?.[scriptApi.this_chid]?.avatar === name || groupApi.selected_group) {
-                throw new Error('请先离开此角色或当前群聊');
+            const selected = groupApi.selected_group;
+            const group = selected && groupApi.groups?.find(item => String(item.id) === String(selected));
+            if (scriptApi?.characters?.[scriptApi.this_chid]?.avatar === name || selected && (!Array.isArray(group?.members) || group.members.includes(name))) {
+                throw new Error('角色正在当前聊天中使用，请先切换聊天');
             }
-            if (typeof scriptApi.printCharacters !== 'function' || typeof scriptApi.setCharacterId !== 'function') {
+            if (typeof scriptApi?.printCharacters !== 'function' || typeof scriptApi.setCharacterId !== 'function') {
                 throw new Error('酒馆未提供角色列表刷新接口');
             }
         };
@@ -118,6 +184,7 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
         return async () => {
             checkIdle();
             if (!manager.getAllPresets().includes(name)) throw new Error('预设列表已变化');
+            if (manager.getSelectedPresetName?.() === name) throw new Error('此预设正在使用，请先切换预设');
             return manager.deletePreset(name);
         };
     }

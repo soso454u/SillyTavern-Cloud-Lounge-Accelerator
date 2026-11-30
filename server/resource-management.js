@@ -11,7 +11,7 @@ import {
 } from './resource-files.js';
 
 import { allowUserConfirmation, nativeAction } from './resource-rules.js';
-import { contentType, directoryPath, openContent, readCard, validateArchive } from './resource-content.js';
+import { contentType, directoryPath, openContent, readCard, readChatHeader, validateArchive } from './resource-content.js';
 import { assertWorldUnreferenced, compareResources, contentPreview, linkedAvatarCache, relatedChats, worldReferences } from './resource-relations.js';
 
 const keyFor = item => JSON.stringify([item.root, item.path]);
@@ -200,8 +200,10 @@ export function createResourceRoutes(router, {
                 if (!controller.signal.aborted && !response.headersSent) response.json({ ok: true, ...result });
             } catch (error) {
                 if (!controller.signal.aborted && !response.headersSent) {
-                    response.status(error instanceof ResourceError ? error.status : error.code === 'ENOENT' ? 404 : 503)
-                        .json({ ok: false, error: error instanceof ResourceError ? error.message : '目录或资源暂不可用' });
+                    const status = error instanceof ResourceError ? error.status : { ENOENT: 404, ENOTDIR: 404, EACCES: 403, EPERM: 403, EROFS: 403 }[error.code] ?? 503;
+                    const message = error instanceof ResourceError ? error.message : status === 403 ? '服务端账户没有所需的文件权限，或磁盘为只读'
+                        : status === 404 ? '文件或目录不存在，请刷新列表' : '目录或资源暂不可用';
+                    response.status(status).json({ ok: false, error: message });
                 }
             } finally {
                 response.removeListener?.('close', abort);
@@ -342,11 +344,21 @@ export function createResourceRoutes(router, {
                 const { stat } = await resolveEntry(root, entry.path);
                 const next = await describe(root, entry.path, stat);
                 if (next.stamp !== entry.stamp || !allowAction(next, 'manual')) throw new ResourceError(409, '所选文件已变化或受保护，请刷新目录');
-                if (next.native && ['character', 'chat', 'group-chat', 'world'].includes(next.native.kind) || next.risk === 'archived-chat') await requireRelations();
+                if (next.native || next.risk === 'archived-chat') await requireRelations();
                 if (next.native?.kind === 'character') {
-                    await readCard(root, next.path, next.stamp, work);
+                    const { card, raw } = await readCard(root, next.path, next.stamp, work);
                     next.cache = await linkedAvatarCache(root, next);
-                    next.impact = '保留世界书、群组文件和所有未勾选的聊天。';
+                    const impact = ['保留独立世界书、群组文件和未勾选的聊天。'];
+                    const primary = card.extensions?.world;
+                    if (typeof primary === 'string' && primary) impact.push('角色绑定的世界书：' + primary.slice(0, 180));
+                    if (Array.isArray(card.character_book?.entries)) impact.push(`卡片内嵌的 ${card.character_book.entries.length} 个世界书条目随卡片删除。`);
+                    const name = card.name ?? raw.name;
+                    if (typeof name === 'string' && name) next.displayName = name.slice(0, 180);
+                    next.impact = impact.join(' ');
+                }
+                if (['chat', 'group-chat'].includes(next.native?.kind)) {
+                    await readChatHeader(root, next.path, next.stamp, work);
+                    next.impact = '只处理所选聊天文件。当前聊天需要先切换后才能删除。';
                 }
                 if (next.native?.kind === 'world') {
                     await assertWorldUnreferenced(root, next, work);

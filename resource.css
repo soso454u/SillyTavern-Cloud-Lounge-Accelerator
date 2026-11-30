@@ -103,7 +103,6 @@ dialog.cla-resource-compact[open] {
     .cla-resource-dialog .cla-resource-tabs button { padding-inline: 0.18rem; }
 }
 
-.cla-resource-dialog [hidden] { display: none !important; }
 .cla-resource-detail, .cla-resource-message { margin-block: 0.55rem; padding: 0.55rem; border: 1px solid var(--cla-resource-border); border-radius: 0.45rem; }
 .cla-resource-detail, .cla-resource-compare, .cla-resource-confirm-row { overflow-wrap: anywhere; }
 .cla-resource-avatar { float: inline-end; width: 4.5rem; height: 4.5rem; object-fit: cover; border-radius: 0.45rem; margin: 0.25rem; }
@@ -118,3 +117,22 @@ dialog.cla-resource-compact[open] {
 @media (max-width: 600px) {
     .cla-resource-file > .cla-resource-toolbar { max-width: 7rem; }
 }
+
+.cla-resource-file-actions {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: 0.35rem;
+    background-color: var(--SmartThemeBlurTintColor, Canvas);
+}
+.cla-resource-file, .cla-resource-inline-detail, .cla-resource-confirm { scroll-margin-block-start: 5rem; }
+.cla-resource-inline-detail { border-bottom: 1px solid var(--cla-resource-border); }
+.cla-resource-inline-status { margin-block: 0.4rem; overflow-wrap: anywhere; }
+.cla-resource-file-meta .cla-resource-file-name { font-weight: 600; text-align: start; overflow-wrap: anywhere; }
+.cla-resource-dialog input[type="checkbox"] {
+    inline-size: 1.15rem;
+    block-size: 1.15rem;
+    margin: 0.25rem;
+    flex: none;
+}
+.cla-resource-dialog input[type="checkbox"]:disabled { opacity: 0.46; cursor: default; }

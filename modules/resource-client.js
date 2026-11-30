@@ -21,7 +21,11 @@ export class ResourceClient {
         });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.ok) {
-            const error = new Error(data?.error || (response.status === 403 ? '当前会话无法访问此功能' : '服务端资源接口不可用'));
+            const fallback = response.status === 401 ? '登录已失效，请重新登录酒馆'
+                : response.status === 403 ? '酒馆拒绝了本次请求，请检查登录与当前用户的文件权限'
+                    : response.status === 404 ? '文件或接口不存在，请刷新目录并检查服务端插件版本'
+                        : '服务端资源接口不可用';
+            const error = new Error(data?.error || fallback);
             error.status = response.status;
             throw error;
         }
@@ -43,7 +47,7 @@ export class ResourceClient {
         if (this.isBusy()) throw new Error('酒馆正在生成、更新聊天或滚动中，请稍后重试。');
     }
 
-    async deleteItems(plan, entries, { confirmUserData, confirmVectors, confirmLinkedCache, signal, prepareNative, checkDirect }) {
+    async deleteItems(plan, entries, { confirmUserData, confirmVectors, linkedCacheKeys, signal, prepareNative, checkDirect }) {
         const direct = entries.filter(item => !item.native), native = entries.filter(item => item.native);
         const result = { success: 0, failed: 0, skipped: 0, size: 0, allocated: 0, issues: [] };
         const add = next => {
@@ -68,7 +72,7 @@ export class ResourceClient {
                     signal.throwIfAborted();
                     this.checkIdle();
                     const execute = () => this.request('/native/execute', {
-                        body: { plan, key, receipt, confirmLinkedCache }, signal,
+                        body: { plan, key, receipt, confirmLinkedCache: linkedCacheKeys?.has(key) === true }, signal,
                     });
                     if (await perform(execute) === false) nativeError = new Error('酒馆未确认原生删除');
                 } catch (error) { nativeError = error; }
@@ -106,8 +110,10 @@ export class ResourceClient {
                 add({ success: 0, failed: direct.length, skipped: 0, size: 0, allocated: 0, issues: [{ path: '其余所选项目', reason: error.message }] });
             }
         }
+        const historyFailed = (result.failed || result.skipped) && (ordinary.some(item => ['chat', 'group-chat'].includes(item.native.kind))
+            || direct.some(item => item.risk === 'archived-chat'));
         for (const item of characters) {
-            if (!result.failed && !result.skipped) await runNative(item);
+            if (!historyFailed) await runNative(item);
             else add({ success: 0, failed: 0, skipped: 1, size: 0, allocated: 0, issues: [{ path: item.path, reason: '所选聊天未全部删除，已保留角色卡' }] });
         }
         if (native.length) void this.request('/preview/cancel', { body: { plan }, keepalive: true }).catch(() => {});

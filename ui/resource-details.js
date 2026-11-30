@@ -72,33 +72,86 @@ export class ResourceDetails {
         this.host = host;
     }
 
+    bindRow(row, toggle) {
+        if (this.panel.work?.writing) return false;
+        if (this.toggle === toggle && this.host.isConnected) {
+            this.close();
+            return false;
+        }
+        this.toggle?.setAttribute('aria-expanded', 'false');
+        this.toggle = toggle;
+        this.path = row.dataset.path;
+        toggle.setAttribute('aria-expanded', 'true');
+        row.after(this.host);
+        return true;
+    }
+
+    restoreRow(rows) {
+        if (!this.path) return;
+        const row = [...rows.children].find(child => child.dataset.path === this.path);
+        const toggle = row?.querySelector('[aria-controls="cla-resource-inline-detail"]');
+        if (!toggle) {
+            this.path = this.toggle = this.status = null;
+            this.host.replaceChildren();
+            this.host.remove();
+            return;
+        }
+        this.toggle = toggle;
+        toggle.setAttribute('aria-expanded', 'true');
+        row.after(this.host);
+    }
+
     close() {
         if (this.panel.work?.writing) return;
         this.panel.work?.abort();
         this.panel.work = null;
+        this.toggle?.setAttribute('aria-expanded', 'false');
+        this.path = this.toggle = this.status = null;
         this.host.replaceChildren();
+        this.host.remove();
         this.panel.removeConfirmation();
     }
 
     request(endpoint, item, query, render) {
+        const submit = () => this.request(endpoint, item, query, render);
         return this.panel.run(async (signal, current) => {
+            this.setStatus('正在读取所选数据…');
             this.panel.client.checkIdle();
-            this.panel.report('正在读取所选数据…');
             const data = await this.panel.client.request(endpoint, { query: { path: item.path, stamp: item.stamp, ...query }, signal });
             if (!current()) return;
             render(data);
-            this.panel.report('');
-        }, { replace: true });
+            this.setStatus('');
+        }, { replace: true, onError: error => this.setStatus(error.message || '读取失败', submit) });
+    }
+
+    setStatus(message, retry) {
+        if (!this.status) return;
+        this.status.replaceChildren(element('span', message));
+        this.status.hidden = !message;
+        if (retry) this.status.append(button('重试', retry));
     }
 
     open(item, back) {
+        if (this.panel.work?.writing) return;
         this.panel.removeConfirmation();
         const shell = element('section', null, 'cla-resource-detail');
         const body = element('div');
-        shell.append(toolbar(element('strong', item.name), ...(item.stamp ? [backup(item)] : []), back ? button('返回关联详情', back) : button('关闭预览', () => this.close())), body);
+        this.status = toolbar();
+        this.status.classList.add('cla-resource-inline-status');
+        this.status.setAttribute('role', 'status');
+        const edit = this.panel.editControl(item, this.status);
+        shell.append(
+            toolbar(element('strong', item.name), ...(item.stamp ? [backup(item)] : []), ...(edit ? [edit] : []),
+                back ? button('返回关联详情', back) : button('关闭预览', () => {
+                    const toggle = this.toggle;
+                    this.close();
+                    toggle?.focus({ preventScroll: true });
+                })),
+            this.status, body,
+        );
         this.host.replaceChildren(shell);
         shell.scrollIntoView?.({ block: 'nearest' });
-        this.request('/content', item, {}, data => {
+        void this.request('/content', item, {}, data => {
             if (data.type === 'character') this.character(body, data);
             else if (data.type === 'world') this.world(body, data);
             else this.chat(body, data, back);
@@ -316,7 +369,9 @@ export class ResourceDetails {
             if (data.type === 'world' && data.total) comparison.append(pages(data, next => compare(other, next)));
         });
         const search = searchBox('按文件名筛选候选', value => { q = value; comparison.replaceChildren(); void load(0); });
-        this.host.replaceChildren(toolbar(button('返回详情', back), element('strong', `重复检测 · ${item.name}`)), search.form, results, comparison);
+        this.status = toolbar();
+        this.status.setAttribute('role', 'status');
+        this.host.replaceChildren(toolbar(button('返回详情', back), element('strong', `重复检测 · ${item.name}`)), this.status, search.form, results, comparison);
         void load(0);
     }
 }
