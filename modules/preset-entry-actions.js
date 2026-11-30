@@ -1,9 +1,11 @@
 import { PresetEntryGroups } from './preset-entry-groups.js';
 import { PresetEntrySelection } from './preset-entry-selection.js';
-import { PresetPanelAdapter } from '../adapters/preset-panel.js';
+import { presetPanelHidden, PresetPanelAdapter } from '../adapters/preset-panel.js';
 import { PresetRowIndex } from './preset-row-index.js';
 import { hookPresetMethod } from './preset-method-hooks.js';
 import { withPresetHandleBatch } from './preset-sortable-setup.js';
+
+import { hasPresetAnchor } from './preset-scroll-anchor.js';
 
 const ROW = '[data-pm-identifier]';
 const OWN = '[data-cla-preset-action]';
@@ -42,8 +44,16 @@ export class PresetEntryActions {
         };
     }
 
-    async start() {
-        if (this.started) return true;
+    start() {
+        if (this.started) return Promise.resolve(true);
+        if (this.starting) return this.starting;
+        const pending = this.initialize();
+        this.starting = pending;
+        pending.finally(() => { if (this.starting === pending) this.starting = null; });
+        return pending;
+    }
+
+    async initialize() {
         const generation = ++this.generation;
         try {
             const api = await this.loadApi();
@@ -60,7 +70,8 @@ export class PresetEntryActions {
             const adapter = this;
             this.releaseRender = hookPresetMethod(manager, 'renderPromptManagerListItems', async (original, args) => {
                 const result = await original(...args);
-                if (adapter.started && adapter.generation === generation) {
+                if (adapter.started && adapter.active && adapter.generation === generation) {
+                    adapter.note('nativeListRenders');
                     adapter.rowIndex.clear();
                     adapter.decorate();
                 }
@@ -72,7 +83,7 @@ export class PresetEntryActions {
             if (typeof makeDraggable === 'function') {
                 this.releaseDraggable = hookPresetMethod(manager, 'makeDraggable', (original, args) => {
                     const result = withPresetHandleBatch(manager.listElement, () => original(...args));
-                    if (adapter.started && adapter.generation === generation) {
+                    if (adapter.started && adapter.active && adapter.generation === generation) {
                         adapter.groups.groupedDrag?.reconcile();
                         if (adapter.groups.rawOrder) adapter.groups.protectSortable(manager.listElement,
                             Boolean(adapter.groups.query || adapter.groups.filter !== 'all'));
@@ -81,24 +92,18 @@ export class PresetEntryActions {
                 });
             }
             this.started = true;
-            this.panelAdapter = new PresetPanelAdapter({ manager, documentRef: this.document, onHidden: () => {
-                this.closeMenu();
-                this.selection.exit();
-                this.groups.clear({ preserveView: true });
-                for (const node of this.nodes) { node.claContext = null; node.remove(); }
-                this.nodes.clear();
-                this.rowIndex.clear();
-                this.decoratedRows = this.decoratedContext = null;
-                this.selection.attach(null);
-            } });
-            this.panelAdapter.start();
-            this.selection.start();
-            this.document.addEventListener('click', this.onClick, true);
-            this.document.addEventListener('keydown', this.onKey, true);
+            this.note('initializations');
             this.groups.start();
-            this.decorate();
+            this.panelAdapter = new PresetPanelAdapter({ manager, documentRef: this.document, onHidden: () => this.suspend(),
+                onVisible: ({ dirty }) => this.resume({ dirty }),
+                onObserve: key => { this.note(key); if (key !== 'visibilityEvents') this.note('observerCallbacks'); },
+            });
+            this.panelAdapter.start();
+            // Unknown third-party containers retain native rendering behavior.
+            if (!this.panelAdapter.started && !presetPanelHidden(manager, this.document)) this.resume();
             return true;
         } catch (error) {
+            if (generation !== this.generation) return false;
             console.debug('[Cloud Lounge Accelerator] 预设条目工具不可用', error);
             this.stop();
             return false;
@@ -116,7 +121,7 @@ export class PresetEntryActions {
 
     current(context) {
         const now = this.context();
-        return this.started && !!context && !!now && now.settings === context.settings
+        return this.started && this.active !== false && !!context && !!now && now.settings === context.settings
             && now.prompts === context.prompts && now.orders === context.orders
             && now.holder === context.holder && now.order === context.order && now.characterId === context.characterId;
     }
@@ -133,7 +138,8 @@ export class PresetEntryActions {
     rows() { return this.rowIndex.get(this.manager?.listElement); }
 
     decorate() {
-        if (this.panelAdapter?.isHidden()) return;
+        if (!this.started || !this.active || presetPanelHidden(this.manager, this.document)) return;
+        this.note('decorate');
         this.closeMenu();
         for (const node of this.nodes) if (!node.isConnected) { node.claContext = null; this.nodes.delete(node); }
         const list = this.manager?.listElement;
@@ -173,12 +179,12 @@ export class PresetEntryActions {
             if (button.disabled !== disabled) button.disabled = disabled;
             if (button.getAttribute('aria-disabled') !== String(disabled)) button.setAttribute('aria-disabled', String(disabled));
             if (button.tabIndex !== (disabled ? -1 : 0)) button.tabIndex = disabled ? -1 : 0;
-            if (!this.current(button.claContext)) button.claContext = context;
+            // Read current context on activation; row buttons never retain a preset array.
         }
     }
 
     openMenu(button, id) {
-        const context = button.claContext;
+        const context = this.context();
         if (!this.current(context) || this.busy) return;
         const prompt = this.manager.getPromptById(id);
         if (!prompt) return;
@@ -229,6 +235,7 @@ export class PresetEntryActions {
 
     closeMenu() {
         if (!this.menu) return;
+        this.menuAnchorRect = null;
         this.document.removeEventListener('scroll', this.onMenuScroll, true);
         this.document.defaultView?.removeEventListener('resize', this.closeMenu);
         this.menuButton?.setAttribute('aria-expanded', 'false');
@@ -277,7 +284,7 @@ export class PresetEntryActions {
         if (button.disabled || this.busy) return;
         const action = button.dataset.claPresetAction;
         const id = button.dataset.claPromptId || button.closest(ROW)?.dataset.pmIdentifier;
-        const context = button.claContext;
+        const context = button.dataset.claPresetAction === 'menu' ? this.context() : button.claContext;
         const wasOpen = this.menuButton === button;
         this.closeMenu();
         if (action.startsWith('folder-')) {
@@ -400,18 +407,82 @@ export class PresetEntryActions {
         } finally { this.busy = false; if (this.started) this.decorate(); }
     }
 
+    resume({ dirty = false } = {}) {
+        if (!this.started || this.active || presetPanelHidden(this.manager, this.document)) return;
+        this.active = true; this.note('starts');
+        this.selection.start();
+        this.document.addEventListener('click', this.onClick, true);
+        this.document.addEventListener('keydown', this.onKey, true);
+        if (!dirty && this.groups.restoreView()) {
+            this.selection.attach(this.manager.listElement);
+            if (this.decoratedBusy !== this.busy) {
+                const disabled = !this.context() || this.busy;
+                for (const button of this.manager.listElement.querySelectorAll('[data-cla-preset-action="menu"]')) {
+                    button.disabled = disabled; button.setAttribute('aria-disabled', String(disabled)); button.tabIndex = disabled ? -1 : 0;
+                }
+                this.decoratedBusy = this.busy;
+            }
+        }
+        else if (!dirty) this.decorate();
+    }
+
+    discardDraft() {
+        const save = this.document?.getElementById(`${this.manager?.configuration?.prefix}prompt_manager_popup_entry_form_save`);
+        if (this.pending && save?.dataset.pmPrompt === this.pending.prompt.identifier) {
+            this.manager.hidePopup(); this.manager.clearEditForm();
+        }
+        this.pending = null;
+    }
+
+    suspend() {
+        if (!this.active) return;
+        this.active = false; this.note('stops');
+        this.closeMenu(); this.discardDraft();
+        this.document?.removeEventListener('click', this.onClick, true);
+        this.document?.removeEventListener('keydown', this.onKey, true);
+        this.selection.stop(); this.groups.suspend();
+        for (const node of this.nodes) node.claContext = null;
+        this.nodes.clear(); this.rowIndex.clear();
+        this.decoratedRows = this.decoratedContext = null;
+    }
+
+    setDebug(enabled) {
+        this.debug = enabled ? { initializations: Number(this.started), starts: Number(!!this.active), stops: 0, observerCallbacks: 0, visibilityObserverCallbacks: 0, visibilityEvents: 0, statusObserverCallbacks: 0, nativeListRenders: 0, decorate: 0, render: 0,
+            scans: 0, lastScanEntries: 0, totalScanEntries: 0, nativeStatusBatches: 0, ignoredStatusBatches: 0 } : null;
+        return this.getLifecycleDiagnostics();
+    }
+    note(key) { if (this.debug) this.debug[key]++; }
+    noteScan(entries) {
+        if (!this.debug) return;
+        this.debug.scans++; this.debug.lastScanEntries = entries; this.debug.totalScanEntries += entries;
+    }
     getLifecycleDiagnostics() {
-        const { groups, selection } = this;
-        return {
-            folders: groups.folderNodes.size, rows: groups.rowMembership.size, actionNodes: this.nodes.size,
-            dragPrepared: Boolean(groups.groupedDrag?.state), folderHold: Boolean(groups.groupedDrag?.hold),
-            selecting: selection.selected.size, selectionHold: Boolean(selection.gesture),
-            foldAnimations: groups.foldMotion?.records.length ?? 0,
+        if (!this.debug) return { debug: false, started: this.started, active: !!this.active };
+        const { groups: g, selection: s } = this;
+        // Collected only on explicit request. Count unique nodes in module-owned
+        // indexes, excluding native manager/document ownership and weak keys.
+        const refs = new Set([...this.nodes, ...g.rowMembership.keys(), ...g.rowStyles.keys(), ...g.sortRecords.keys(),
+            ...g.boundControls, ...s.marked, ...(this.rowIndex.rows?.values() || [])]);
+        for (const record of g.folderNodes.values()) for (const value of Object.values(record)) if (value?.nodeType) refs.add(value);
+        for (const node of [g.list, g.root, g.search, g.feedback, g.statusFilter, g.automaticSubgroups, g.groupViewButton, g.rawViewButton,
+            s.list, s.eventList, this.menu, this.menuButton]) if (node) refs.add(node);
+        return { debug: true, started: this.started, active: !!this.active, ...this.debug,
+            activeObservers: Number(!!g.statusObserver) + Number(!!g.groupedDrag?.drawerObserver),
+            visibilityObservers: Number(!!this.panelAdapter?.observer),
+            pendingTimers: [g.multiDragTimer, g.foldMotion?.timer, g.groupedDrag?.hold?.timer, s.timer].filter(id => id != null).length,
+            pendingFrames: Number(hasPresetAnchor(this.document)),
+            pendingReplay: !!this.panelAdapter?.queued,
+            domReferences: refs.size, folders: g.folderNodes.size, rows: g.rowMembership.size,
+            actionNodes: this.nodes.size, rowIndex: this.rowIndex.rows?.size || 0,
+            layoutCached: !!g.layoutCache.layout, searchCache: g.searchSnapshot?.length || 0,
+            selecting: s.selected.size, dragPrepared: !!g.groupedDrag?.state,
         };
     }
 
     stop() {
+        this.suspend();
         ++this.generation;
+        this.starting = null;
         this.started = false;
         this.closeMenu();
         this.document?.removeEventListener('click', this.onClick, true);
@@ -420,16 +491,10 @@ export class PresetEntryActions {
         this.panelAdapter = null;
         this.releaseRender?.(); this.releaseDraggable?.();
         this.releaseRender = this.releaseDraggable = null;
-        // Do not let a canceled plugin draft fall through to native creation.
-        const save = this.document?.getElementById(`${this.manager?.configuration?.prefix}prompt_manager_popup_entry_form_save`);
-        if (this.pending && save?.dataset.pmPrompt === this.pending.prompt.identifier) {
-            this.manager.hidePopup();
-            this.manager.clearEditForm();
-        }
-        this.pending = null;
+        this.discardDraft();
         this.selection.stop();
         this.groups.stop();
-        for (const node of this.nodes) { node.claContext = null; node.remove(); }
+        for (const node of this.manager?.listElement?.querySelectorAll?.(OWN) || this.nodes) { node.claContext = null; node.remove(); }
         this.nodes.clear();
         this.rowIndex.clear();
         this.decoratedRows = this.decoratedContext = null;

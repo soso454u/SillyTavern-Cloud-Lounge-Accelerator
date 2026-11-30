@@ -1,4 +1,5 @@
 const activeAnchors = new WeakMap();
+export function hasPresetAnchor(documentRef) { return activeAnchors.has(documentRef); }
 export function cancelPresetAnchor(documentRef) { activeAnchors.get(documentRef)?.(); }
 // Preserve a stable heading through local layout changes, including height clamps.
 export function preservePresetAnchor(anchor, update) {

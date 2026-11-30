@@ -113,3 +113,29 @@ test('unknown containers and later third-party wrappers retain native behavior',
     f.manager.render(false); await tick();
     assert.equal(f.work.lists, 2);
 });
+
+test('unchanged drawer/tab switches never dirty or replay the native list', async () => {
+    const f = fixture();
+    for (let i = 0; i < 10; i++) {
+        f.drawer.closed = false; f.notify(); await tick();
+        f.documentRef.hidden = true; f.notify(); await tick();
+        f.documentRef.hidden = false; f.notify(); await tick();
+        f.drawer.closed = true; f.notify(); await tick();
+    }
+    assert.equal(f.work.lists, 0);
+    assert.equal(f.work.waits, 0);
+    assert.equal(f.adapter.dirty, false);
+    assert.equal(f.releases, 21, 'one stop per hidden transition, including initial hidden state');
+    f.adapter.stop();
+});
+
+test('a cancelled visibility replay can resume once on the next visible transition', async () => {
+    const f = fixture();
+    f.manager.render(false);
+    f.drawer.closed = false; f.notify();
+    f.documentRef.hidden = true; f.notify();
+    await tick(); assert.equal(f.work.lists, 0);
+    f.documentRef.hidden = false; f.notify(); f.notify();
+    await tick(); assert.equal(f.work.lists, 1);
+    f.adapter.stop();
+});

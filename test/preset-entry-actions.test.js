@@ -179,3 +179,60 @@ test('native Sortable setup is followed by grouped capture reconciliation, with 
     f.manager.makeDraggable();
     assert.equal(reconciled, 1);
 });
+
+test('concurrent starts share one import/initialization; stop invalidates an old import', async () => {
+    const f = fixture(), pending = gate(); let imports = 0;
+    f.adapter.loadApi = () => { imports++; return pending.promise; };
+    f.adapter.setDebug(true);
+    const first = f.adapter.start(), second = f.adapter.start();
+    assert.equal(first, second); assert.equal(imports, 1);
+    f.adapter.stop();
+    pending.resolve({ manager: f.manager });
+    assert.equal(await first, false);
+    assert.equal(f.adapter.getLifecycleDiagnostics().initializations, 0);
+    f.adapter.loadApi = async () => ({ manager: f.manager });
+    await f.adapter.start(); await f.adapter.start();
+    assert.equal(f.adapter.getLifecycleDiagnostics().initializations, 1);
+    f.adapter.stop();
+    const report = f.adapter.getLifecycleDiagnostics();
+    assert.equal(report.domReferences, 0);
+    assert.equal(report.pendingTimers, 0);
+    assert.equal(report.pendingFrames, 0);
+    f.adapter.setDebug(false);
+    assert.deepEqual(f.adapter.getLifecycleDiagnostics(), { debug: false, started: false, active: false });
+});
+
+test('a rejected obsolete import cannot stop a newly enabled instance', async () => {
+    const f = fixture(), old = gate();
+    f.adapter.loadApi = () => old.promise;
+    const starting = f.adapter.start();
+    f.adapter.stop();
+    f.adapter.loadApi = async () => ({ manager: f.manager });
+    await f.adapter.start();
+    old.reject(new Error('old import failed'));
+    assert.equal(await starting, false);
+    assert.equal(f.adapter.started, true);
+    assert.equal(f.adapter.active, true);
+    f.adapter.stop();
+});
+
+test('whole-folder enable/disable saves once, preserves outside rows and rolls back failures', async () => {
+    const f = fixture(); await f.adapter.start();
+    let renders = 0; f.manager.render = () => renders++;
+    const record = { ids: ['custom', 'marker'] };
+    f.adapter.groups.getPresetName = () => 'A';
+    const before = f.adapter.context().order;
+    await f.adapter.groups.setFolderEnabled(f.adapter.groups.context(), record, false);
+    assert.equal(f.manager.saves, 1); assert.equal(renders, 1);
+    assert.equal(f.adapter.context().order[0], before[0]);
+    assert.deepEqual(f.adapter.context().order.map(item => item.enabled), [true, false, false]);
+    assert.equal(f.settings.prompt_order[1].order[0].enabled, false);
+    await f.adapter.groups.setFolderEnabled(f.adapter.groups.context(), record, false);
+    assert.equal(f.manager.saves, 1, 'unchanged group does not save again');
+    const saved = f.adapter.context().order;
+    f.manager.saveServiceSettings = async () => { throw new Error('offline'); };
+    await assert.rejects(f.adapter.groups.setFolderEnabled(f.adapter.groups.context(), record, true), /offline/);
+    assert.equal(f.adapter.context().order, saved); assert.equal(f.adapter.busy, false);
+    assert.equal(renders, 1);
+    f.adapter.stop();
+});

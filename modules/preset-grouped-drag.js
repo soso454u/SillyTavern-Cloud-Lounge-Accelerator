@@ -319,7 +319,7 @@ export class PresetGroupedDrag {
         } finally { this.cancelling = false; }
     }
     finish() { this.cancel(); }
-    restore() {
+    restore({ suspended = false } = {}) {
         this.releaseCapture?.();
         this.releaseCapture = null;
         if (!this.instance?.options || !this.original) return;
@@ -340,14 +340,21 @@ export class PresetGroupedDrag {
             }
             this.instance._off?.(owned);
         }
+        if (suspended) {
+            // Hidden view: restore native ownership without querying every row
+            // or re-registering every handle. Next native capture refreshes its
+            // items as usual. Remove only synthetic item records now.
+            this.instance.items = this.instance.items.filter(item => !item.item[0]?.matches('.cla-preset-folder, .cla-preset-folder-end'));
+            return;
+        }
         this.instance._refreshItems?.();
         if (this.list.isConnected && typeof this.instance._setHandleClassName === 'function') {
             withPresetHandleBatch(this.list, () => this.instance._setHandleClassName(), this.jquery);
         }
     }
-    destroy() {
+    destroy(options) {
         this.cancel();
-        this.restore();
+        this.restore(options);
         this.unlisten();
         this.list.removeEventListener('click', this.click, true);
         this.list.removeEventListener('pointerdown', this.foldDown, true);

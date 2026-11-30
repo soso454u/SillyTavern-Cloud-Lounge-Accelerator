@@ -2,6 +2,13 @@ import { PresetGroupedDrag } from './preset-grouped-drag.js';
 import { PresetFoldMotion } from './preset-fold-motion.js';
 import { PRESET_GROUPS_KEY, PRESET_GROUPS_SCHEMA, PresetLayoutCache } from './preset-folder-model.js';
 
+// Records belong to their live view nodes. Weak keys cannot keep a replaced
+// native list/toolbar alive; the module drops all strong node indexes on pause.
+const folderRecords = new WeakMap();
+const toolbarRecords = new WeakMap();
+const filteredStyles = new WeakMap();
+const controlBindings = new WeakMap();
+
 // This is the existing preset organizer, using the same extension-settings key.
 // It owns metadata and display only; all native writes belong to entry actions.
 export class PresetEntryGroups {
@@ -9,6 +16,7 @@ export class PresetEntryGroups {
         Object.assign(this, { host, extensionSettings, saveSettings, getPresetName });
         this.folderNodes = new Map(); this.rowMembership = new Map(); this.rowStyles = new Map(); this.sortRecords = new Map(); this.rawOrder = false; this.query = ''; this.filter = 'all'; this.searchFolders = new Map();
         this.layoutCache = new PresetLayoutCache();
+        this.boundControls = new Set();
     }
     start() {
         const saved = this.extensionSettings[PRESET_GROUPS_KEY];
@@ -211,13 +219,14 @@ export class PresetEntryGroups {
     }
     button(label, action, className = 'menu_button') {
         const button = this.node('button', label, className); button.type = 'button';
-        button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); this.run(action); }); return button;
+        this.listen(button, 'click', event => { event.preventDefault(); event.stopPropagation(); this.run(action); }); return button;
     }
     handleFolderAction(action, button) {
         const context = button.claGroupContext;
         const record = this.folderNodes.get(button.dataset.claFolderId);
         if (!record?.element.isConnected || record.element.hidden || !this.valid(context)) return;
         this.run(() => {
+            if (action === 'folder-enable' || action === 'folder-disable') return this.setFolderEnabled(context, record, action === 'folder-enable');
             if (action === 'folder-create-child') return this.createSubgroup(context, record.folder.id);
             if (action === 'folder-rename') return this.renameFolder(record.folder);
             if (action === 'folder-remove') return this.removeGroup(record.folder);
@@ -226,6 +235,24 @@ export class PresetEntryGroups {
                 return this.setFold(context, record.subs, !folded, record.header);
             }
         });
+    }
+    async setFolderEnabled(context, record, enabled) {
+        if (!this.valid(context) || this.host.busy) return;
+        if (this.host.isGenerating?.()) throw new Error('请先等待生成结束再切换整组条目');
+        const ids = new Set(record.ids);
+        const order = context.order.map(item => ids.has(item.identifier) && !!item.enabled !== enabled ? { ...item, enabled } : item);
+        if (order.every((item, index) => item === context.order[index])) return;
+        this.host.busy = true;
+        try {
+            await this.host.write([{ owner: context.holder, key: 'order', next: order }]);
+            const now = this.host.context();
+            if (this.host.started && now?.holder === context.holder && now.order === order && now.prompts === context.prompts) {
+                // Match native toggles: refresh context/token composition too.
+                this.host.manager.render();
+            }
+        } finally {
+            this.host.busy = false;
+        }
     }
     openFolderMenu(record, context) {
         const menu = this.node('div', '', 'cla-preset-entry-menu cla-preset-folder-menu');
@@ -238,6 +265,8 @@ export class PresetEntryGroups {
             item.disabled = disabled;
             menu.append(item);
         };
+        append('folder-enable', '整组启用');
+        append('folder-disable', '整组禁用');
         append('folder-create-child', '新建子分类', record.ids.length < 2);
         if (record.subs.length) {
             const folded = record.subs.every(id => this.folderNodes.get(id)?.folded);
@@ -282,6 +311,8 @@ export class PresetEntryGroups {
         row.style.setProperty(property, value, 'important');
     }
     setRowFiltered(row, hidden) {
+        if (hidden && !row.hasAttribute('data-cla-preset-filtered')) row.dataset.claPresetFiltered = '';
+        else if (!hidden && row.hasAttribute('data-cla-preset-filtered')) delete row.dataset.claPresetFiltered;
         if (hidden) {
             if (!this.rowStyles.has(row)) this.rowStyle(row, 'display', 'none');
             else if (row.style.display !== 'none') row.style.setProperty('display', 'none', 'important');
@@ -303,8 +334,11 @@ export class PresetEntryGroups {
             delete row.dataset.claPresetTone;
         }
         this.rowMembership.clear();
-        for (const [row, styles] of this.rowStyles) for (const { property, value, priority } of styles) {
-            if (value) row.style.setProperty(property, value, priority); else row.style.removeProperty(property);
+        for (const [row, styles] of this.rowStyles) {
+            delete row.dataset.claPresetFiltered;
+            for (const { property, value, priority } of styles) {
+                if (value) row.style.setProperty(property, value, priority); else row.style.removeProperty(property);
+            }
         }
         this.rowStyles.clear(); this.list?.classList.remove('cla-preset-grouped-list', 'cla-preset-readable');
         this.renderedLayout = this.renderedRows = this.renderedView = this.searchSnapshot = null;
@@ -317,6 +351,7 @@ export class PresetEntryGroups {
         const disabled = 'completion_prompt_manager_prompt_disabled';
         const scopeKey = context.key;
         this.statusObserver = new Observer(records => {
+            this.host.note?.('observerCallbacks'); this.host.note?.('statusObserverCallbacks');
             const current = this.context();
             if (this.list !== list || current?.key !== scopeKey || !this.valid(current)) return;
             const changed = new Set(records.filter(({ target, oldValue }) =>
@@ -324,12 +359,14 @@ export class PresetEntryGroups {
                 && target.classList.contains(disabled) !== (oldValue || '').split(/\s+/u).includes(disabled)).map(record => record.target));
             // Toggle adapters change only a native row's status. Do not rebuild
             // sections/toolbar/Sortable in response to that class mutation.
+            this.host.note?.(changed.size ? 'nativeStatusBatches' : 'ignoredStatusBatches');
             for (const row of changed) this.refreshStatus(row);
         });
         this.statusObserver.observe(list, { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
     }
     setFold(context, ids, folded, anchor) {
         if (!this.valid(context)) return;
+        this.ensureMembership();
         const expanded = this.expanded(context);
         for (const id of ids) { if (folded) expanded.delete(id); else expanded.add(id); }
         const searching = !!this.query.trim();
@@ -358,12 +395,12 @@ export class PresetEntryGroups {
             const bar = this.node('div', '', 'cla-preset-group-tools cla-preset-folder-search');
             this.search = this.input('搜索名称或内容', 'search');
             const filter = this.statusFilter = this.select([['all', '全部状态'], ['enabled', '已启用'], ['disabled', '已禁用']], '条目筛选');
-            this.search.addEventListener('input', () => {
+            this.listen(this.search, 'input', () => {
                 if (!currentScope()) return;
                 if (this.query.trim().toLocaleLowerCase() !== this.search.value.trim().toLocaleLowerCase()) this.searchFolders.clear();
                 this.query = this.search.value; this.render();
             });
-            filter.addEventListener('change', () => { if (currentScope()) { this.filter = filter.value; this.render(); } });
+            this.listen(filter, 'change', () => { if (currentScope()) { this.filter = filter.value; this.render(); } });
             bar.append(this.search, filter);
             const views = this.node('div', '', 'cla-preset-group-tools');
             const switchView = raw => {
@@ -381,7 +418,7 @@ export class PresetEntryGroups {
             const automatic = this.node('label', '', 'cla-preset-group-tools cla-preset-auto-subgroups');
             this.automaticSubgroups = this.node('input');
             this.automaticSubgroups.type = 'checkbox';
-            this.automaticSubgroups.addEventListener('change', () => {
+            this.listen(this.automaticSubgroups, 'change', () => {
                 const ctx = this.context();
                 if (!currentScope() || !this.valid(ctx)) return;
                 const meta = this.meta(ctx);
@@ -403,6 +440,7 @@ export class PresetEntryGroups {
             }));
             this.feedback = this.node('small', '', 'cla-preset-group-feedback'); this.feedback.setAttribute('role', 'status');
             settings.append(bar, views, automatic, tools); this.root.append(settings, this.feedback);
+            toolbarRecords.set(this.root, Object.fromEntries(['search', 'statusFilter', 'automaticSubgroups', 'groupViewButton', 'rawViewButton', 'feedback'].map(key => [key, this[key]])));
         }
         const toolbarAnchor = list.parentElement?.querySelector('[class$="prompt_manager_header"]') || list;
         if (this.root.parentElement !== toolbarAnchor.parentElement || this.root.nextElementSibling !== toolbarAnchor) toolbarAnchor.before(this.root);
@@ -414,6 +452,8 @@ export class PresetEntryGroups {
         }
     }
     render() {
+        if (this.host.active === false) return;
+        this.host.note?.('render');
         this.foldMotion?.finish();
         const list = this.host.manager?.listElement, context = this.context();
         if (!list?.isConnected || !context) { this.clear(); return; }
@@ -436,6 +476,7 @@ export class PresetEntryGroups {
         for (const row of this.rowStyles.keys()) if (!list.contains(row)) this.rowStyles.delete(row);
         const byId = new Map(context.prompts.map(prompt => [prompt.identifier, prompt]));
         const entries = this.entries(context, byId);
+        this.host.noteScan?.(entries.length);
         const meta = this.meta(context);
         const rows = this.host.rows?.() || new Map([...list.querySelectorAll('[data-pm-identifier]')].map(row => [row.dataset.pmIdentifier, row]));
         const layout = this.rawOrder ? null : this.layoutCache.get(entries, meta, context.key);
@@ -526,9 +567,14 @@ export class PresetEntryGroups {
         this.watchMultiDrag(list);
         this.renderedRows = rows; this.renderedLayout = layout; this.renderedView = view; this.searchSnapshot = content;
         this.host.rowIndex?.accept();
+        for (const node of this.boundControls) if (!node.isConnected) {
+            for (const { type, listener } of controlBindings.get(node) || []) node.removeEventListener(type, listener);
+            this.boundControls.delete(node);
+        }
         this.host.selection?.render(); this.watchStatus(list, context);
     }
     refreshStatus(row) {
+        this.ensureMembership();
         const ancestors = this.rowMembership.get(row) || [];
         const enabled = !row.classList.contains('completion_prompt_manager_prompt_disabled');
         const match = this.filter === 'enabled' ? enabled : !enabled;
@@ -600,7 +646,9 @@ export class PresetEntryGroups {
             more.append(glyph);
             header.append(dragHandle, button, more); element.append(header);
             record = { element, end, header, button, arrow, name, count, more }; this.folderNodes.set(folder.id, record);
+            folderRecords.set(element, record);
         }
+        this.bindControls(record.element);
         if (record.name.textContent !== folder.name) record.name.textContent = folder.name;
         if (record.count.textContent !== String(folder.total)) record.count.textContent = String(folder.total);
         const label = `${folder.name}，${folder.total} 条`, menuLabel = `${folder.name}的分类操作`;
@@ -608,7 +656,84 @@ export class PresetEntryGroups {
         if (record.more.getAttribute('aria-label') !== menuLabel) record.more.setAttribute('aria-label', menuLabel);
         return record;
     }
+    listen(node, type, listener) {
+        const binding = { type, listener };
+        const records = controlBindings.get(node) || [];
+        records.push(binding); controlBindings.set(node, records);
+        node.dataset.claPresetListener = '';
+        node.addEventListener(type, listener);
+        this.boundControls.add(node);
+    }
+    bindControls(owner) {
+        for (const node of owner?.querySelectorAll('[data-cla-preset-listener]') || []) {
+            if (this.boundControls.has(node)) continue;
+            for (const { type, listener } of controlBindings.get(node) || []) node.addEventListener(type, listener);
+            this.boundControls.add(node);
+        }
+    }
+    unbindControls() {
+        for (const node of this.boundControls) for (const { type, listener } of controlBindings.get(node) || []) node.removeEventListener(type, listener);
+        this.boundControls.clear();
+    }
+    ensureMembership() {
+        if (this.rowMembership.size || !this.list) return;
+        const rows = this.host.rows();
+        for (const record of this.folderNodes.values()) for (const id of record.ids) {
+            const row = rows.get(id);
+            if (row) {
+                const ancestors = this.rowMembership.get(row) || [];
+                ancestors.push(record.folder.id); this.rowMembership.set(row, ancestors);
+            }
+        }
+        this.renderedRows = rows;
+    }
+    suspend() {
+        if (!this.list) return;
+        this.suspendedList = new WeakRef(this.list);
+        this.suspendedRoot = this.root ? new WeakRef(this.root) : null;
+        this.unbindControls();
+        this.clearMultiDrag();
+        this.foldMotion?.finish(); this.foldMotion = null;
+        this.groupedDrag?.destroy({ suspended: true }); this.groupedDrag = null;
+        this.statusObserver?.disconnect(); this.statusObserver = null;
+        for (const list of this.sortRecords.keys()) this.protectSortable(list, false);
+        this.sortRecords.clear();
+        for (const [row, styles] of this.rowStyles) filteredStyles.set(row, styles);
+        this.folderNodes.clear(); this.rowMembership.clear(); this.rowStyles.clear();
+        this.list = this.root = this.feedback = null;
+        this.search = this.statusFilter = this.automaticSubgroups = this.groupViewButton = this.rawViewButton = null;
+        this.renderedRows = this.renderedLayout = this.renderedView = this.searchSnapshot = null;
+    }
+    restoreView(bind = true) {
+        const list = this.suspendedList?.deref(), root = this.suspendedRoot?.deref();
+        this.suspendedList = this.suspendedRoot = null;
+        if (!list?.isConnected || list !== this.host.manager?.listElement) {
+            if (bind) root?.remove();
+            return false;
+        }
+        this.list = list;
+        this.root = root?.isConnected ? root : null;
+        if (this.root) Object.assign(this, toolbarRecords.get(this.root));
+        for (const element of list.querySelectorAll(':scope > .cla-preset-folder')) {
+            const record = folderRecords.get(element);
+            if (record) this.folderNodes.set(record.folder.id, record);
+        }
+        // Query only filtered rows, never all native entries on a clean return.
+        for (const row of list.querySelectorAll(':scope > [data-cla-preset-filtered]')) {
+            const styles = filteredStyles.get(row);
+            if (styles) this.rowStyles.set(row, styles);
+        }
+        if (!bind) { this.ensureMembership(); return true; }
+        this.bindControls(this.root);
+        for (const record of this.folderNodes.values()) this.bindControls(record.element);
+        if (!this.rawOrder) this.groupedDrag = new PresetGroupedDrag(this, list);
+        this.protectSortable(list, this.rawOrder && !!(this.query || this.filter !== 'all'));
+        this.watchMultiDrag(list); this.watchStatus(list, this.context());
+        return true;
+    }
     clear({ preserveView = false } = {}) {
+        this.restoreView(false);
+        this.unbindControls();
         this.clearMultiDrag();
         this.clearDisplay(); this.root?.remove(); this.root = null; this.toolbarKey = null; this.feedback = null;
         // These controls belong to the removed toolbar. Their listeners close

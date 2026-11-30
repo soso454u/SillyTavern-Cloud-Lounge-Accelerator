@@ -45,6 +45,7 @@ export function createDeferredRuntime({
         streaming: streamingRender.getLifecycleDiagnostics(),
         scheduler: scheduler?.getDiagnostics?.() || null,
         regex: { refreshing: regexRefresh.refreshing, dirty: regexRefresh.dirty },
+        preset: miniFeatures.modules.presetEntryActions?.getLifecycleDiagnostics() ?? null,
     });
     const performanceDiagnostics = new PerformanceDiagnostics(globalThis.window, {
         eventSource, eventTypes, scheduler,
@@ -70,12 +71,12 @@ export function createDeferredRuntime({
         performanceDiagnostics,
         getResourceOptions() {
             return {
+                setPresetDebug: enabled => miniFeatures.modules.presetEntryActions?.setDebug(enabled),
                 chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
                 cacheController: this.cacheController, performanceDiagnostics, scriptApi,
                 getLifecycleDiagnostics: () => ({
                     ...getLifecycleDiagnostics(),
                     startup: this.startupOptimizer?.getLifecycleDiagnostics(),
-                    preset: miniFeatures.modules.presetEntryActions?.getLifecycleDiagnostics(),
                 }),
                 isBusy: () => document.hidden || isGenerating() || scriptApi?.isChatSaving || regexRefresh.refreshing || chatScrollActivity.active,
             };

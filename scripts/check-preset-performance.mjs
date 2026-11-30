@@ -138,11 +138,63 @@ try{
  const cycle=async()=>{await page.evaluate(()=>document.getElementById('drawer').classList.replace('openDrawer','closedDrawer'));await page.waitForTimeout(10);await page.evaluate(()=>document.getElementById('drawer').classList.replace('closedDrawer','openDrawer'));await page.waitForTimeout(30)};
  await stage('close-reopen',cycle);
  const lifecycle=[];for(let i=0;i<20;i++){await cycle();if(i===0||i===9||i===19){await cdp.send('HeapProfiler.collectGarbage');lifecycle.push({cycle:i+1,...await page.evaluate(()=>resources())})}}
+ const presetLifecycle=[];
+ if(process.env.CLA_PRESET_LIFECYCLE==='1') {
+    await page.evaluate(()=>{actions.setDebug(true);window.keptList=new WeakRef(manager.listElement);window.keptFolder=new WeakRef(manager.listElement.querySelector('.cla-preset-folder'))});
+    for(let i=0;i<10;i++) {
+        await page.evaluate(()=>document.getElementById('drawer').classList.replace('openDrawer','closedDrawer'));
+        await page.waitForTimeout(10);
+        const hidden=await page.evaluate(()=>actions.getLifecycleDiagnostics());
+        assert.equal(hidden.active,false);assert.equal(hidden.activeObservers,0);assert.equal(hidden.domReferences,0);
+        assert.equal(hidden.pendingTimers,0);assert.equal(hidden.pendingFrames,0);
+        await page.evaluate(()=>{const other=document.createElement('div');other.id='extensions-fixture';document.body.append(other);for(let j=0;j<20;j++)other.textContent=String(j);other.remove()});
+        await page.waitForTimeout(10);
+        assert.deepEqual(await page.evaluate(()=>actions.getLifecycleDiagnostics()),hidden,'unrelated hidden DOM must not cause preset work');
+        await page.evaluate(()=>document.getElementById('drawer').classList.replace('closedDrawer','openDrawer'));
+        await page.waitForTimeout(10);
+        // Drive the browser visibility event/state pair without pretending a
+        // synthetic event alone changed document.hidden.
+        await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))});
+        assert.equal((await page.evaluate(()=>actions.getLifecycleDiagnostics())).domReferences,0);
+        await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))});
+        await page.waitForTimeout(10);
+        presetLifecycle.push({cycle:i+1,...await page.evaluate(()=>actions.getLifecycleDiagnostics())});
+    }
+    const last=presetLifecycle.at(-1);
+    assert.equal(last.initializations,1);assert.equal(last.starts,21);assert.equal(last.stops,20);
+    assert.equal(last.decorate,0);assert.equal(last.render,0);assert.equal(last.scans,0);assert.equal(last.nativeListRenders,0);
+    await page.evaluate(()=>{
+        if(manager.listElement!==keptList.deref()||manager.listElement.querySelector('.cla-preset-folder')!==keptFolder.deref())throw Error('clean return rebuilt view');
+        const g=actions.groups,record=[...g.folderNodes.values()][0],before=record.folded;
+        record.button.click();g.foldMotion?.finish();if(record.folded===before)throw Error('returned folder lost click listener');
+        record.button.click();g.foldMotion?.finish();if(record.folded!==before)throw Error('returned folder failed second toggle');
+        manager.listElement.querySelector('[data-cla-preset-action="menu"]').click();
+        if(!actions.menu)throw Error('returned row menu lost context');actions.closeMenu();
+        g.search.value='prompt 10';g.search.dispatchEvent(new Event('input'));
+        if(g.query!=='prompt 10')throw Error('returned search lost listener');
+    });
+    await page.evaluate(()=>{actions.groups.query='';actions.groups.render();[...actions.groups.folderNodes.values()][0].more.click();document.querySelector('[data-cla-preset-action="folder-disable"]').click()});
+    await page.waitForFunction(()=>{const g=actions.groups,r=[...g.folderNodes.values()][0];return r && r.ids.every(id=>!actions.context().order.find(item=>item.identifier===id).enabled) && manager.listElement.querySelector('[data-pm-identifier="p0"]').classList.contains('completion_prompt_manager_prompt_disabled')});
+    await page.evaluate(()=>{[...actions.groups.folderNodes.values()][0].more.click();document.querySelector('[data-cla-preset-action="folder-enable"]').click()});
+    await page.waitForFunction(()=>{const g=actions.groups,r=[...g.folderNodes.values()][0];return r && r.ids.every(id=>actions.context().order.find(item=>item.identifier===id).enabled) && !manager.listElement.querySelector('[data-pm-identifier="p0"]').classList.contains('completion_prompt_manager_prompt_disabled')});
+    await page.evaluate(()=>{actions.groups.query='prompt 10';actions.groups.render()});
+    // Filtering/folding must work after indexes have been released, and full
+    // disable while hidden must restore native display/styles/controls.
+    await page.evaluate(()=>document.getElementById('drawer').classList.replace('openDrawer','closedDrawer'));
+    await page.waitForTimeout(10);
+    await page.evaluate(()=>{actions.stop();if(manager.listElement.querySelector('.cla-preset-folder, [data-cla-preset-action], [data-cla-preset-filtered], .cla-preset-fold-hidden'))throw Error('hidden disable left display artifacts')});
+    const stopped=await page.evaluate(()=>actions.getLifecycleDiagnostics());
+    assert.equal(stopped.domReferences,0);assert.equal(stopped.visibilityObservers,0);
+    await page.evaluate(async()=>{await actions.start();document.getElementById('drawer').classList.replace('closedDrawer','openDrawer')});
+    await page.waitForTimeout(10);
+ }
+
  await page.evaluate(()=>{window.previousPrompts=new WeakRef(manager.serviceSettings.prompts);window.previousOrder=new WeakRef(actions.context().order)});
  await stage('switch-preset',()=>page.evaluate(async n=>{loadPreset(n,'B');await draw()},count));
  await cdp.send('HeapProfiler.collectGarbage');
  const oldScopeReleased=await page.evaluate(()=>!previousPrompts.deref()&&!previousOrder.deref());
  assert.equal(oldScopeReleased,true,'switching presets must release old prompt/order arrays');
+ if(process.env.CLA_PRESET_LIFECYCLE==='1') assert.equal(await page.evaluate(()=>!keptList.deref()&&!keptFolder.deref()),true,'replaced list/folder must collect after GC');
  await stage('generating-open',async()=>{await page.evaluate(()=>{document.body.dataset.generating='true';document.getElementById('drawer').classList.replace('openDrawer','closedDrawer');manager.render(false)});await page.waitForTimeout(15);await page.evaluate(()=>document.getElementById('drawer').classList.replace('closedDrawer','openDrawer'));await page.waitForTimeout(15);await page.evaluate(()=>document.body.dataset.generating='false')});
  await stage('token-preview',()=>page.evaluate(async()=>{tokens.track('p10');await tokens.refresh()}));
  await stage('stop',()=>page.evaluate(()=>{tokens.stop();actions.stop();guard.stop();toggle.stop()}));
@@ -164,7 +216,7 @@ try{
     for(const key of ['listeners','observers','observerTargets','timers','frames','dom'])assert.equal(new Set(lifecycle.map(r=>r[key])).size,1,'growing '+key);
  }
 
- results.runs.push({count,stages,lifecycle,restored,oldScopeReleased});await page.close();
+ results.runs.push({count,stages,lifecycle,presetLifecycle,restored,oldScopeReleased});await page.close();
  }
  if(process.argv[3])await writeFile(process.argv[3],JSON.stringify(results,null,2)+'\n');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

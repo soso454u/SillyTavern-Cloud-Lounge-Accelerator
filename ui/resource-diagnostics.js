@@ -203,7 +203,15 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
             if (!disposed) reportStatus('诊断已复制');
         } catch (error) { if (!disposed) reportStatus(error.message); }
     });
-    controls.append(detect, start, end, checkRun, copy);
+    let presetDebug = options.getLifecycleDiagnostics?.()?.preset?.debug === true;
+    const debugPreset = button(presetDebug ? '关闭预设生命周期调试' : '开启预设生命周期调试', () => {
+        const report = options.setPresetDebug?.(!presetDebug);
+        if (!report) { reportStatus('请先开启预设条目分类与操作。'); return; }
+        presetDebug = !presetDebug;
+        debugPreset.textContent = presetDebug ? '关闭预设生命周期调试' : '开启预设生命周期调试';
+        reportStatus(presetDebug ? '预设调试已开启。切换页面后点击检测或复制诊断查看累计计数。' : '预设调试已关闭');
+    });
+    controls.append(detect, start, end, checkRun, copy, debugPreset);
     target.append(controls, memory, trend, runView);
     return () => {
         disposed = true;
