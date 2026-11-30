@@ -4,7 +4,7 @@ const ROW = '[data-pm-identifier][class*="prompt_manager_prompt_draggable"]';
 const FOLDER = '.cla-preset-folder';
 const COMPANION = 'cla-preset-drag-companion';
 const HANDLE = '.drag-handle, .cla-preset-folder-drag-handle';
-const FOLDER_HOLD = 250;
+const TOUCH_HOLD = 250;
 const CANCEL_EVENTS = ['pointercancel', 'lostpointercapture', 'touchcancel'];
 
 // Keep SillyTavern's jQuery UI helper, placeholder, touch handling and update
@@ -80,7 +80,10 @@ export class PresetGroupedDrag {
         this.gate = {
             target: node => this.target(node),
             touch: (touch, target) => {
-                if (!target.source.classList.contains('cla-preset-folder') || this.activatingTouch) {
+                // Touch Punch cancels pan as soon as capture succeeds, before
+                // Sortable checks delay/distance. Defer EVERY touch handle,
+                // including ordinary rows, until the stationary hold finishes.
+                if (this.activatingTouch) {
                     this.touchStart = touch;
                     return true;
                 }
@@ -149,7 +152,7 @@ export class PresetGroupedDrag {
                     target: touch.target, originalEvent: { changedTouches: [touch], touches: [touch], cancelable: false },
                 }));
             } finally { this.activatingTouch = false; }
-        }, FOLDER_HOLD);
+        }, TOUCH_HOLD);
     }
     cancelHold() {
         if (!this.hold) return;
@@ -174,7 +177,7 @@ export class PresetGroupedDrag {
             const nested = folder && this.groups.folderNodes.get(node.dataset.claPresetGroup || node.dataset.claPresetEnd);
             return node === source || ids.has(node.dataset.pmIdentifier) || nested?.ids.every(id => ids.has(id));
         });
-        const delay = folder && !this.activatingTouch ? FOLDER_HOLD : 0;
+        const delay = folder && !this.activatingTouch ? TOUCH_HOLD : 0;
         this.state = { source, ids, block, context, active: false, originalDelay: this.instance.options.delay, delay };
         // jQuery UI reads delay after _mouseCapture and before _mouseStart.
         // This is a per-gesture scalar, so the handle classes are untouched.

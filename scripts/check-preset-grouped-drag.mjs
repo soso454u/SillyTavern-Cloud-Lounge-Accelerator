@@ -1,5 +1,6 @@
 // Focused drag check with the real native jQuery UI/Touch Punch and prompt CSS.
 // CLA_SILLYTAVERN_PUBLIC=/path/to/public NODE_PATH=/path/to/node_modules node scripts/check-preset-grouped-drag.mjs
+// Append --scroll-only for quick swipes, held row drag/save and cleanup only.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -9,6 +10,7 @@ import path from 'node:path';
 const { chromium, webkit } = createRequire(import.meta.url)('playwright');
 const { version } = JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
 const useWebKit = process.env.CLA_PRESET_WEBKIT === '1';
+const scrollOnly = process.argv.includes('--scroll-only');
 const nativeRoot = process.env.CLA_SILLYTAVERN_PUBLIC;
 assert.ok(nativeRoot, 'Set CLA_SILLYTAVERN_PUBLIC');
 const theme = process.env.CLA_PRESET_THEME_CSS ? await readFile(process.env.CLA_PRESET_THEME_CSS,'utf8') : null;
@@ -73,7 +75,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
     browser = await (useWebKit ? webkit : chromium).launch({ headless: true, ...(process.env.CLA_BROWSER_EXECUTABLE ? { executablePath: process.env.CLA_BROWSER_EXECUTABLE } : {}) });
-    for (const mobile of [false, true]) {
+    for (const mobile of scrollOnly ? [true] : [false, true]) {
         const page = await browser.newPage({ viewport: mobile ? {width:390,height:1400} : {width:1000,height:1400}, isMobile:mobile, hasTouch:mobile });
         page.setDefaultTimeout(5000);
         await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
@@ -139,7 +141,7 @@ try {
         const drag = async (from, to, hold = 0, bottom = false) => {
             await box(from);
             const b = await box(to), a = await from.boundingBox();
-            await down(point(a)); await page.waitForTimeout(hold);
+            await down(point(a)); await page.waitForTimeout(mobile ? Math.max(hold, 320) : hold);
             const start=point(a),end=point(b,bottom);
             for(let i=1;i<=8;i++) { await move({x:start.x+(end.x-start.x)*i/8,y:start.y+(end.y-start.y)*i/8}); await page.waitForTimeout(16); }
             await page.waitForTimeout(20);
@@ -147,6 +149,56 @@ try {
         };
         const initial = await page.evaluate(() => order());
         const data = await page.evaluate(() => JSON.stringify(actions.context().prompts));
+        if (scrollOnly) {
+            // Real Touch Punch must not claim a quick swipe, even when it
+            // begins on a row handle. A sortable delay alone is too late:
+            // Touch Punch cancels touchstart before that delay is checked.
+            for (const target of [
+                page.locator('[data-pm-identifier="n126"] .completion_prompt_manager_prompt_name'),
+                row('n126'),
+                folder('Next').locator('.cla-preset-folder-drag-handle'),
+            ]) {
+                await page.locator('#scroll').evaluate(node => { node.scrollTop = 0; });
+                const rect = await box(target), start = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+                await page.evaluate(() => {
+                    const instance = $(list).sortable('instance'), original = instance._refreshItems;
+                    window.scrollProbe = { refreshes: 0, cancelled: 0, helpers: 0, before: document.querySelector('#scroll').scrollTop };
+                    instance._refreshItems = function (...args) { scrollProbe.refreshes++; return original.apply(this, args); };
+                    const touch = event => { if (event.defaultPrevented) scrollProbe.cancelled++; };
+                    document.addEventListener('touchstart', touch);
+                    document.addEventListener('touchmove', touch);
+                    window.finishScrollProbe = () => {
+                        instance._refreshItems = original;
+                        document.removeEventListener('touchstart', touch);
+                        document.removeEventListener('touchmove', touch);
+                        return { ...scrollProbe, after: document.querySelector('#scroll').scrollTop, pending: !!actions.groups.groupedDrag.hold };
+                    };
+                });
+                await down(start);
+                for (let i = 1; i <= 8; i++) {
+                    await move({ x: start.x, y: start.y - i * 12 });
+                    await page.waitForTimeout(16);
+                    await page.evaluate(() => { scrollProbe.helpers += document.querySelectorAll('.ui-sortable-helper').length; });
+                }
+                await up();
+                const result = await page.evaluate(() => finishScrollProbe());
+                assert.deepEqual({ refreshes: result.refreshes, cancelled: result.cancelled, helpers: result.helpers, pending: result.pending },
+                    { refreshes: 0, cancelled: 0, helpers: 0, pending: false }, JSON.stringify(result));
+                if (cdp) assert.ok(result.after > result.before, `native scroll must advance: ${JSON.stringify(result)}`);
+                assert.deepEqual(await page.evaluate(() => order()), initial);
+                assert.equal(await page.evaluate(() => saves), 0);
+            }
+            await drag(row('n0'), folder('Outer'), 320, true);
+            const moved = await page.evaluate(() => order());
+            assert.ok(moved.indexOf('n0') > moved.indexOf('n120'), 'a held handle still reorders with native Sortable');
+            assert.equal(await page.evaluate(() => saves), 1, 'native save runs once');
+            await page.evaluate(() => actions.stop());
+            assert.equal(await page.locator('.ui-sortable-helper,.cla-preset-native-placeholder').count(), 0);
+            assert.deepEqual(errors, []);
+            console.log('Touch preset scroll: names, row/folder handles stay native; hold-drag saves once; cleanup passed.');
+            await page.close();
+            continue;
+        }
         assert.equal(await folder('Outer').count(),1);
         assert.equal(await page.locator('.cla-preset-folder-end:visible').count(),0);
         await page.evaluate(() => document.fonts.ready);
@@ -269,10 +321,10 @@ try {
         assert.ok(moved.indexOf('n1')>moved.indexOf('n200'));
         assert.deepEqual(moved.slice(moved.indexOf('n1'),moved.indexOf('n1')+120), initial.slice(1,121));
         assert.deepEqual(await page.evaluate(() => [saves,renders]), [3,0]);
-        // A fast handle move uses the native helper and visible placeholder.
+        // After touch activation, movement uses the native helper and placeholder.
         await page.evaluate(() => { document.querySelector('#scroll').scrollTop=0;window.delaySave=true; });
         const a = await box(row('n121')), b = await box(row('n125'));
-        await down(point(a)); await move(point(b,true)); await page.waitForTimeout(30);
+        await down(point(a)); if (mobile) await page.waitForTimeout(320); await move(point(b,true)); await page.waitForTimeout(30);
         assert.equal(await page.locator('.ui-sortable-helper').count(),1);
         assert.equal(await page.locator('.cla-preset-native-placeholder').isVisible(),true);
         const helper = await page.locator('.ui-sortable-helper').boundingBox();
