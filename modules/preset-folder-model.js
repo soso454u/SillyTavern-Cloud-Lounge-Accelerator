@@ -3,6 +3,34 @@ import { findPresetSections, removeCrossed } from './preset-section-boundaries.j
 export const PRESET_GROUPS_KEY = 'cloud_lounge_accelerator_preset_groups';
 export const PRESET_GROUPS_SCHEMA = 5;
 
+// One active preset only. Keep primitive layout inputs, never a prompts/order
+// array or editor context. Names/order/metadata are compared by value so native
+// in-place edits and replacement arrays both invalidate the layout.
+export class PresetLayoutCache {
+    get(entries, meta, scope) {
+        const names = entries.map(({ identifier, name }) => ({ identifier, name }));
+        const key = JSON.stringify([scope, names, meta.manual, meta.names, meta.hidden, meta.automaticSubgroups]);
+        if (key === this.key) return this.layout;
+        this.key = key;
+        this.layout = folderLayout(names, meta.manual, meta.names, meta.hidden, meta);
+        const index = nodes => {
+            const ids = [], subs = [];
+            for (const node of nodes) {
+                if (node.entry) ids.push(node.entry.identifier);
+                else {
+                    const child = index(node.children);
+                    node.ids = child.ids; node.subs = child.subs;
+                    ids.push(...child.ids); subs.push(node.id, ...child.subs);
+                }
+            }
+            return { ids, subs };
+        };
+        index(this.layout);
+        return this.layout;
+    }
+    clear() { this.key = this.layout = null; }
+}
+
 // manual: [{ start: identifier, end: identifier, name }]. Manual groups are
 // metadata only; they never reorder or edit native prompt rows.
 export function resolveSections(entries, manual = []) {

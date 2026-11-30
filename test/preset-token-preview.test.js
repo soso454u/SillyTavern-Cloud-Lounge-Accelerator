@@ -9,6 +9,8 @@ async function fixture(t) {
     const manager={configuration:{prefix:'completion_'},serviceSettings:{prompts:[prompt]},listElement:{querySelectorAll(){return this.children},children:[{dataset:{pmIdentifier:'id'},classList:{contains:()=>false},querySelector:selector=>selector==='.prompt-manager-edit-action'?{}:cell}]},
         getPromptById(id){return this.serviceSettings.prompts.find(p=>p.identifier===id)},preparePrompt(){throw Error('Macros must not be executed')},
         loadPromptIntoEditForm(p){fields.prompt.value=p.content;fields.role.value=p.role;fields.save.dataset.pmPrompt=p.identifier},clearEditForm(){fields.save.dataset.pmPrompt=''},async renderPromptManagerListItems(){}};
+    manager.listElement.isConnected = true;
+    for (const row of manager.listElement.children) row.parentElement = manager.listElement;
     const documentRef={addEventListener(){},removeEventListener(){},getElementById(id){return fields[id.replace('completion_prompt_manager_popup_entry_form_','')]},createElement(){return {isConnected:false,setAttribute(){},remove(){this.isConnected=false}}}};
     const requests=[];let model='A';
     const preview=new PresetTokenPreview({documentRef,delay:100000,loadApi:async()=>({manager,model:()=>model,count:async message=>{requests.push(message);return message.content.length+message.role.length}})});

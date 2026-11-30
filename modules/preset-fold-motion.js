@@ -1,4 +1,4 @@
-import { preservePresetAnchor } from './preset-scroll-anchor.js';
+import { preservePresetAnchor, cancelPresetAnchor } from './preset-scroll-anchor.js';
 
 const DURATION = 180;
 const LIMIT = 16;
@@ -70,6 +70,7 @@ export class PresetFoldMotion {
     }
 
     finish() {
+        cancelPresetAnchor(this.list.ownerDocument);
         this.win.clearTimeout(this.timer); this.timer = null;
         for (const { node, saved, hadStyle } of this.records) {
             node.style.setProperty('transition-property', 'none', 'important');

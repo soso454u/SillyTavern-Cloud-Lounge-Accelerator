@@ -1,4 +1,5 @@
 import { bindPresetCapture, presetRowVisible } from './preset-drag-guard.js';
+import { withPresetHandleBatch } from './preset-sortable-setup.js';
 
 const ROW = '[data-pm-identifier][class*="prompt_manager_prompt_draggable"]';
 const FOLDER = '.cla-preset-folder';
@@ -67,7 +68,10 @@ export class PresetGroupedDrag {
                 return controller.jquery(controller.list.children).filter(`${ROW}, ${FOLDER}`)
                     .filter(function () { return !this.classList.contains(COMPANION) && presetRowVisible(this); });
             },
-            handle: HANDLE, distance: 4, axis: 'y', tolerance: 'pointer',
+            // Keep the native handle option. Changing it re-runs jQuery UI's
+            // per-item class registry (quadratic on large lists). Folder icons
+            // carry the same drag-handle class; the capture gate scopes gestures.
+            distance: 4, axis: 'y', tolerance: 'pointer',
             placeholder: 'cla-preset-native-placeholder', forcePlaceholderSize: true, revert: false,
             start(event, ui) {
                 if (controller.start(event, ui) === false) return false;
@@ -225,9 +229,11 @@ export class PresetGroupedDrag {
         if (!state || !this.groups.valid(state.context)) return false;
         state.active = true; state.source = ui.item[0];
         this.list.classList.add('cla-preset-drag-active');
-        for (const node of state.block) if (node !== state.source) node.classList.add(COMPANION);
-        this.instance.items = this.instance.items.filter(item => !item.item[0].classList.contains(COMPANION));
-        this.instance.refreshPositions();
+        if (state.block.length > 1) {
+            for (const node of state.block) if (node !== state.source) node.classList.add(COMPANION);
+            this.instance.items = this.instance.items.filter(item => !item.item[0].classList.contains(COMPANION));
+            this.instance.refreshPositions();
+        }
         if (state.ids.size > 1) {
             state.badge = this.doc.createElement('span'); state.badge.className = 'cla-preset-drag-count';
             state.badge.textContent = `${state.ids.size} 条一起移动`; ui.helper[0].append(state.badge);
@@ -238,7 +244,7 @@ export class PresetGroupedDrag {
         const folder = previous && this.groups.folderNodes.get(previous.dataset.claPresetGroup);
         if (!folder?.folded || this.state?.ids.has(folder.ids[0])) return;
         // Below a folded header means after its ENTIRE hidden range.
-        const last = [...this.list.querySelectorAll(ROW)].find(row => row.dataset.pmIdentifier === folder.ids.at(-1));
+        const last = this.groups.renderedRows?.get(folder.ids.at(-1));
         if (last) last.after(ui.placeholder[0]);
     }
     update(owner, event, ui) {
@@ -317,11 +323,27 @@ export class PresetGroupedDrag {
         this.releaseCapture?.();
         this.releaseCapture = null;
         if (!this.instance?.options || !this.original) return;
+        if (this.groups.sortable(this.list) !== this.instance) return;
         const restore = {};
         for (const [key, value] of Object.entries(this.original)) {
             if (this.instance.options[key] === this.applied[key]) restore[key] = value;
         }
         if (Object.keys(restore).length) this.instance.option(restore);
+        // Native registries can otherwise retain a removed synthetic folder
+        // after a grouped drag, even though the option/callback was restored.
+        const owned = this.jquery(this.list).children('.cla-preset-folder, .cla-preset-folder-end').find('*').addBack();
+        if (owned.length) {
+            const nodes = new Set(owned.get());
+            for (const [key, elements] of Object.entries(this.instance.classesElementLookup || {})) {
+                const released = elements.filter(function () { return nodes.has(this); });
+                if (released.length) this.instance._removeClass?.(released, key);
+            }
+            this.instance._off?.(owned);
+        }
+        this.instance._refreshItems?.();
+        if (this.list.isConnected && typeof this.instance._setHandleClassName === 'function') {
+            withPresetHandleBatch(this.list, () => this.instance._setHandleClassName(), this.jquery);
+        }
     }
     destroy() {
         this.cancel();

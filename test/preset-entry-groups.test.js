@@ -95,7 +95,7 @@ test('upgrading clears the old rule and manual grouping store once', () => {
 });
 
 test('rebuilding native rows in the same list releases removed row style references', () => {
-    const list = { isConnected: true, classList: { add() {} }, querySelectorAll: () => [], contains: () => false };
+    const list = { isConnected: true, classList: { add() {}, contains: () => false }, querySelectorAll: () => [], contains: () => false };
     const groups = new PresetEntryGroups({ host: { manager: { listElement: list } } });
     const context = { key: 'same-preset', order: [], prompts: [] };
     groups.key = context.key;

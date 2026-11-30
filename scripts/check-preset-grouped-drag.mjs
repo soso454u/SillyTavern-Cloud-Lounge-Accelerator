@@ -24,7 +24,7 @@ const methodStart = nativeManager.indexOf('    makeDraggable() {');
 assert.ok(methodStart>=0);
 const method = nativeManager.slice(methodStart,nativeManager.indexOf('\n    }',methodStart)+6).trim();
 sources.set('/native-sortable.js', `const isMobile=()=>matchMedia('(pointer:coarse)').matches;export function ${method}`);
-for (const file of ['style.css', ...['preset-drag-guard', 'preset-entry-actions', 'preset-entry-groups', 'preset-grouped-drag', 'preset-fold-motion', 'preset-entry-selection', 'preset-scroll-anchor', 'preset-folder-model', 'preset-section-boundaries'].map(name => `modules/${name}.js`)]) {
+for (const file of ['style.css', ...['preset-drag-guard', 'preset-entry-actions', 'preset-entry-groups', 'preset-grouped-drag', 'preset-fold-motion', 'preset-entry-selection', 'preset-scroll-anchor', 'preset-folder-model', 'preset-section-boundaries', 'preset-row-index', 'preset-method-hooks', 'preset-sortable-setup'].map(name => `modules/${name}.js`)]) {
     sources.set(`/${file}`, await readFile(new URL(`../${file === 'style.css' ? 'dist/style.css' : file}`, import.meta.url), 'utf8'));
 }
 sources.set('/adapters/preset-panel.js', await readFile(new URL('../adapters/preset-panel.js', import.meta.url), 'utf8'));
@@ -192,7 +192,16 @@ try {
             const moved = await page.evaluate(() => order());
             assert.ok(moved.indexOf('n0') > moved.indexOf('n120'), 'a held handle still reorders with native Sortable');
             assert.equal(await page.evaluate(() => saves), 1, 'native save runs once');
-            await page.evaluate(() => actions.stop());
+            const name = page.locator('[data-pm-identifier="n126"] .completion_prompt_manager_prompt_name');
+            await name.dispatchEvent('click', { ctrlKey: true });
+            assert.deepEqual(await page.evaluate(() => [...actions.selection.selected]), ['n126']);
+            await name.dispatchEvent('click');
+            assert.deepEqual(await page.evaluate(() => [actions.selection.mode, actions.selection.selected.size, actions.selection.marked.size]), [false, 0, 0]);
+            await page.evaluate(() => {
+                actions.stop(); guard.stop();
+                const instance = $(list).sortable('instance');
+                if (instance.options.handle && [...list.querySelectorAll('[data-pm-identifier] > .drag-handle')].some(node => !node.classList.contains('ui-sortable-handle'))) throw Error('native handles were not restored');
+            });
             assert.equal(await page.locator('.ui-sortable-helper,.cla-preset-native-placeholder').count(), 0);
             assert.deepEqual(errors, []);
             console.log('Touch preset scroll: names, row/folder handles stay native; hold-drag saves once; cleanup passed.');
@@ -445,6 +454,18 @@ try {
         assert.deepEqual(cleanup.order,await page.evaluate(()=>motionOrder));
         assert.equal(cleanup.prompts,await page.evaluate(()=>motionPrompts));
         assert.deepEqual([cleanup.remaining,cleanup.clean,cleanup.saves,cleanup.renders],[0,true,8,0],JSON.stringify(cleanup.changed));
+        const restored = await page.evaluate(() => {
+            const instance = $(list).sortable('instance'), nativeUpdate = actions.groups.groupedDrag.original.update;
+            actions.stop(); guard.stop();
+            return {
+                update: instance.options.update === nativeUpdate,
+                items: instance.options.items,
+                captureOwned: Object.hasOwn(instance, '_mouseCapture'),
+                syntheticItems: instance.items.filter(item => item.item[0].classList.contains('cla-preset-folder')).length,
+                syntheticBindings: instance.bindings.get().filter(node => node.closest?.('.cla-preset-folder')).length,
+            };
+        });
+        assert.deepEqual(restored, { update: true, items: '.completion_prompt_manager_prompt_draggable', captureOwned: false, syntheticItems: 0, syntheticBindings: 0 });
         console.log(`${mobile?'Touch':'Desktop'} large preset folding: direct switch, anchor drift ${motion.drift.toFixed(1)}px; reduced motion, rapid reversals and exact style cleanup passed.`);
         assert.deepEqual(errors,[]);
         console.log(`${mobile?'Touch':'Desktop'}: native helper follows pointer; visible placeholder; immediate/rapid drops with pending saves; single/multi/folder moves preserve 240 rows; cancel, rollback and raw view passed (${await page.evaluate(() => renders)} full rerenders).`);

@@ -1,5 +1,7 @@
 import { SentPromptTotal } from './sent-prompt-total.js';
 import { presetPanelHidden } from '../adapters/preset-panel.js';
+import { hookPresetMethod } from './preset-method-hooks.js';
+import { PresetRowIndex } from './preset-row-index.js';
 
 // Preview the edited prompt using the native asynchronous model tokenizer.
 // Row previews fill only native placeholders and never replace native counts.
@@ -9,6 +11,7 @@ const NATIVE_CONTEXT_IDS = new Set([
 ]);
 const RAW_TOKENS = 'data-cla-preset-raw-tokens';
 const MAX_CACHED_PROMPT_CHARS = 8192;
+const weak = value => value ? new WeakRef(value) : null;
 
 function canPreview(prompt) {
     return Boolean(prompt?.identifier && !prompt.marker && !NATIVE_CONTEXT_IDS.has(prompt.identifier));
@@ -91,9 +94,9 @@ export class PresetTokenPreview {
     }
 
     wrap(key, handler) {
-        const manager = this.manager, previous = manager[key], generation = this.generation;
-        const wrapped = (...args) => this.started && this.generation === generation ? handler(previous.bind(manager), args) : previous.apply(manager, args);
-        manager[key] = wrapped; this.wrappers.push({ key, previous, wrapped });
+        const generation = this.generation;
+        this.wrappers.push(hookPresetMethod(this.manager, key, (original, args) =>
+            this.started && this.generation === generation ? handler(original, args) : original(...args)));
     }
 
     scope() { return this.manager?.serviceSettings?.prompts; }
@@ -142,14 +145,18 @@ export class PresetTokenPreview {
         // At most one tokenizer request is in flight. New input supersedes it.
         if (this.running) { this.queued = true; return; }
         this.running = true;
-        const generation = this.generation, revision = this.revision, scope = this.scope(), model = this.model();
-        if (this.cacheScope?.deref() !== scope || this.cacheModel !== model) {
+        // Share lookups inside this refresh only. Closing a drawer must not
+        // leave the preview holding a list tree until the next render.
+        const rows = new PresetRowIndex();
+        // A slow tokenizer must not retain a replaced preset's complete array.
+        const generation = this.generation, revision = this.revision, scope = weak(this.scope()), model = this.model();
+        if (this.cacheScope?.deref() !== scope?.deref() || this.cacheModel !== model) {
             this.cache.clear();
-            this.cacheScope = scope ? new WeakRef(scope) : null;
+            this.cacheScope = scope;
             this.cacheModel = model;
         }
         const valid = () => this.started && this.generation === generation && this.revision === revision
-            && this.scope() === scope && this.model() === model
+            && this.scope() === scope?.deref() && this.model() === model
             && (this.draft || !presetPanelHidden(this.manager, this.document));
         try {
             for (const cell of this.previewCells) {
@@ -158,14 +165,14 @@ export class PresetTokenPreview {
                     this.previewCells.delete(cell);
                 }
             }
-            const draftId = this.draft?.scope === scope ? this.draft?.id : null;
-            const ids = new Set([...(draftId ? [draftId] : []), ...(this.tracked.get(scope) || [])]);
+            const draftId = this.draft?.scope === scope?.deref() ? this.draft?.id : null;
+            const ids = new Set([...(draftId ? [draftId] : []), ...(this.tracked.get(scope?.deref()) || [])]);
             for (const id of ids) {
                 if (!valid()) break;
                 const prompt = this.manager.getPromptById(id);
                 const draft = draftId === id && this.field('save')?.dataset.pmPrompt === id && !this.field('prompt')?.disabled;
                 if (prompt ? !canPreview(prompt) : !draft) continue;
-                let cell = this.rowPlaceholder(id);
+                let cell = this.rowPlaceholder(id, rows);
                 if (!draft && !cell) continue;
                 const content = draft ? this.field('prompt')?.value ?? '' : prompt.content ?? '';
                 const role = draft ? this.field('role')?.value || 'system' : prompt.role || 'system';
@@ -178,7 +185,7 @@ export class PresetTokenPreview {
                 if (count === undefined) {
                     count = content ? await this.count(prepared) : 0;
                     // The native list may have been rebuilt while counting.
-                    if (content && valid()) cell = this.rowPlaceholder(id);
+                    if (content && valid()) cell = this.rowPlaceholder(id, rows);
                     if (!Number.isFinite(count) || count < 0) throw new Error('token count unavailable');
                     if (key !== null && valid()) {
                         this.cache.set(key, count);
@@ -204,8 +211,8 @@ export class PresetTokenPreview {
         }
     }
 
-    rowPlaceholder(id) {
-        const row = Array.prototype.find.call(this.manager.listElement?.querySelectorAll('[data-pm-identifier]') || [], element => element.dataset.pmIdentifier === id);
+    rowPlaceholder(id, rows = new PresetRowIndex()) {
+        const row = rows.get(this.manager.listElement).get(id);
         if (!row?.querySelector('.prompt-manager-edit-action')
             || row.classList.contains(`${this.manager.configuration.prefix}prompt_manager_marker`)) return null;
         const cell = row.querySelector(':scope > .prompt_manager_prompt_tokens');
@@ -218,7 +225,7 @@ export class PresetTokenPreview {
         clearTimeout(this.timer); this.timer = null; this.queued = false;
         for (const type of ['input', 'change']) this.document?.removeEventListener(type, this.onInput);
         this.document?.removeEventListener('compositionend', this.onComposition);
-        for (const { key, previous, wrapped } of this.wrappers.reverse()) if (this.manager[key] === wrapped) this.manager[key] = previous;
+        for (const release of this.wrappers.reverse()) release();
         this.wrappers = [];
         this.badge?.remove(); this.badge = null; this.draft = null;
         for (const cell of this.previewCells) cell.removeAttribute(RAW_TOKENS);

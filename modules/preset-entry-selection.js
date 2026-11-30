@@ -26,8 +26,17 @@ export class PresetEntrySelection {
         if (this.started) return;
         this.started = true;
         const doc = this.host.document;
-        for (const [type, listener] of [['pointerdown', this.down], ['click', this.click], ['keydown', this.key], ['contextmenu', this.contextMenu]]) doc.addEventListener(type, listener, true);
+        doc.addEventListener('keydown', this.key, true);
         doc.defaultView?.addEventListener('blur', this.blur);
+    }
+    attach(list) {
+        if (this.eventList === list) return;
+        this.cancelHold();
+        for (const [type, listener] of [['pointerdown', this.down], ['click', this.click], ['contextmenu', this.contextMenu]]) {
+            this.eventList?.removeEventListener(type, listener, true);
+            if (this.started) list?.addEventListener(type, listener, { capture: true, passive: type === 'pointerdown' });
+        }
+        this.eventList = this.started ? list : null;
     }
     name(target) {
         if (target?.closest?.('button, input, select, .prompt_manager_prompt_controls, .drag-handle')) return null;
@@ -65,7 +74,6 @@ export class PresetEntrySelection {
     move(event) {
         const gesture = this.gesture;
         if (!gesture || gesture.pointer !== event.pointerId) return;
-        if (!this.host.current(gesture.context) || this.scope() !== gesture.scope) { this.cancelHold(); return; }
         if (gesture.active) return;
         if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) { this.suppressId = gesture.row.dataset.pmIdentifier; this.suppressClick = true; this.suppressUntil = Date.now() + 400; this.cancelHold(); }
     }
@@ -102,7 +110,7 @@ export class PresetEntrySelection {
         if (this.host.busy) return;
         const id = name.closest(ROW).dataset.pmIdentifier;
         if (event.shiftKey && this.anchor) {
-            const rows = [...this.host.manager.listElement.querySelectorAll(ROW)].filter(presetRowVisible);
+            const rows = [...(this.host.rows?.().values() || this.host.manager.listElement.querySelectorAll(ROW))].filter(presetRowVisible);
             const first = rows.findIndex(row => row.dataset.pmIdentifier === this.anchor), last = rows.findIndex(row => row.dataset.pmIdentifier === id);
             if (first >= 0 && last >= 0) for (const row of rows.slice(Math.min(first, last), Math.max(first, last) + 1)) this.selected.add(row.dataset.pmIdentifier);
         } else if (this.selected.has(id)) this.selected.delete(id); else this.selected.add(id);
@@ -112,15 +120,23 @@ export class PresetEntrySelection {
     render() {
         const list = this.host.manager?.listElement;
         if (this.mode && (!this.current() || !list?.isConnected)) { this.exit(); return; }
-        for (const row of this.marked) { row.classList.remove('cla-preset-entry-selected'); row.removeAttribute('aria-selected'); }
-        this.marked.clear();
-        this.toolbar?.remove(); this.toolbar = null;
-        this.list?.classList.remove('cla-preset-selecting'); this.list = list;
-        if (!this.mode || !list?.isConnected) return;
-        const known = new Set(this.context.order.map(item => item.identifier));
-        for (const id of this.selected) if (!known.has(id)) this.selected.delete(id);
-        list.classList.add('cla-preset-selecting');
-        for (const row of list.querySelectorAll(ROW)) if (this.selected.has(row.dataset.pmIdentifier)) {
+        const rows = this.mode && list?.isConnected
+            ? this.host.rows?.() || new Map([...list.querySelectorAll(ROW)].map(row => [row.dataset.pmIdentifier, row])) : null;
+        for (const row of this.marked) {
+            if (this.mode && this.selected.has(row.dataset.pmIdentifier) && rows?.get(row.dataset.pmIdentifier) === row) continue;
+            row.classList.remove('cla-preset-entry-selected'); row.removeAttribute('aria-selected'); this.marked.delete(row);
+        }
+        if (this.list !== list) {
+            if (this.list?.classList.contains('cla-preset-selecting')) this.list.classList.remove('cla-preset-selecting');
+            this.list = list;
+        }
+        const selecting = !!this.mode && !!list?.isConnected;
+        if (list?.classList.contains('cla-preset-selecting') !== selecting) list?.classList.toggle('cla-preset-selecting', selecting);
+        if (!rows) return;
+        for (const id of this.selected) {
+            const row = rows.get(id);
+            if (!row) { this.selected.delete(id); continue; }
+            if (this.marked.has(row)) continue;
             row.classList.add('cla-preset-entry-selected'); row.setAttribute('aria-selected', 'true'); this.marked.add(row);
         }
     }
@@ -146,8 +162,9 @@ export class PresetEntrySelection {
     }
     stop() {
         this.started = false; this.exit();
+        this.attach(null);
         const doc = this.host.document;
-        for (const [type, listener] of [['pointerdown', this.down], ['click', this.click], ['keydown', this.key], ['contextmenu', this.contextMenu]]) doc.removeEventListener(type, listener, true);
+        doc.removeEventListener('keydown', this.key, true);
         doc.defaultView?.removeEventListener('blur', this.blur);
     }
 }

@@ -1,10 +1,12 @@
 import { PresetEntryGroups } from './preset-entry-groups.js';
 import { PresetEntrySelection } from './preset-entry-selection.js';
 import { PresetPanelAdapter } from '../adapters/preset-panel.js';
+import { PresetRowIndex } from './preset-row-index.js';
+import { hookPresetMethod } from './preset-method-hooks.js';
+import { withPresetHandleBatch } from './preset-sortable-setup.js';
 
 const ROW = '[data-pm-identifier]';
 const OWN = '[data-cla-preset-action]';
-const MARK = Symbol('cla-preset-entry-render');
 
 // Use the native editor and settings writer. Drafts do not enter the preset
 // until Save; all context checks use the actual preset arrays, not its label.
@@ -27,6 +29,7 @@ export class PresetEntryActions {
         this.started = false;
         this.generation = 0;
         this.nodes = new Set();
+        this.rowIndex = new PresetRowIndex();
         this.pending = null;
         this.busy = false;
         this.onClick = this.onClick.bind(this);
@@ -54,32 +57,28 @@ export class PresetEntryActions {
             this.groups.getPresetName = api.getPresetName || (() => '');
             this.confirm = api.confirm;
             this.prompt = api.prompt;
-            this.originalRender = manager.renderPromptManagerListItems;
-            const originalRender = this.originalRender;
             const adapter = this;
-            const wrapped = async function (...args) {
-                const result = await originalRender.apply(this, args);
-                if (adapter.started && adapter.generation === generation) adapter.decorate();
+            this.releaseRender = hookPresetMethod(manager, 'renderPromptManagerListItems', async (original, args) => {
+                const result = await original(...args);
+                if (adapter.started && adapter.generation === generation) {
+                    adapter.rowIndex.clear();
+                    adapter.decorate();
+                }
                 return result;
-            };
-            wrapped[MARK] = true;
-            manager.renderPromptManagerListItems = wrapped;
-            this.wrappedRender = wrapped;
+            });
             // Native render resets Sortable AFTER awaiting list decoration.
             // Reapply capture protection before the next Touch Punch event.
             const makeDraggable = manager.makeDraggable;
             if (typeof makeDraggable === 'function') {
-                this.originalDraggable = makeDraggable;
-                this.wrappedDraggable = function (...args) {
-                    const result = makeDraggable.apply(this, args);
+                this.releaseDraggable = hookPresetMethod(manager, 'makeDraggable', (original, args) => {
+                    const result = withPresetHandleBatch(manager.listElement, () => original(...args));
                     if (adapter.started && adapter.generation === generation) {
                         adapter.groups.groupedDrag?.reconcile();
-                        if (adapter.groups.rawOrder) adapter.groups.protectSortable(this.listElement,
+                        if (adapter.groups.rawOrder) adapter.groups.protectSortable(manager.listElement,
                             Boolean(adapter.groups.query || adapter.groups.filter !== 'all'));
                     }
                     return result;
-                };
-                manager.makeDraggable = this.wrappedDraggable;
+                });
             }
             this.started = true;
             this.panelAdapter = new PresetPanelAdapter({ manager, documentRef: this.document, onHidden: () => {
@@ -88,6 +87,9 @@ export class PresetEntryActions {
                 this.groups.clear({ preserveView: true });
                 for (const node of this.nodes) { node.claContext = null; node.remove(); }
                 this.nodes.clear();
+                this.rowIndex.clear();
+                this.decoratedRows = this.decoratedContext = null;
+                this.selection.attach(null);
             } });
             this.panelAdapter.start();
             this.selection.start();
@@ -128,15 +130,28 @@ export class PresetEntryActions {
         return button;
     }
 
+    rows() { return this.rowIndex.get(this.manager?.listElement); }
+
     decorate() {
         if (this.panelAdapter?.isHidden()) return;
         this.closeMenu();
-        for (const node of this.nodes) if (!node.isConnected) this.nodes.delete(node);
+        for (const node of this.nodes) if (!node.isConnected) { node.claContext = null; this.nodes.delete(node); }
         const list = this.manager?.listElement;
-        if (!list?.isConnected) { this.groups.clear(); this.selection.render(); return; }
+        if (!list?.isConnected) {
+            this.groups.clear(); this.selection.exit(); this.selection.attach(null); this.rowIndex.clear();
+            this.decoratedRows = this.decoratedContext = null;
+            return;
+        }
+        if (this.selection.mode && !this.selection.current()) this.selection.exit();
         this.groups.render();
         const context = this.context();
-        for (const row of list.querySelectorAll(ROW)) {
+        const rows = this.rows();
+        this.rowIndex.accept();
+        this.selection.attach(list);
+        // Busy/confirmation transitions need only button state, not new DOM.
+        if (this.decoratedRows === rows && this.decoratedBusy === this.busy && this.current(this.decoratedContext)) return;
+        this.decoratedRows = rows; this.decoratedBusy = this.busy; this.decoratedContext = context;
+        for (const row of rows.values()) {
             let button = row.querySelector(OWN);
             if (!button) {
                 const controls = row.querySelector('.prompt_manager_prompt_controls');
@@ -154,10 +169,11 @@ export class PresetEntryActions {
                 controls.prepend(button);
                 this.nodes.add(button);
             }
-            button.disabled = !context || this.busy;
-            button.setAttribute('aria-disabled', String(button.disabled));
-            button.tabIndex = button.disabled ? -1 : 0;
-            button.claContext = context;
+            const disabled = !context || this.busy;
+            if (button.disabled !== disabled) button.disabled = disabled;
+            if (button.getAttribute('aria-disabled') !== String(disabled)) button.setAttribute('aria-disabled', String(disabled));
+            if (button.tabIndex !== (disabled ? -1 : 0)) button.tabIndex = disabled ? -1 : 0;
+            if (!this.current(button.claContext)) button.claContext = context;
         }
     }
 
@@ -402,8 +418,8 @@ export class PresetEntryActions {
         this.document?.removeEventListener('keydown', this.onKey, true);
         this.panelAdapter?.stop();
         this.panelAdapter = null;
-        if (this.manager && this.wrappedRender && this.manager.renderPromptManagerListItems === this.wrappedRender) this.manager.renderPromptManagerListItems = this.originalRender;
-        if (this.wrappedDraggable && this.manager?.makeDraggable === this.wrappedDraggable) this.manager.makeDraggable = this.originalDraggable;
+        this.releaseRender?.(); this.releaseDraggable?.();
+        this.releaseRender = this.releaseDraggable = null;
         // Do not let a canceled plugin draft fall through to native creation.
         const save = this.document?.getElementById(`${this.manager?.configuration?.prefix}prompt_manager_popup_entry_form_save`);
         if (this.pending && save?.dataset.pmPrompt === this.pending.prompt.identifier) {
@@ -413,7 +429,9 @@ export class PresetEntryActions {
         this.pending = null;
         this.selection.stop();
         this.groups.stop();
-        for (const node of this.nodes) node.remove();
+        for (const node of this.nodes) { node.claContext = null; node.remove(); }
         this.nodes.clear();
+        this.rowIndex.clear();
+        this.decoratedRows = this.decoratedContext = null;
     }
 }

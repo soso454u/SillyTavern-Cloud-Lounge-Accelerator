@@ -1,3 +1,5 @@
+import { hookPresetMethod } from '../modules/preset-method-hooks.js';
+
 // Only known native drawers are deferred. No layout reads, global DOM scan or
 // polling: their existing attributes tell us when the current view can render.
 export function presetPanelHidden(manager, documentRef) {
@@ -75,13 +77,11 @@ export class PresetPanelAdapter {
     }
 
     wrap(key, handler) {
-        const manager = this.manager, original = manager[key], adapter = this, generation = this.generation;
-        function wrapped(...args) {
-            if (!adapter.started || generation !== adapter.generation || this !== manager) return original.apply(this, args);
+        const manager = this.manager, generation = this.generation;
+        this.wrappers.push(hookPresetMethod(manager, key, (original, args) => {
+            if (!this.started || generation !== this.generation) return original(...args);
             return handler(original, args);
-        }
-        manager[key] = wrapped;
-        this.wrappers.push({ key, original, wrapped });
+        }));
     }
 
     queue() {
@@ -109,9 +109,7 @@ export class PresetPanelAdapter {
         this.observer?.disconnect();
         this.observer = null;
         this.document?.removeEventListener('visibilitychange', this.wake);
-        for (const { key, original, wrapped } of this.wrappers.reverse()) {
-            if (this.manager[key] === wrapped) this.manager[key] = original;
-        }
+        for (const release of this.wrappers.reverse()) release();
         this.wrappers = [];
         // Return the latest view to native ownership when disabling the tool.
         if (dirty) this.manager.render(false);

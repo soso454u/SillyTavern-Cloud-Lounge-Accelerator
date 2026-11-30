@@ -1,4 +1,5 @@
 const activeAnchors = new WeakMap();
+export function cancelPresetAnchor(documentRef) { activeAnchors.get(documentRef)?.(); }
 // Preserve a stable heading through local layout changes, including height clamps.
 export function preservePresetAnchor(anchor, update) {
     if (!anchor?.isConnected) return update();
@@ -13,9 +14,11 @@ export function preservePresetAnchor(anchor, update) {
     const records = containers.map(node => ({ node, visible: top >= (node === scrolling ? 0 : node.getBoundingClientRect().top) && top < (node === scrolling ? win.innerHeight : node.getBoundingClientRect().bottom),
         value: node.style.getPropertyValue('overflow-anchor'), priority: node.style.getPropertyPriority('overflow-anchor') }));
     for (const { node } of records) node.style.setProperty('overflow-anchor', 'none', 'important');
-    let released = false;
+    let released = false, frame = null;
     const restore = () => {
         if (released) return; released = true;
+        if (frame !== null) win.cancelAnimationFrame(frame);
+        frame = null;
         if (activeAnchors.get(doc) === restore) activeAnchors.delete(doc);
         for (const { node, value, priority } of records) {
             if (value) node.style.setProperty('overflow-anchor', value, priority); else node.style.removeProperty('overflow-anchor');
@@ -35,5 +38,5 @@ export function preservePresetAnchor(anchor, update) {
         }
     };
     try { update(); correct(); } catch (error) { restore(); throw error; }
-    win.requestAnimationFrame(() => { try { correct(); } finally { restore(); } });
+    frame = win.requestAnimationFrame(() => { frame = null; try { correct(); } finally { restore(); } });
 }

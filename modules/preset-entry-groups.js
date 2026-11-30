@@ -1,6 +1,6 @@
 import { PresetGroupedDrag } from './preset-grouped-drag.js';
 import { PresetFoldMotion } from './preset-fold-motion.js';
-import { PRESET_GROUPS_KEY, PRESET_GROUPS_SCHEMA, folderLayout } from './preset-folder-model.js';
+import { PRESET_GROUPS_KEY, PRESET_GROUPS_SCHEMA, PresetLayoutCache } from './preset-folder-model.js';
 
 // This is the existing preset organizer, using the same extension-settings key.
 // It owns metadata and display only; all native writes belong to entry actions.
@@ -8,6 +8,7 @@ export class PresetEntryGroups {
     constructor({ host, extensionSettings = {}, saveSettings = () => {}, getPresetName = () => '' }) {
         Object.assign(this, { host, extensionSettings, saveSettings, getPresetName });
         this.folderNodes = new Map(); this.rowMembership = new Map(); this.rowStyles = new Map(); this.sortRecords = new Map(); this.rawOrder = false; this.query = ''; this.filter = 'all'; this.searchFolders = new Map();
+        this.layoutCache = new PresetLayoutCache();
     }
     start() {
         const saved = this.extensionSettings[PRESET_GROUPS_KEY];
@@ -20,8 +21,7 @@ export class PresetEntryGroups {
         return native && name ? { ...native, key: JSON.stringify(['openai', name, native.characterId]), presetName: name } : null;
     }
     valid(context) { return !!context && this.host.current(context) && this.context()?.key === context.key; }
-    entries(context) {
-        const byId = new Map(context.prompts.map(prompt => [prompt.identifier, prompt]));
+    entries(context, byId = new Map(context.prompts.map(prompt => [prompt.identifier, prompt]))) {
         return context.order.map(item => byId.get(item.identifier)).filter(Boolean);
     }
     presetKey(context) { return JSON.stringify(['openai', context.presetName]); }
@@ -281,12 +281,23 @@ export class PresetEntryGroups {
         this.rowStyles.set(row, styles);
         row.style.setProperty(property, value, 'important');
     }
-    clearDisplay() {
+    setRowFiltered(row, hidden) {
+        if (hidden) {
+            if (!this.rowStyles.has(row)) this.rowStyle(row, 'display', 'none');
+            else if (row.style.display !== 'none') row.style.setProperty('display', 'none', 'important');
+        } else if (this.rowStyles.has(row)) {
+            for (const item of this.rowStyles.get(row)) {
+                if (item.value) row.style.setProperty(item.property, item.value, item.priority); else row.style.removeProperty(item.property);
+            }
+            this.rowStyles.delete(row);
+        }
+    }
+    clearDisplay({ preserveFolders = false } = {}) {
         this.foldMotion?.finish(); this.foldMotion = null;
         this.groupedDrag?.destroy(); this.groupedDrag = null;
         this.statusObserver?.disconnect(); this.statusObserver = null;
         for (const node of this.folderNodes.values()) { node.element.remove(); node.end.remove(); }
-        this.folderNodes.clear();
+        if (!preserveFolders) this.folderNodes.clear();
         for (const row of this.rowMembership.keys()) {
             row.classList.remove('cla-preset-fold-hidden');
             delete row.dataset.claPresetTone;
@@ -296,6 +307,7 @@ export class PresetEntryGroups {
             if (value) row.style.setProperty(property, value, priority); else row.style.removeProperty(property);
         }
         this.rowStyles.clear(); this.list?.classList.remove('cla-preset-grouped-list', 'cla-preset-readable');
+        this.renderedLayout = this.renderedRows = this.renderedView = this.searchSnapshot = null;
     }
     watchStatus(list, context) {
         // The instant native toggle updates the row in place without rebuilding
@@ -303,10 +315,16 @@ export class PresetEntryGroups {
         const Observer = this.host.document.defaultView?.MutationObserver;
         if (!Observer || !['enabled', 'disabled'].includes(this.filter)) return;
         const disabled = 'completion_prompt_manager_prompt_disabled';
+        const scopeKey = context.key;
         this.statusObserver = new Observer(records => {
-            if (this.valid(context) && records.some(({ target, oldValue }) =>
-                list.contains(target) && target.hasAttribute('data-pm-identifier')
-                && target.classList.contains(disabled) !== (oldValue || '').split(/\s+/u).includes(disabled))) this.render();
+            const current = this.context();
+            if (this.list !== list || current?.key !== scopeKey || !this.valid(current)) return;
+            const changed = new Set(records.filter(({ target, oldValue }) =>
+                target.parentElement === list && target.hasAttribute('data-pm-identifier')
+                && target.classList.contains(disabled) !== (oldValue || '').split(/\s+/u).includes(disabled)).map(record => record.target));
+            // Toggle adapters change only a native row's status. Do not rebuild
+            // sections/toolbar/Sortable in response to that class mutation.
+            for (const row of changed) this.refreshStatus(row);
         });
         this.statusObserver.observe(list, { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
     }
@@ -327,14 +345,15 @@ export class PresetEntryGroups {
                 const record = this.folderNodes.get(id);
                 if (record) record.folded = folded;
             }
-            this.updateFolds();
+            this.updateFolds(ids);
         });
     }
     renderToolbar(list, context, autoSubgroups) {
-        if (!this.root?.isConnected || this.toolbarKey !== context.key) {
+        if (!this.root || this.toolbarKey !== context.key) {
             this.root?.remove();
             this.toolbarKey = context.key;
-            const currentScope = () => this.context()?.key === context.key;
+            const scopeKey = context.key;
+            const currentScope = () => this.context()?.key === scopeKey;
             this.root = this.node('section', '', 'cla-preset-groups'); this.root.setAttribute('aria-label', '预设分类管理');
             const bar = this.node('div', '', 'cla-preset-group-tools cla-preset-folder-search');
             this.search = this.input('搜索名称或内容', 'search');
@@ -388,9 +407,11 @@ export class PresetEntryGroups {
         const toolbarAnchor = list.parentElement?.querySelector('[class$="prompt_manager_header"]') || list;
         if (this.root.parentElement !== toolbarAnchor.parentElement || this.root.nextElementSibling !== toolbarAnchor) toolbarAnchor.before(this.root);
         if (this.search.value !== this.query) this.search.value = this.query;
-        this.statusFilter.value = this.filter;
-        this.automaticSubgroups.checked = autoSubgroups;
-        this.groupViewButton.setAttribute('aria-pressed', String(!this.rawOrder)); this.rawViewButton.setAttribute('aria-pressed', String(this.rawOrder));
+        if (this.statusFilter.value !== this.filter) this.statusFilter.value = this.filter;
+        if (this.automaticSubgroups.checked !== autoSubgroups) this.automaticSubgroups.checked = autoSubgroups;
+        for (const [button, pressed] of [[this.groupViewButton, !this.rawOrder], [this.rawViewButton, this.rawOrder]]) {
+            if (button.getAttribute('aria-pressed') !== String(pressed)) button.setAttribute('aria-pressed', String(pressed));
+        }
     }
     render() {
         this.foldMotion?.finish();
@@ -402,7 +423,7 @@ export class PresetEntryGroups {
         if (this.sortable(list)?.dragging) return;
         if (this.key !== context.key || this.list !== list) {
             this.clearMultiDrag();
-            this.clearDisplay();
+            this.clearDisplay({ preserveFolders: this.key === context.key && !this.rawOrder });
             if (this.key !== context.key) { this.rawOrder = false; this.query = ''; this.filter = 'all'; this.searchFolders.clear(); }
         }
         if (this.list && this.list !== list) this.protectSortable(this.list, false);
@@ -410,23 +431,28 @@ export class PresetEntryGroups {
         for (const element of this.sortRecords.keys()) if (!element.isConnected) {
             this.sortRecords.delete(element);
         }
-        this.statusObserver?.disconnect();
         // PromptManager may replace every row while reusing the same list and
         // preset. Saved inline styles must not keep those detached trees alive.
         for (const row of this.rowStyles.keys()) if (!list.contains(row)) this.rowStyles.delete(row);
-        if (this.folderNodes.size && ![...this.folderNodes.values()].some(record => record.element.isConnected)) {
-            this.folderNodes.clear();
-            this.rowMembership.clear();
-        }
-        const entries = this.entries(context);
+        const byId = new Map(context.prompts.map(prompt => [prompt.identifier, prompt]));
+        const entries = this.entries(context, byId);
         const meta = this.meta(context);
-        this.renderToolbar(list, context, meta.automaticSubgroups);
-        list.classList.add('cla-preset-readable');
-        const rows = new Map([...list.querySelectorAll('[data-pm-identifier]')].map(row => [row.dataset.pmIdentifier, row]));
-        const known = new Set(entries.map(prompt => prompt.identifier));
-        const displayEntries = [...entries, ...[...rows.keys()].filter(id => !known.has(id)).map(identifier => context.prompts.find(p => p.identifier === identifier) || { identifier, name: identifier })];
-        const orderEntries = new Map(context.order.map(item => [item.identifier, item]));
+        const rows = this.host.rows?.() || new Map([...list.querySelectorAll('[data-pm-identifier]')].map(row => [row.dataset.pmIdentifier, row]));
+        const layout = this.rawOrder ? null : this.layoutCache.get(entries, meta, context.key);
         const query = this.query.trim().toLocaleLowerCase(), filtering = !!query || this.filter !== 'all';
+        const view = JSON.stringify([this.rawOrder, query, this.filter, this.filter === 'all' ? null : context.order.map(item => !!item.enabled)]);
+        // Content is deliberately absent from the section key. Search uses
+        // fresh content values; counting/editing content cannot retain a stale
+        // prompt object or force name-boundary recognition to run again.
+        const content = query ? entries.map(prompt => prompt.content) : null;
+        const sameContent = !query || (this.searchSnapshot?.length === content.length && content.every((value, i) => value === this.searchSnapshot[i]));
+        if (this.renderedRows === rows && this.renderedLayout === layout && this.renderedView === view && sameContent) return;
+        this.statusObserver?.disconnect(); this.statusObserver = null;
+        this.renderToolbar(list, context, meta.automaticSubgroups);
+        if (!list.classList.contains('cla-preset-readable')) list.classList.add('cla-preset-readable');
+        const known = new Set(entries.map(prompt => prompt.identifier));
+        const displayEntries = [...entries, ...[...rows.keys()].filter(id => !known.has(id)).map(identifier => byId.get(identifier) || { identifier, name: identifier })];
+        const orderEntries = new Map(context.order.map(item => [item.identifier, item]));
         const visible = (prompt, groupNames = '') => {
             const id = prompt.identifier;
             return (!query || [prompt.name, prompt.content, groupNames].some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query)))
@@ -434,21 +460,21 @@ export class PresetEntryGroups {
                 && (this.filter !== 'disabled' || !orderEntries.get(id)?.enabled);
         };
         if (this.rawOrder) {
-            this.clearDisplay();
-            list.classList.add('cla-preset-readable');
+            if (this.groupedDrag || this.folderNodes.size) this.clearDisplay();
+            if (!list.classList.contains('cla-preset-readable')) list.classList.add('cla-preset-readable');
             for (const prompt of displayEntries) {
                 const row = rows.get(prompt.identifier);
-                if (row && !visible(prompt)) this.rowStyle(row, 'display', 'none');
+                if (row) this.setRowFiltered(row, !visible(prompt));
             }
         } else {
-            list.classList.add('cla-preset-grouped-list');
-            const layout = [...folderLayout(entries, meta.manual, meta.names, meta.hidden, meta), ...displayEntries.slice(entries.length).map(entry => ({ entry }))];
+            if (!list.classList.contains('cla-preset-grouped-list')) list.classList.add('cla-preset-grouped-list');
+            const displayLayout = [...layout, ...displayEntries.slice(entries.length).map(entry => ({ entry }))];
             const alive = new Set();
             const endAnchors = new Set();
             const expanded = this.expanded(context);
             this.rowMembership.clear();
             const draw = (nodes, ancestors = [], groupNames = '', tone = '') => {
-                let matches = false;
+                let matches = 0;
                 let nextTone = tone === 'soft' ? 'strong' : 'soft';
                 for (const node of nodes) {
                     if (node.entry) {
@@ -456,16 +482,10 @@ export class PresetEntryGroups {
                         if (!row) continue;
                         this.rowMembership.set(row, ancestors);
                         if (tone && row.dataset.claPresetTone !== tone) row.dataset.claPresetTone = tone;
-                        else if (!tone) delete row.dataset.claPresetTone;
-                        if (this.rowStyles.has(row)) {
-                            for (const item of this.rowStyles.get(row)) {
-                                if (item.value) row.style.setProperty(item.property, item.value, item.priority);
-                                else row.style.removeProperty(item.property);
-                            }
-                            this.rowStyles.delete(row);
-                        }
-                        if (!visible(node.entry, groupNames)) this.rowStyle(row, 'display', 'none');
-                        else matches = true;
+                        else if (!tone && row.dataset.claPresetTone) delete row.dataset.claPresetTone;
+                        const match = visible(byId.get(node.entry.identifier) || node.entry, groupNames);
+                        this.setRowFiltered(row, !match);
+                        if (match) matches++;
                         continue;
                     }
                     alive.add(node.id);
@@ -475,21 +495,21 @@ export class PresetEntryGroups {
                     record.folded = query ? (this.searchFolders.get(node.id) ?? false) : !expanded.has(node.id);
                     const firstEntry = node.id && rows.get(JSON.parse(node.id)[0]);
                     if (firstEntry && record.element.nextElementSibling !== firstEntry) list.insertBefore(record.element, firstEntry);
-                    const ids = [], subs = [];
-                    const walk = list => { for (const child of list) { if (child.entry) ids.push(child.entry.identifier); else { subs.push(child.id); walk(child.children); } } };
-                    walk(node.children); record.ids = ids; record.subs = subs; record.folder = node;
+                    const { ids, subs } = node;
+                    record.ids = ids; record.subs = subs; record.folder = node;
                     const lastEntry = rows.get(ids.at(-1));
                     record.hasSpacer = lastEntry && !endAnchors.has(lastEntry);
                     if (lastEntry) endAnchors.add(lastEntry);
                     if (lastEntry && lastEntry.nextElementSibling !== record.end) lastEntry.after(record.end);
                     const childMatches = draw(node.children, [...ancestors, node.id], `${groupNames} ${node.name}`, nextTone);
                     nextTone = nextTone === 'soft' ? 'strong' : 'soft';
+                    record.matches = childMatches;
                     record.filtered = filtering && !childMatches;
-                    if (childMatches) matches = true;
+                    matches += childMatches;
                 }
                 return matches;
             };
-            draw(layout);
+            draw(displayLayout);
             for (const [id, record] of this.folderNodes) {
                 if (!alive.has(id)) {
                     record.element.remove(); record.end.remove();
@@ -504,21 +524,51 @@ export class PresetEntryGroups {
         }
         this.protectSortable(list, this.rawOrder && filtering);
         this.watchMultiDrag(list);
+        this.renderedRows = rows; this.renderedLayout = layout; this.renderedView = view; this.searchSnapshot = content;
+        this.host.rowIndex?.accept();
         this.host.selection?.render(); this.watchStatus(list, context);
     }
-    updateFolds() {
+    refreshStatus(row) {
+        const ancestors = this.rowMembership.get(row) || [];
+        const enabled = !row.classList.contains('completion_prompt_manager_prompt_disabled');
+        const match = this.filter === 'enabled' ? enabled : !enabled;
+        // A text search is already represented by the current row display.
+        // Re-evaluate it using just this prompt and its folder path.
+        const prompt = this.host.manager.getPromptById(row.dataset.pmIdentifier);
+        const query = this.query.trim().toLocaleLowerCase();
+        const matchesText = !query || [prompt?.name, prompt?.content, ...ancestors.map(id => this.folderNodes.get(id)?.folder.name)]
+            .some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query));
+        const hidden = !match || !matchesText;
+        const wasVisible = !this.rowStyles.has(row);
+        this.setRowFiltered(row, hidden);
+        for (const id of ancestors) {
+            const record = this.folderNodes.get(id);
+            record.matches += Number(!hidden) - Number(wasVisible);
+            record.filtered = record.matches === 0;
+        }
+        this.updateFolds([]);
+    }
+    updateFolds(changedIds) {
         const ancestorFolded = ids => ids.some(id => this.folderNodes.get(id)?.folded);
         for (const record of this.folderNodes.values()) {
-            record.element.hidden = record.filtered || ancestorFolded(record.ancestors);
-            record.end.hidden = record.element.hidden || record.folded || !record.hasSpacer;
+            const hidden = record.filtered || ancestorFolded(record.ancestors);
+            if (record.element.hidden !== hidden) record.element.hidden = hidden;
+            const endHidden = hidden || record.folded || !record.hasSpacer;
+            if (record.end.hidden !== endHidden) record.end.hidden = endHidden;
             // Themes may force every native li to display even with [hidden].
-            record.end.style.setProperty('display', record.end.hidden ? 'none' : 'block', 'important');
-            record.element.classList.toggle('collapsed', record.folded);
-            record.button.setAttribute('aria-expanded', String(!record.folded));
-            record.arrow.className = `cla-preset-folder-arrow fa-solid ${record.folded ? 'fa-folder' : 'fa-folder-open'}`;
+            const display = record.end.hidden ? 'none' : 'block';
+            if (record.end.style.display !== display) record.end.style.setProperty('display', display, 'important');
+            if (record.element.classList.contains('collapsed') !== record.folded) record.element.classList.toggle('collapsed', record.folded);
+            if (record.button.getAttribute('aria-expanded') !== String(!record.folded)) record.button.setAttribute('aria-expanded', String(!record.folded));
+            const icon = `cla-preset-folder-arrow fa-solid ${record.folded ? 'fa-folder' : 'fa-folder-open'}`;
+            if (record.arrow.className !== icon) record.arrow.className = icon;
         }
-        for (const [row, ancestors] of this.rowMembership) {
-            row.classList.toggle('cla-preset-fold-hidden', ancestorFolded(ancestors));
+        const affected = changedIds && this.renderedRows
+            ? new Set(changedIds.flatMap(id => this.folderNodes.get(id)?.ids || [])) : null;
+        const rows = affected ? [...affected].map(id => this.renderedRows.get(id)).filter(Boolean) : this.rowMembership.keys();
+        for (const row of rows) {
+            const hidden = ancestorFolded(this.rowMembership.get(row) || []);
+            if (row.classList.contains('cla-preset-fold-hidden') !== hidden) row.classList.toggle('cla-preset-fold-hidden', hidden);
         }
     }
     drawFolder(folder) {
@@ -529,7 +579,7 @@ export class PresetEntryGroups {
             end.setAttribute('aria-hidden', 'true');
             const header = this.node('div', '', 'cla-preset-fold-header'); header.dataset.claPresetGroup = folder.id;
             const button = this.button('', () => this.setFold(this.context(), [folder.id], !element.classList.contains('collapsed'), header), 'cla-preset-fold-toggle');
-            const dragHandle = this.node('span', '', 'cla-preset-folder-drag-handle'); dragHandle.setAttribute('aria-hidden', 'true');
+            const dragHandle = this.node('span', '', 'drag-handle cla-preset-folder-drag-handle'); dragHandle.setAttribute('aria-hidden', 'true');
             dragHandle.title = '按住文件夹图标拖动分组';
             const arrow = this.node('i', '', 'cla-preset-folder-arrow'); dragHandle.append(arrow);
             const name = this.node('span', '', 'cla-preset-fold-name'), count = this.node('small', '', 'cla-preset-fold-count');
@@ -551,9 +601,11 @@ export class PresetEntryGroups {
             header.append(dragHandle, button, more); element.append(header);
             record = { element, end, header, button, arrow, name, count, more }; this.folderNodes.set(folder.id, record);
         }
-        record.name.textContent = folder.name; record.count.textContent = String(folder.total);
-        record.button.setAttribute('aria-label', `${folder.name}，${folder.total} 条`);
-        record.more.setAttribute('aria-label', `${folder.name}的分类操作`);
+        if (record.name.textContent !== folder.name) record.name.textContent = folder.name;
+        if (record.count.textContent !== String(folder.total)) record.count.textContent = String(folder.total);
+        const label = `${folder.name}，${folder.total} 条`, menuLabel = `${folder.name}的分类操作`;
+        if (record.button.getAttribute('aria-label') !== label) record.button.setAttribute('aria-label', label);
+        if (record.more.getAttribute('aria-label') !== menuLabel) record.more.setAttribute('aria-label', menuLabel);
         return record;
     }
     clear({ preserveView = false } = {}) {
@@ -564,6 +616,8 @@ export class PresetEntryGroups {
         this.search = this.statusFilter = this.automaticSubgroups = this.groupViewButton = this.rawViewButton = null;
         for (const list of this.sortRecords.keys()) this.protectSortable(list, false);
         this.sortRecords.clear(); this.list = null;
+        this.renderedRows = this.renderedLayout = this.renderedView = this.searchSnapshot = null;
+        if (!preserveView) this.layoutCache.clear();
         if (!preserveView) this.key = null;
     }
     stop() { this.clear(); }
