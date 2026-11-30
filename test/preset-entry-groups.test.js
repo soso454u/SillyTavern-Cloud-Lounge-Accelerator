@@ -130,3 +130,17 @@ test('real v1.35 recognizes paired dividers and keeps identity rows above writin
     assert.deepEqual(flatten(layout), ordered);
     assert.equal(JSON.stringify(preset), before);
 });
+
+test('clearing a preset view releases toolbar children and their captured preset context', () => {
+    const groups = new PresetEntryGroups({ host: {} });
+    groups.clearDisplay = () => {};
+    let removed = 0;
+    groups.root = { remove() { removed++; } };
+    const fields = ['search', 'statusFilter', 'automaticSubgroups', 'groupViewButton', 'rawViewButton'];
+    const oldContext = { prompts: [{ content: 'old preset' }] };
+    for (const field of fields) groups[field] = { listener: () => oldContext };
+    groups.clear();
+    assert.equal(removed, 1);
+    assert.equal(groups.root, null);
+    for (const field of fields) assert.equal(groups[field], null, field);
+});

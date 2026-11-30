@@ -25,6 +25,8 @@ sources.set('/native-sortable.js', `const isMobile=()=>matchMedia('(pointer:coar
 for (const file of ['style.css', ...['preset-drag-guard', 'preset-entry-actions', 'preset-entry-groups', 'preset-grouped-drag', 'preset-fold-motion', 'preset-entry-selection', 'preset-scroll-anchor', 'preset-folder-model', 'preset-section-boundaries'].map(name => `modules/${name}.js`)]) {
     sources.set(`/${file}`, await readFile(new URL(`../${file === 'style.css' ? 'dist/style.css' : file}`, import.meta.url), 'utf8'));
 }
+sources.set('/adapters/preset-panel.js', await readFile(new URL('../adapters/preset-panel.js', import.meta.url), 'utf8'));
+if (process.env.CLA_PRESET_ACTIONS_SOURCE) sources.set('/modules/preset-entry-actions.js', await readFile(process.env.CLA_PRESET_ACTIONS_SOURCE, 'utf8'));
 const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="/css/promptmanager.css"><link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/css/fontawesome.min.css"><link rel="stylesheet" href="/css/solid.min.css">
@@ -35,27 +37,32 @@ const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 import {PresetEntryActions} from '/modules/preset-entry-actions.js';
 import {PresetDragGuard} from '/modules/preset-drag-guard.js';
 import {makeDraggable} from '/native-sortable.js';
-window.actions = new PresetEntryActions(); actions.started = true;
+window.actions = new PresetEntryActions({loadApi:async()=>({manager:actions.manager,getPresetName:()=>'drag fixture'})});
 window.list = document.querySelector('ul');
 window.saves = 0; window.renders = 0; window.failSave = false; window.delaySave = false; window.pendingSaves = [];
 const prompts = Array.from({length:240}, (_,i) => ({identifier:'n'+i,name:({1:'↓Outer↓',20:'↓Inner↓',40:'↑Inner↑',120:'↑Outer↑',130:'↓Next↓',200:'↑Next↑'})[i] || String.fromCharCode(0x4e00+i)+' item',content:'content '+i}));
 actions.manager = {listElement:list,activeCharacter:{id:1},serviceSettings:{prompts,prompt_order:[{character_id:1,order:prompts.map(p=>({identifier:p.identifier,enabled:!p.identifier.endsWith('2')}))}]},
-    configuration:{prefix:'completion_',sortableDelay:30},
+    configuration:{prefix:'completion_',sortableDelay:30}, makeDraggable,
+    getPromptById(id){return prompts.find(p=>p.identifier===id)},
+    loadPromptIntoEditForm(){},updatePromptWithPromptEditForm(){},getUuidv4(){return crypto.randomUUID()},
+    clearEditForm(){},clearInspectForm(){},showPopup(){},hidePopup(){},
+    async renderPromptManagerListItems(){
+        if($(list).sortable('instance')) $(list).sortable('destroy');
+        list.innerHTML=order().map(id=>'<li class="completion_prompt_manager_prompt completion_prompt_manager_prompt_draggable" data-pm-identifier="'+id+'"><span class="drag-handle">☰</span><span class="completion_prompt_manager_prompt_name">'+prompts.find(p=>p.identifier===id).name+'</span><span class="prompt_manager_prompt_controls"></span><span class="prompt_manager_prompt_tokens">1</span></li>').join('');
+    },
     getPromptOrderForCharacter(){return actions.context().order},
     removePromptOrderForCharacter(character){this.serviceSettings.prompt_order=this.serviceSettings.prompt_order.filter(p=>p.character_id!==character.id)},
     addPromptOrderForCharacter(character,order){this.serviceSettings.prompt_order.push({character_id:character.id,order})}, log(){},
     async saveServiceSettings(){ window.saves++; if(window.failSave) throw Error('offline'); if(window.delaySave) await new Promise((resolve,reject)=>pendingSaves.push({resolve,reject})); },
     render(){ window.renders++; draw(); }};
-actions.groups.getPresetName = () => 'drag fixture';
-document.addEventListener('click', actions.onClick, true);
 window.order = () => actions.context().order.map(p=>p.identifier);
-window.draw = () => {
-    if($(list).sortable('instance')) $(list).sortable('destroy');
-    list.innerHTML = order().map(id => '<li class="completion_prompt_manager_prompt completion_prompt_manager_prompt_draggable" data-pm-identifier="'+id+'"><span class="drag-handle">☰</span><span class="completion_prompt_manager_prompt_name">'+prompts.find(p=>p.identifier===id).name+'</span><span class="prompt_manager_prompt_controls"></span><span class="prompt_manager_prompt_tokens">1</span></li>').join('');
-    makeDraggable.call(actions.manager);
-    actions.decorate();
+window.draw = async () => {
+    await actions.manager.renderPromptManagerListItems();
+    // Native order: the list wrapper decorates first; Sortable is set up last.
+    actions.manager.makeDraggable();
 };
-draw();window.guard=new PresetDragGuard();guard.start();actions.selection.start();window.ready = true;
+await actions.start();
+await draw();window.guard=new PresetDragGuard();guard.start();window.ready = true;
 </script>`;
 const server = createServer((request, response) => {
     const body = sources.get(request.url);
@@ -72,6 +79,18 @@ try {
         await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
         const errors = []; page.on('pageerror', error => errors.push(error.message));
         await page.goto(`http://127.0.0.1:${server.address().port}`); await page.waitForFunction(() => window.ready);
+        // Probe before opening a toolbar or folding a group: those actions can
+        // accidentally repair options overwritten by native makeDraggable.
+        const freshCapture = await page.evaluate(() => {
+            const instance = $(list).sortable('instance'), original = instance._refreshItems;
+            let refreshes = 0;
+            instance._refreshItems = function (...args) { refreshes++; return original.apply(this, args); };
+            try {
+                const captured = instance._mouseCapture({ target: list.querySelector('.completion_prompt_manager_prompt_name'), identifier: 9 });
+                return { captured, refreshes };
+            } finally { instance._refreshItems = original; }
+        });
+        assert.deepEqual(freshCapture, { captured: false, refreshes: 0 }, 'a fresh native render protects ordinary touch before any further group interaction');
         if(theme) await page.addStyleTag({content:theme});
         await page.addStyleTag({content:'#completion_prompt_manager #completion_prompt_manager_list > .cla-preset-folder-end[hidden]{display:block!important}'});
         const cdp = useWebKit ? null : await page.context().newCDPSession(page);

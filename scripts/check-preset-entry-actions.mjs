@@ -21,7 +21,7 @@ export const event_types={}; export const eventSource={on(){}};
 export const is_send_press=false, main_api='openai', is_group_generating=false, power_user={};
 export const substituteParams=x=>{if(String(x).includes('{{setvar'))window.macroEffects=(window.macroEffects||0)+1;return x};
 export class Message{} export class MessageCollection{} export class TokenHandler {getCounts(){return {}}}
-export const debounce=f=>f; export const waitUntilCondition=async()=>{};
+export const debounce=f=>f; export const waitUntilCondition=async()=>{window.nativeRenderWaits=(window.nativeRenderWaits||0)+1};
 export const escapeHtml=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 export const uuidv4=()=>crypto.randomUUID(); export const debounce_timeout={relaxed:1};
 export const renderTemplateAsync=async name=>name==='promptManagerListHeader'?'<li class="completion_prompt_manager_list_head"><span>名称</span><span></span><span>Token</span></li>':'';
@@ -38,7 +38,7 @@ const fields = Object.entries(formFields).map(([name, html]) => html.replace('>'
 const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/native.css"><link rel="stylesheet" href="/style.css"><style>${referenceMenuStyles}\n${theme}
 *{box-sizing:border-box}body{margin:8px;font:16px sans-serif;background:#b6a19a;color:#252525;--SmartThemeBodyColor:#252525;--SmartThemeBlurTintColor:#ded0c8;--SmartThemeBorderColor:#777;--mainFontSize:16px}
 #completion_prompt_manager{width:100%;max-width:550px}ul{padding:0;list-style:none}button{cursor:pointer}#completion_prompt_manager_popup{display:none;padding:12px;background:#ddd}textarea,input,select{max-width:100%}textarea{display:block;width:100%;height:100px}.menu_button{border:1px solid #888;border-radius:5px;padding:5px}.fa-ellipsis::before{content:'⋯'}
-</style><body class="cla-preset-drag-guard"><div id="completion_prompt_manager"></div><div id="completion_prompt_manager_popup"><div id="completion_prompt_manager_popup_edit">${fields}
+</style><body class="cla-preset-drag-guard"><div id="preset-drawer" class="drawer-content openDrawer"><div id="completion_prompt_manager"></div></div><div id="completion_prompt_manager_popup"><div id="completion_prompt_manager_popup_edit">${fields}
 <div id="completion_prompt_manager_depth_block"></div><div id="completion_prompt_manager_order_block"></div><div id="completion_prompt_manager_forbid_overrides_block"></div>
 <div id="completion_prompt_manager_popup_entry_source_block"><span id="completion_prompt_manager_popup_entry_source"></span></div>
 <button id="completion_prompt_manager_popup_entry_form_save">保存</button><button id="completion_prompt_manager_popup_entry_form_reset">重置</button><button id="completion_prompt_manager_popup_entry_form_close">取消</button></div>
@@ -46,13 +46,14 @@ const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 <input id="openai_max_context" hidden><input id="openai_max_tokens" hidden>
 <script type="module">
 import {PromptManager} from '/native.js'; import {PresetEntryActions} from '/actions.js'; import {PresetTokenPreview} from '/tokens.js';
-window.$=selector=>{const element=typeof selector==='string'?document.querySelector(selector):selector;const result={first:()=>result,slideDown:()=>{element.style.display='block';return result},slideUp:()=>{element.style.display='none';return result},addClass:c=>{element.classList.add(c);return result},removeClass:c=>{element.classList.remove(c);return result},sortable:()=>result};return result};
+window.$=selector=>{const element=typeof selector==='string'?document.querySelector(selector):selector;const result={0:element,on:()=>result,off:()=>result,first:()=>result,slideDown:()=>{element.style.display='block';return result},slideUp:()=>{element.style.display='none';return result},addClass:c=>{element.classList.add(c);return result},removeClass:c=>{element.classList.remove(c);return result},sortable:()=>result};return result};
 window.confirmChoice=true;window.saves=0;window.confirmations=[];
 window.manager=new PromptManager();
 const custom={identifier:'custom',name:'身份：强破限 · 很长的自定义预设条目名称',role:'assistant',content:'原始正文',system_prompt:false,marker:false,injection_position:1,injection_depth:3,injection_order:42,injection_trigger:['normal']};
 manager.init({prefix:'completion_',containerIdentifier:'completion_prompt_manager',promptOrder:{strategy:'character'}},{prompts:[custom,{identifier:'main',name:'主提示词',system_prompt:true,marker:false,content:'主提示词'},{identifier:'chatHistory',name:'聊天记录',system_prompt:true,marker:true}],prompt_order:[{character_id:1,order:[{identifier:'main',enabled:true},{identifier:'custom',enabled:true},{identifier:'chatHistory',enabled:true}]}]});
 manager.activeCharacter={id:1};
-manager.renderPromptManager=async()=>{manager.containerElement.innerHTML='<button id="native-new-prompt" title="新提示词">＋</button><ul id="completion_prompt_manager_list"></ul>';manager.listElement=document.querySelector('ul');document.getElementById('native-new-prompt').addEventListener('click',manager.handleNewPrompt)};
+manager.tryGenerate=async()=>{window.nativeDryRuns=(window.nativeDryRuns||0)+1};
+manager.renderPromptManager=async()=>{window.nativeHeaderBuilds=(window.nativeHeaderBuilds||0)+1;manager.containerElement.innerHTML='<button id="native-new-prompt" title="新提示词">＋</button><ul id="completion_prompt_manager_list"></ul>';manager.listElement=document.querySelector('ul');document.getElementById('native-new-prompt').addEventListener('click',manager.handleNewPrompt)};
 manager.saveServiceSettings=async()=>{window.saves++;if(window.failSave)throw Error('offline');localStorage.setItem('preset',JSON.stringify(manager.serviceSettings))};
 window.adapter=new PresetEntryActions();
 await manager.renderPromptManager();await manager.renderPromptManagerListItems();await adapter.start();window.tokenCalls=[];window.model='model-A';
@@ -74,11 +75,12 @@ await tokens.start();window.ready=true;
 </script>`;
 const assets = new Map([['/native.js', native.replace(/from ['"][^'"]+['"]/g, "from '/stub.js'")], ['/stub.js', stub], ['/actions.js', source], ['/style.css', style], ['/native.css', nativeCss]]);
 assets.set('/preset-entry-groups.js', await readFile(new URL('../modules/preset-entry-groups.js', import.meta.url), 'utf8'));
-for (const file of ['preset-entry-selection', 'preset-folder-model', 'preset-section-boundaries']) assets.set(`/${file}.js`, await readFile(new URL(`../modules/${file}.js`, import.meta.url), 'utf8'));
+for (const file of ['preset-entry-selection', 'preset-folder-model', 'preset-section-boundaries', 'preset-grouped-drag', 'preset-fold-motion', 'preset-scroll-anchor', 'preset-drag-guard']) assets.set(`/${file}.js`, await readFile(new URL(`../modules/${file}.js`, import.meta.url), 'utf8'));
 assets.set('/sent-prompt-total.js', await readFile(new URL('../modules/sent-prompt-total.js', import.meta.url), 'utf8'));
 assets.set('/tokens.js', await readFile(new URL('../modules/preset-token-preview.js', import.meta.url), 'utf8'));
+assets.set('/adapters/preset-panel.js', await readFile(new URL('../adapters/preset-panel.js', import.meta.url), 'utf8'));
 assets.set('/tokenizers.js', `export const getTokenizerModel=()=>window.model;export const countTokensOpenAIAsync=async message=>{window.tokenCalls.push(message);await window.tokenGate;if(window.tokenFail)throw Error('offline');return message.content.length+message.role.length};`);
-assets.set('/openai.js', 'export const promptManager=window.manager;export const oai_settings={};export const getChatCompletionModel=()=>window.model;');
+assets.set('/openai.js', 'export const promptManager=window.manager;export const oai_settings={preset_settings_openai:"fixture"};export const getChatCompletionModel=()=>window.model;');
 assets.set('/popup.js', `export const Popup={show:{confirm:async(header,text)=>{const content=header?'<h3>'+header+'</h3>'+text:text;window.confirmations.push(content instanceof HTMLElement?content.textContent:content);return window.confirmChoice?1:0}}};`);
 const server = createServer((req, res) => {res.setHeader('Content-Type',req.url.endsWith('.js')?'text/javascript':req.url.endsWith('.css')?'text/css':'text/html');res.end(assets.get(req.url)??html)});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -86,15 +88,57 @@ let browser;
 try {
     browser=await chromium.launch({headless:true,...(process.env.CLA_BROWSER_EXECUTABLE?{executablePath:process.env.CLA_BROWSER_EXECUTABLE}:{})});
     for(const mobile of [false,true]) {
+        if (process.env.CLA_PRESET_TOUCH_ONLY === '1' && !mobile) continue;
         const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1100,height:900},hasTouch:mobile,isMobile:mobile});
+        page.setDefaultTimeout(5000);
         const errors=[];page.on('pageerror',error=>errors.push(error.message));
-        await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForFunction(()=>window.ready);
+        await page.goto(`http://127.0.0.1:${server.address().port}`);
+        await page.waitForFunction(()=>window.ready, null, { timeout: 5000 }).catch(error => { throw new Error(errors.join('\n') || error.message); });
+        const baseline = await page.evaluate(async () => {
+            const drawer = document.getElementById('preset-drawer');
+            window.nativeRenderWaits = 0; window.nativeHeaderBuilds = 0;
+            const saved = JSON.stringify(manager.serviceSettings);
+            adapter.groups.rawOrder = true; adapter.groups.query = '主'; adapter.groups.render();
+            drawer.className = 'drawer-content closedDrawer';
+            for (let cycle = 0; cycle < 100; cycle++) manager.render(false);
+            manager.render(true);
+            await new Promise(resolve => setTimeout(resolve, 0));
+            const hidden = { waits: nativeRenderWaits, dryRuns: nativeDryRuns, builds: nativeHeaderBuilds, actions: adapter.nodes.size };
+            drawer.className = 'drawer-content openDrawer';
+            await new Promise(resolve => setTimeout(resolve, 0));
+            const idle = adapter.getLifecycleDiagnostics();
+            for (let cycle = 0; cycle < 10; cycle++) {
+                drawer.className = 'drawer-content closedDrawer';
+                for (let render = 0; render < 20; render++) manager.render(false);
+                await Promise.resolve();
+                drawer.className = 'drawer-content openDrawer';
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+            if (!adapter.groups.rawOrder || adapter.groups.query !== '主') throw Error('drawer reopening lost view/filter state');
+            const after = adapter.getLifecycleDiagnostics();
+            adapter.groups.rawOrder = false; adapter.groups.query = ''; adapter.decorate();
+            if (JSON.stringify(manager.serviceSettings) !== saved) throw Error('visual refresh changed preset data');
+            return { hidden, builds: nativeHeaderBuilds, idle, after, observerActive: !!adapter.panelAdapter.observer };
+        });
+        assert.deepEqual(baseline.hidden, { waits: 1, dryRuns: 1, builds: 0, actions: 0 });
+        assert.equal(baseline.builds, 11, 'each drawer reopening builds the current view once');
+        assert.deepEqual(baseline.after, baseline.idle, 'plugin resource counts stay stable across repeated hidden render cycles');
+        assert.equal(baseline.observerActive, true);
+        console.log((mobile?'Touch':'Desktop')+': native hidden render/dry-run, coalesced reopening, and 10 idle lifecycle comparisons passed');
         const click=async selector=>mobile?await page.locator(selector).tap():await page.locator(selector).click();
         const menu=async id=>click(`[data-pm-identifier="${id}"] [data-cla-preset-action="menu"]`);
         const save='#completion_prompt_manager_popup_entry_form_save';
         const name='#completion_prompt_manager_popup_entry_form_name';
         const promptField='#completion_prompt_manager_popup_entry_form_prompt';
         const customTokens=()=>page.locator('[data-pm-identifier="custom"] .prompt_manager_prompt_tokens');
+        const initialRow = await page.evaluate(() => {
+            const target = document.querySelector('[data-pm-identifier="custom"] .prompt-manager-edit-action');
+            const path = [];
+            for (let node = target; node; node = node.parentElement) path.push([node.tagName, node.id, node.className, node.getAttribute('style'), getComputedStyle(node).display]);
+            const rect = target.getBoundingClientRect();
+            return { visible: rect.width > 0 && rect.height > 0, width: rect.width, height: rect.height, path };
+        });
+        assert.equal(initialRow.visible, true, JSON.stringify(initialRow));
         await click('[data-pm-identifier="custom"] .prompt-manager-edit-action');
         await page.fill(promptField,'{{setvar::x::y}}');
         await page.waitForFunction(()=>document.querySelector('.cla-preset-token-preview')?.textContent==='草稿：25 tokens');
@@ -207,8 +251,8 @@ try {
             await menu('main');
             const bounds=await page.evaluate(()=>{const menu=document.querySelector('.cla-preset-entry-menu').getBoundingClientRect();const row=document.querySelector('[data-pm-identifier="main"]');const controls=row.querySelector('.prompt_manager_prompt_controls').getBoundingClientRect();const token=row.querySelector('.prompt_manager_prompt_tokens').getBoundingClientRect();const name=row.querySelector('.completion_prompt_manager_prompt_name').getBoundingClientRect();return {menuLeft:menu.left,menuRight:menu.right,viewport:innerWidth,overlap:controls.right>token.left+1||name.right>controls.left+1}});
             assert.ok(bounds.menuLeft>=0&&bounds.menuRight<=bounds.viewport);assert.equal(bounds.overlap,false,JSON.stringify({width,...bounds}));
-            const compact=await page.evaluate(()=>{const menu=document.querySelector('.cla-preset-entry-menu');const button=menu.querySelector('button');const rect=menu.getBoundingClientRect();const css=getComputedStyle(button);return {width:rect.width,height:rect.height,font:parseFloat(css.fontSize),color:css.color,fill:css.webkitTextFillColor,align:css.textAlign};});
-            assert.ok(compact.width<=140&&compact.height<=165&&compact.font<=13,JSON.stringify(compact));
+            const compact=await page.evaluate(()=>{const menu=document.querySelector('.cla-preset-entry-menu');const button=menu.querySelector('button');const rect=menu.getBoundingClientRect();const css=getComputedStyle(button);return {width:rect.width,height:rect.height,rows:menu.querySelectorAll('button').length,buttonHeight:button.getBoundingClientRect().height,font:parseFloat(css.fontSize),color:css.color,fill:css.webkitTextFillColor,align:css.textAlign};});
+            assert.ok(compact.width<=140&&compact.height<=compact.rows*28+40&&compact.buttonHeight===26&&compact.font<=13,JSON.stringify(compact));
             assert.equal(compact.color,'rgb(0, 0, 0)');assert.equal(compact.fill,'rgb(0, 0, 0)');
             assert.equal(compact.align,'center');
             await page.keyboard.press('Escape');

@@ -163,3 +163,19 @@ test('stopping during API import cannot install a late wrapper, and cleanup resp
     await f.adapter.start(); const external = () => {}; f.manager.renderPromptManagerListItems = external;
     f.adapter.stop(); assert.equal(f.manager.renderPromptManagerListItems, external);
 });
+
+test('native Sortable setup is followed by grouped capture reconciliation, with no whole-list decoration', async () => {
+    const f = fixture();
+    let configured = false, reconciled = 0, decorated = 0;
+    const native = f.manager.makeDraggable = () => { configured = true; return 'native result'; };
+    await f.adapter.start();
+    f.adapter.decorate = () => decorated++;
+    f.adapter.groups.groupedDrag = { reconcile() { assert.equal(configured, true); reconciled++; }, destroy() {} };
+    assert.equal(f.manager.makeDraggable(), 'native result');
+    assert.equal(reconciled, 1);
+    assert.equal(decorated, 0);
+    f.adapter.stop();
+    assert.equal(f.manager.makeDraggable, native);
+    f.manager.makeDraggable();
+    assert.equal(reconciled, 1);
+});

@@ -1,4 +1,5 @@
 import { SentPromptTotal } from './sent-prompt-total.js';
+import { presetPanelHidden } from '../adapters/preset-panel.js';
 
 // Preview the edited prompt using the native asynchronous model tokenizer.
 // Row previews fill only native placeholders and never replace native counts.
@@ -124,6 +125,10 @@ export class PresetTokenPreview {
         this.revision++;
         clearTimeout(this.timer);
         this.timer = null;
+        // The native container can be replaced before a debounced preview
+        // runs. Release removed cells even when the drawer stays closed.
+        for (const cell of this.previewCells) if (!cell.isConnected) this.previewCells.delete(cell);
+        if (!this.draft && presetPanelHidden(this.manager, this.document)) return;
         if (this.started && (this.draft || this.tracked.get(this.scope())?.size
             || this.previewCells.size || this.sent?.snapshot)) {
             this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, this.delay);
@@ -132,6 +137,7 @@ export class PresetTokenPreview {
 
     async refresh() {
         if (!this.started) return;
+        if (!this.draft && presetPanelHidden(this.manager, this.document)) return;
         this.sent?.render();
         // At most one tokenizer request is in flight. New input supersedes it.
         if (this.running) { this.queued = true; return; }
@@ -143,7 +149,8 @@ export class PresetTokenPreview {
             this.cacheModel = model;
         }
         const valid = () => this.started && this.generation === generation && this.revision === revision
-            && this.scope() === scope && this.model() === model;
+            && this.scope() === scope && this.model() === model
+            && (this.draft || !presetPanelHidden(this.manager, this.document));
         try {
             for (const cell of this.previewCells) {
                 if (!cell.isConnected || cell.getAttribute('data-pm-tokens') !== '-') {

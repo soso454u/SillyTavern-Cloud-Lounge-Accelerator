@@ -89,3 +89,23 @@ test('chat history never receives a raw preview even if an imported preset omits
     assert.equal(f.rowPreview(), undefined);
     assert.equal(f.cell.getAttribute('data-pm-tokens'), '-');
 });
+
+test('a hidden drawer schedules no row preview and invalidates an in-flight row count', async t => {
+    const f = await fixture(t);
+    const drawer = { classList: { contains: key => key === 'closedDrawer' && drawer.closed }, closed: false };
+    f.manager.containerElement = { isConnected: true, closest: () => drawer, parentElement: drawer };
+    f.preview.track('id');
+    let release;
+    f.preview.count = () => new Promise(resolve => { release = resolve; });
+    const pending = f.preview.refresh();
+    drawer.closed = true;
+    f.preview.schedule();
+    assert.equal(f.preview.timer, null);
+    release(999); await pending;
+    assert.equal(f.rowPreview(), undefined);
+    assert.equal(f.preview.cache.size, 0);
+    const removedCell = { isConnected: false };
+    f.preview.previewCells.add(removedCell);
+    f.preview.schedule();
+    assert.equal(f.preview.previewCells.size, 0);
+});

@@ -1,5 +1,6 @@
 import { PresetEntryGroups } from './preset-entry-groups.js';
 import { PresetEntrySelection } from './preset-entry-selection.js';
+import { PresetPanelAdapter } from '../adapters/preset-panel.js';
 
 const ROW = '[data-pm-identifier]';
 const OWN = '[data-cla-preset-action]';
@@ -64,7 +65,31 @@ export class PresetEntryActions {
             wrapped[MARK] = true;
             manager.renderPromptManagerListItems = wrapped;
             this.wrappedRender = wrapped;
+            // Native render resets Sortable AFTER awaiting list decoration.
+            // Reapply capture protection before the next Touch Punch event.
+            const makeDraggable = manager.makeDraggable;
+            if (typeof makeDraggable === 'function') {
+                this.originalDraggable = makeDraggable;
+                this.wrappedDraggable = function (...args) {
+                    const result = makeDraggable.apply(this, args);
+                    if (adapter.started && adapter.generation === generation) {
+                        adapter.groups.groupedDrag?.reconcile();
+                        if (adapter.groups.rawOrder) adapter.groups.protectSortable(this.listElement,
+                            Boolean(adapter.groups.query || adapter.groups.filter !== 'all'));
+                    }
+                    return result;
+                };
+                manager.makeDraggable = this.wrappedDraggable;
+            }
             this.started = true;
+            this.panelAdapter = new PresetPanelAdapter({ manager, documentRef: this.document, onHidden: () => {
+                this.closeMenu();
+                this.selection.exit();
+                this.groups.clear({ preserveView: true });
+                for (const node of this.nodes) { node.claContext = null; node.remove(); }
+                this.nodes.clear();
+            } });
+            this.panelAdapter.start();
             this.selection.start();
             this.document.addEventListener('click', this.onClick, true);
             this.document.addEventListener('keydown', this.onKey, true);
@@ -104,6 +129,7 @@ export class PresetEntryActions {
     }
 
     decorate() {
+        if (this.panelAdapter?.isHidden()) return;
         this.closeMenu();
         for (const node of this.nodes) if (!node.isConnected) this.nodes.delete(node);
         const list = this.manager?.listElement;
@@ -374,7 +400,10 @@ export class PresetEntryActions {
         this.closeMenu();
         this.document?.removeEventListener('click', this.onClick, true);
         this.document?.removeEventListener('keydown', this.onKey, true);
+        this.panelAdapter?.stop();
+        this.panelAdapter = null;
         if (this.manager && this.wrappedRender && this.manager.renderPromptManagerListItems === this.wrappedRender) this.manager.renderPromptManagerListItems = this.originalRender;
+        if (this.wrappedDraggable && this.manager?.makeDraggable === this.wrappedDraggable) this.manager.makeDraggable = this.originalDraggable;
         // Do not let a canceled plugin draft fall through to native creation.
         const save = this.document?.getElementById(`${this.manager?.configuration?.prefix}prompt_manager_popup_entry_form_save`);
         if (this.pending && save?.dataset.pmPrompt === this.pending.prompt.identifier) {

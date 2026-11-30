@@ -402,7 +402,8 @@ export class PresetEntryGroups {
         if (this.sortable(list)?.dragging) return;
         if (this.key !== context.key || this.list !== list) {
             this.clearMultiDrag();
-            this.clearDisplay(); this.rawOrder = false; this.query = ''; this.filter = 'all'; this.searchFolders.clear();
+            this.clearDisplay();
+            if (this.key !== context.key) { this.rawOrder = false; this.query = ''; this.filter = 'all'; this.searchFolders.clear(); }
         }
         if (this.list && this.list !== list) this.protectSortable(this.list, false);
         this.key = context.key; this.list = list;
@@ -555,11 +556,15 @@ export class PresetEntryGroups {
         record.more.setAttribute('aria-label', `${folder.name}的分类操作`);
         return record;
     }
-    clear() {
+    clear({ preserveView = false } = {}) {
         this.clearMultiDrag();
         this.clearDisplay(); this.root?.remove(); this.root = null; this.toolbarKey = null; this.feedback = null;
+        // These controls belong to the removed toolbar. Their listeners close
+        // over its preset context; keeping even one child retains that tree.
+        this.search = this.statusFilter = this.automaticSubgroups = this.groupViewButton = this.rawViewButton = null;
         for (const list of this.sortRecords.keys()) this.protectSortable(list, false);
-        this.sortRecords.clear(); this.list = null; this.key = null;
+        this.sortRecords.clear(); this.list = null;
+        if (!preserveView) this.key = null;
     }
     stop() { this.clear(); }
 }
