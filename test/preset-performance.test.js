@@ -8,7 +8,7 @@ import { withPresetHandleBatch } from '../modules/preset-sortable-setup.js';
 test('one-preset layout cache detects in-place names/order/metadata, while replacing equal arrays reuses layout', () => {
     const cache = new PresetLayoutCache();
     const entries = [{ identifier:'a',name:'↓Test↓',content:'large text' },{ identifier:'b',name:'body' },{identifier:'c',name:'↑Test↑'}];
-    const meta = { manual:[],names:{},hidden:[],automaticSubgroups:false };
+    const meta = { manual:[],names:{},hidden:[],showMarkers:false };
     const first = cache.get(entries,meta,'A');
     assert.equal(cache.get(structuredClone(entries),structuredClone(meta),'A'),first);
     assert.equal(first[0].children[0].entry.content,undefined, 'layout retains no prompt body or original object');
@@ -17,9 +17,23 @@ test('one-preset layout cache detects in-place names/order/metadata, while repla
     entries.reverse(); const reordered = cache.get(entries,meta,'A'); assert.notEqual(reordered,renamed);
     meta.manual.push({ start:'a',end:'c',name:'manual' }); const manual = cache.get(entries,meta,'A'); assert.notEqual(manual,reordered);
     meta.manual[0].name = 'changed'; const name = cache.get(entries,meta,'A'); assert.notEqual(name,manual);
+    meta.showMarkers=true; assert.equal(cache.get(entries,meta,'A'),name, 'marker visibility does not recompute section boundaries');
     meta.automaticSubgroups=true; assert.notEqual(cache.get(entries,meta,'A'),name);
     const old=cache.layout;assert.notEqual(cache.get(entries,meta,'B'),old);
     cache.clear();assert.equal(cache.layout,null);assert.equal(cache.key,null);
+});
+
+test('layout cache tracks body presence and native marker flags without retaining body text', () => {
+    const cache = new PresetLayoutCache(), meta = { manual: [], names: {}, hidden: [] };
+    const entries = [{ identifier: 'a', name: '↓A↓' }, { identifier: 'b', name: 'body', content: 'body' }, { identifier: 'c', name: '↑A↑' }, { identifier: 'd', name: 'trailing', content: 'first text' }];
+    const first = cache.get(entries, meta, 'A');
+    assert.deepEqual(first[0].attachedIds, ['d']);
+    entries[3].content = 'different text'; assert.equal(cache.get(entries, meta, 'A'), first);
+    entries[3].content = ' \n'; const empty = cache.get(entries, meta, 'A');
+    assert.notEqual(empty, first); assert.deepEqual(empty[0].attachedIds, []);
+    entries[3].content = 'body'; entries[3].marker = true;
+    const marked = cache.get(entries, meta, 'A'); assert.deepEqual(marked[0].attachedIds, []);
+    assert.ok(!JSON.stringify(cache.layout).includes('different text'));
 });
 
 test('row index shares lookups and releases rows on replacement/close without observers', () => {

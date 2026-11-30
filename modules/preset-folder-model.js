@@ -1,4 +1,4 @@
-import { findPresetSections, removeCrossed } from './preset-section-boundaries.js';
+import { findPresetSections, isPresetBoundary, removeCrossed } from './preset-section-boundaries.js';
 
 export const PRESET_GROUPS_KEY = 'cloud_lounge_accelerator_preset_groups';
 export const PRESET_GROUPS_SCHEMA = 5;
@@ -8,7 +8,8 @@ export const PRESET_GROUPS_SCHEMA = 5;
 // in-place edits and replacement arrays both invalidate the layout.
 export class PresetLayoutCache {
     get(entries, meta, scope) {
-        const names = entries.map(({ identifier, name }) => ({ identifier, name }));
+        const names = entries.map(({ identifier, name, content, marker }) => ({ identifier, name,
+            hasContent: typeof content === 'string' && !!content.trim(), marker: marker === true }));
         const key = JSON.stringify([scope, names, meta.manual, meta.names, meta.hidden, meta.automaticSubgroups]);
         if (key === this.key) return this.layout;
         this.key = key;
@@ -19,7 +20,7 @@ export class PresetLayoutCache {
                 if (node.entry) ids.push(node.entry.identifier);
                 else {
                     const child = index(node.children);
-                    node.ids = child.ids; node.subs = child.subs;
+                    node.ids = [...child.ids, ...node.attachedIds]; node.subs = child.subs;
                     ids.push(...child.ids); subs.push(node.id, ...child.subs);
                 }
             }
@@ -49,23 +50,72 @@ export function folderLayout(entries, manual = [], names = {}, hidden = [], { au
     const roots = [];
     const open = [];
     const starts = new Map();
+    const markers = new Set();
+    const structural = [];
     for (const section of resolveSections(entries, manual)) {
         if (!section.manual && skip.has(JSON.stringify([entries[section.start].identifier, entries[section.end].identifier]))) continue;
+        while (structural.length && structural.at(-1).end < section.start) structural.pop();
+        if (!section.manual && structural.some(parent => parent.manual)) continue;
+        // Promote the main sections one level below a container. Deeper
+        // dividers and name series stay ordinary rows, without more headers.
+        if (!automaticSubgroups && !section.manual && ((section.rank === 0 && structural.length) || structural.length >= 2)) continue;
+        if (section.rank > 0) structural.push(section);
+        if (!section.manual && section.rank > 0) {
+            markers.add(section.start);
+            if (section.rank === 2) markers.add(section.end);
+        } else if (section.manual) {
+            if (isPresetBoundary(entries[section.start].name)) markers.add(section.start);
+            if (isPresetBoundary(entries[section.end].name)) markers.add(section.end);
+        }
         if (!starts.has(section.start)) starts.set(section.start, []);
         starts.get(section.start).push(section);
     }
     for (const list of starts.values()) list.sort((a, b) => b.end - a.end);
+    let run = null;
+    const finish = () => {
+        if (!run) return;
+        const { section, children } = run;
+        // A parent's closing divider alone needs no additional heading.
+        if (children.every(node => node.marker)) roots.push(...children);
+        else {
+            const sourceId = JSON.stringify([entries[section.start].identifier, entries[section.end].identifier]);
+            const id = JSON.stringify([children[0].entry.identifier, children.at(-1).entry.identifier]);
+            const original = section.name;
+            roots.push({ id, sourceId, name: section.manual ? original : (names[sourceId] || original), original,
+                manual: !!section.manual && id === sourceId, rank: id === sourceId ? section.rank : 1,
+                custom: !!section.manual, attachedIds: [], total: children.filter(node => !node.marker).length, children });
+        }
+        run = null;
+    };
     for (const [index, entry] of entries.entries()) {
         for (const section of starts.get(index) || []) {
-            if (!automaticSubgroups && !section.manual && open.length) continue;
-            const id = JSON.stringify([entry.identifier, entries[section.end].identifier]);
-            const original = section.name;
-            const folder = { id, name: section.manual ? original : (names[id] || original), original, manual: !!section.manual, rank: section.rank ?? 2, total: section.end - index + 1, children: [] };
-            (open.at(-1)?.folder.children ?? roots).push(folder);
-            open.push({ end: section.end, folder });
+            open.push(section);
         }
-        (open.at(-1)?.folder.children ?? roots).push({ entry });
+        const section = open.at(-1);
+        const node = { entry, ...(markers.has(index) ? { marker: true } : {}) };
+        if (run?.section !== section) finish();
+        if (section) {
+            run ??= { section, children: [] };
+            run.children.push(node);
+        } else roots.push(node);
         while (open.at(-1)?.end === index) open.pop();
+    }
+    finish();
+    // Derive display ownership only. Keep root rows in their native position,
+    // and keep the formal range ID unchanged for explicit moveEntries calls.
+    let previous = null;
+    for (const node of roots) {
+        if (node.children) { previous = node; continue; }
+        const entry = node.entry;
+        const hasContent = entry.hasContent ?? (typeof entry.content === 'string' && !!entry.content.trim());
+        if (hasContent && !entry.marker && !node.marker && !isPresetBoundary(entry.name)) {
+            node.unassigned = true;
+            if (previous) {
+                node.attachedTo = previous.id;
+                previous.attachedIds.push(entry.identifier);
+                previous.total++;
+            }
+        }
     }
     return roots;
 }

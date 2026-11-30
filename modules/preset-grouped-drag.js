@@ -178,7 +178,7 @@ export class PresetGroupedDrag {
             ? new Set(selection.selected) : new Set([rowId]);
         this.groups.foldMotion?.finish();
         const block = ids.size === 1 && !folder ? [source] : [...this.list.children].filter(node => {
-            const nested = folder && this.groups.folderNodes.get(node.dataset.claPresetGroup || node.dataset.claPresetEnd);
+            const nested = folder && this.groups.folderNodes.get(node.dataset.claPresetGroup || node.dataset.claPresetEnd || node.dataset.claPresetUnassigned);
             return node === source || ids.has(node.dataset.pmIdentifier) || nested?.ids.every(id => ids.has(id));
         });
         const delay = folder && !this.activatingTouch ? TOUCH_HOLD : 0;

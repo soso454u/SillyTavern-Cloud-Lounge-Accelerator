@@ -811,7 +811,7 @@ body .cla-preset-entry-menu button.menu_button[data-cla-preset-action] {
 }
 
 .cla-preset-folder-tools { margin: 4px 0; }
-.cla-preset-auto-subgroups { width: fit-content; }
+.cla-preset-show-markers, .cla-preset-auto-subgroups { width: fit-content; }
 .cla-preset-group-feedback { color: var(--SmartThemeQuoteColor, #f99); }
 
 body .cla-preset-folder-menu button.menu_button[data-cla-preset-action] {
@@ -844,46 +844,6 @@ body .cla-preset-folder-menu button.menu_button[data-cla-preset-action] {
     display: flex !important;
     flex-direction: column !important;
     min-height: 0;
-    --cla-preset-group-color: var(--SmartThemeQuoteColor, var(--SmartThemeBodyColor, currentColor));
-    --cla-preset-group-base: var(--SmartThemeBlurTintColor, transparent);
-    --cla-preset-row-color: color-mix(in srgb, var(--cla-preset-group-color) 65%, var(--cla-preset-group-base));
-}
-
-#completion_prompt_manager_list.cla-preset-grouped-list > [data-cla-preset-tone="soft"] {
-    --cla-preset-folder-tint: 23%;
-    --cla-preset-row-tint: 20%;
-}
-
-#completion_prompt_manager_list.cla-preset-grouped-list > [data-cla-preset-tone="strong"] {
-    --cla-preset-folder-tint: 34%;
-    --cla-preset-row-tint: 30%;
-}
-
-#completion_prompt_manager_list.cla-preset-grouped-list > [data-cla-preset-tone] {
-    --cla-preset-row-fill: color-mix(in srgb, var(--cla-preset-row-color) var(--cla-preset-row-tint), transparent);
-}
-
-html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-grouped-list
-    > li[data-pm-identifier][data-cla-preset-tone] {
-    margin-block: 3px !important;
-}
-
-html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-grouped-list
-    > li[data-pm-identifier][data-cla-preset-tone] {
-    box-shadow: 0 0 0 3px var(--cla-preset-row-fill) !important;
-}
-
-html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-grouped-list
-    > li[data-pm-identifier][data-cla-preset-tone]:has(+ .cla-preset-folder-end) {
-    /* Keep this row connected to its previous sibling, but leave the group end clear. */
-    box-shadow: 0 -3px 0 0 var(--cla-preset-row-fill) !important;
-}
-
-html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-grouped-list
-    > li[data-pm-identifier][data-cla-preset-tone]:not(.cla-preset-entry-selected) {
-    background-color: var(--cla-preset-row-fill) !important;
-    /* The tint also shows through a theme's opaque background gradient. */
-    background-blend-mode: multiply;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list .cla-preset-folder {
@@ -896,6 +856,8 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     width: 100%;
 }
 html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable > li.completion_prompt_manager_prompt.cla-preset-fold-hidden[data-pm-identifier],
+html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-hide-markers > li[data-pm-identifier][data-cla-preset-marker],
+#completion_prompt_manager #completion_prompt_manager_list .cla-preset-unassigned[hidden],
 #completion_prompt_manager #completion_prompt_manager_list .cla-preset-folder[hidden] { display: none !important; }
 #completion_prompt_manager #completion_prompt_manager_list > .cla-preset-folder-end {
     display: block !important;
@@ -935,8 +897,10 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     padding: 0 4px;
     margin-block: 10px 5px;
     border: 0;
-    border-radius: 0.45rem;
-    background: color-mix(in srgb, var(--cla-preset-group-color) var(--cla-preset-folder-tint), var(--cla-preset-group-base));
+    border-bottom: 1px solid var(--SmartThemeBorderColor, #8884);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
     color: var(--SmartThemeBodyColor, inherit);
     box-sizing: border-box;
 }
@@ -970,8 +934,9 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 
 .cla-preset-fold-name {
     min-width: 0;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding-block: 0.3em;
     font-weight: 700;
 }
@@ -981,6 +946,32 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     font-variant-numeric: tabular-nums;
     opacity: 0.72;
 }
+
+.cla-preset-fold-badge {
+    flex: 0 0 auto;
+    font-size: 0.68em;
+    opacity: 0.6;
+    white-space: nowrap;
+}
+.cla-preset-fold-chevron { flex: 0 0 auto; font-size: 0.65em; opacity: 0.6; }
+.cla-preset-folder.collapsed .cla-preset-fold-chevron { transform: rotate(-90deg); }
+#completion_prompt_manager #completion_prompt_manager_list > .cla-preset-unassigned {
+    display: flex !important;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px !important;
+    margin: 8px 0 5px !important;
+    min-width: 0;
+    border: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    font-size: 0.8em;
+    color: var(--SmartThemeBodyColor, inherit);
+    opacity: 0.6;
+    white-space: nowrap;
+    pointer-events: none;
+}
+.cla-preset-unassigned::after { content: ''; flex: 1 1 auto; border-top: 1px solid var(--SmartThemeBorderColor, #8884); }
 
 @media (pointer: coarse) {
     #completion_prompt_manager #completion_prompt_manager_list .cla-preset-fold-header { min-height: 44px !important; }
@@ -1222,23 +1213,29 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 }
 html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable
     > li[data-pm-identifier] > .completion_prompt_manager_prompt_name {
+    display: flex !important;
+    align-items: center;
+    gap: 4px;
     justify-content: flex-start !important;
-    white-space: normal !important;
+    white-space: nowrap !important;
     word-break: normal;
-    overflow-wrap: break-word;
-    text-wrap: pretty;
+    overflow-wrap: normal;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
     min-inline-size: 0;
 }
 html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable
     > li[data-pm-identifier] > .completion_prompt_manager_prompt_name > :is(a, span[title]:not(.fa-solid)) {
+    display: block;
+    flex: 0 1 auto;
     min-inline-size: 0;
-    white-space: normal !important;
+    white-space: nowrap !important;
     word-break: normal;
-    overflow-wrap: break-word;
-    text-wrap: pretty;
-    text-overflow: clip !important;
-    overflow: visible !important;
+    overflow-wrap: normal;
+    text-overflow: ellipsis !important;
+    overflow: hidden !important;
 }
+#completion_prompt_manager_list.cla-preset-readable .completion_prompt_manager_prompt_name > .fa-solid { flex: 0 0 auto; }
 #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable
     > li.completion_prompt_manager_list_head > :nth-child(2):empty {
     display: none;

@@ -1,5 +1,5 @@
-// Only complete pairs create groups. The boundary row stays editable in the
-// group body, and the synthetic header sits immediately before it.
+// Complete pairs define structural ranges. Native boundary rows remain in
+// order; the view can hide their duplicate titles without changing the preset.
 // Patterns are generic decorations seen across many community presets, not
 // tied to one preset. A closer matches the nearest opener with the same title.
 const patterns = [
@@ -42,6 +42,8 @@ function readBoundary(name) {
     }
     return null;
 }
+
+export function isPresetBoundary(name) { return !!readBoundary(name); }
 
 
 export function findPresetSections(entries) {

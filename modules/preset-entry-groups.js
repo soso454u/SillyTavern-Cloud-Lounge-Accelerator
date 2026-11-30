@@ -37,14 +37,17 @@ export class PresetEntryGroups {
         const saved = this.extensionSettings[PRESET_GROUPS_KEY];
         const item = saved?.schema === PRESET_GROUPS_SCHEMA ? saved.presets?.[this.presetKey(context)] : null;
         return {
-            names: { ...(item?.names || {}) }, manual: [...(item?.manual || [])], hidden: [...(item?.hidden || [])],
+            ...item,
+            names: { ...(item?.names || {}) }, manual: (item?.manual || []).map(group => ({ ...group })), hidden: [...(item?.hidden || [])],
+            showMarkers: item?.showMarkers === true,
             automaticSubgroups: item?.automaticSubgroups === true,
         };
     }
     saveMeta(context, meta, { expand } = {}) {
         const previous = this.extensionSettings[PRESET_GROUPS_KEY];
         const base = previous?.schema === PRESET_GROUPS_SCHEMA ? previous : { schema: PRESET_GROUPS_SCHEMA, expandedByPreset: {} };
-        const next = { ...base, presets: { ...base.presets, [this.presetKey(context)]: meta } };
+        const key = this.presetKey(context);
+        const next = { ...base, presets: { ...base.presets, [key]: { ...base.presets?.[key], ...meta } } };
         if (expand) {
             const expanded = this.expanded(context);
             expanded.add(expand);
@@ -61,28 +64,45 @@ export class PresetEntryGroups {
         const value = await this.ask(`分组显示名（留空恢复「${folder.original}」）`, folder.name);
         if (value === null || !this.valid(context)) return;
         const meta = this.meta(context), name = value.trim().slice(0, 60);
-        const manual = meta.manual.find(group => JSON.stringify([group.start, group.end]) === folder.id);
+        const sourceId = folder.sourceId || folder.id;
+        const manual = meta.manual.find(group => JSON.stringify([group.start, group.end]) === sourceId);
         if (manual) manual.name = name || manual.name;
-        else if (name && name !== folder.original) meta.names[folder.id] = name; else delete meta.names[folder.id];
+        else if (name && name !== folder.original) meta.names[sourceId] = name; else delete meta.names[sourceId];
         this.saveMeta(context, meta); this.render();
     }
     createGroup(ids) {
         const context = this.context(); if (!this.valid(context)) throw new Error('预设已切换');
         const order = context.order.map(item => item.identifier).filter(id => ids.has(id));
-        if (!order.length) throw new Error('请先选择条目');
-        return this.ask('新分组名称（从第一个选中条目到最后一个）', '新分组').then(value => {
+        if (!order.length) throw new Error('请先长按或右键条目名称，选择连续范围的起止条目');
+        this.assertNewRange(context, order[0], order.at(-1));
+        return this.ask('新分组名称（从第一个选中条目到最后一个，包含中间未选中的条目）', '新分组').then(value => {
             if (value === null || !this.valid(context)) return false;
+            this.assertNewRange(context, order[0], order.at(-1));
             const meta = this.meta(context);
             meta.manual.push({ start: order[0], end: order.at(-1), name: value.trim().slice(0, 60) || '新分组' });
             this.saveMeta(context, meta); this.render(); return true;
         });
     }
+    assertNewRange(context, start, end) {
+        const meta = this.meta(context), id = JSON.stringify([start, end]);
+        const layout = this.layoutCache.get(this.entries(context), meta, context.key);
+        if (meta.manual.some(group => (group.start === start && group.end === end) || (group.start === end && group.end === start))
+            || layout.some(folder => folder.id === id || folder.sourceId === id)) throw new Error('该范围已有分组，请在分类菜单中改名');
+        const positions = new Map(context.order.map((entry, index) => [entry.identifier, index]));
+        const a = positions.get(start), b = positions.get(end);
+        for (const group of meta.manual) {
+            const first = positions.get(group.start), last = positions.get(group.end);
+            if (first === undefined || last === undefined) continue;
+            const c = Math.min(first, last), d = Math.max(first, last);
+            if ((a < c && c <= b && b < d) || (c < a && a <= d && d < b)) throw new Error('范围与已有手动分组交叉，请选择完整分组或其内部的连续范围');
+        }
+    }
     async createSubgroup(context, folderId) {
         const record = this.folderNodes.get(folderId);
         if (!record || record.ids.length < 2 || !this.valid(context)) return false;
         const fields = this.node('div', '', 'cla-preset-subgroup-fields');
-        fields.append(this.node('strong', `在「${record.folder.name}」下新建子分类`));
-        const name = this.input('子分类名称');
+        fields.append(this.node('strong', `从「${record.folder.name}」中划出独立分区`));
+        const name = this.input('分区名称');
         name.maxLength = 60;
         const prompts = new Map(this.entries(context).map(entry => [entry.identifier, entry.name]));
         const options = record.ids.map((id, index) => [id, `${index + 1}. ${prompts.get(id) || '未命名条目'}`]);
@@ -100,16 +120,10 @@ export class PresetEntryGroups {
         const first = positions.get(start.value), last = positions.get(end.value);
         if (first === undefined || last === undefined) throw new Error('分类范围已变化，请重新选择');
         if (first > last) throw new Error('请选择起始条目或后续条目作为结束');
-        if (first === 0 && last === current.ids.length - 1) throw new Error('子分类范围需小于当前分类');
-        for (const id of current.subs) {
-            const child = this.folderNodes.get(id);
-            const a = positions.get(child?.ids[0]), b = positions.get(child?.ids.at(-1));
-            if (a === undefined || b === undefined || b < first || a > last) continue;
-            if (a <= first && last <= b) throw new Error(`请从「${child.folder.name}」的菜单新建子分类`);
-            if (first > a || last < b) throw new Error(`请选择「${child.folder.name}」的完整范围，或选择其范围以外的条目`);
-        }
+        if (first === 0 && last === current.ids.length - 1) throw new Error('新分区范围需小于当前分区');
+        this.assertNewRange(context, start.value, end.value);
         const meta = this.meta(context);
-        meta.manual.push({ start: start.value, end: end.value, name: name.value.trim() || '新子分类' });
+        meta.manual.push({ start: start.value, end: end.value, name: name.value.trim() || '新分区' });
         this.saveMeta(context, meta, { expand: folderId });
         this.searchFolders.delete(folderId);
         this.render();
@@ -118,10 +132,10 @@ export class PresetEntryGroups {
     removeGroup(folder) {
         const context = this.context(); if (!this.valid(context)) return;
         const meta = this.meta(context);
-        const before = meta.manual.length;
-        meta.manual = meta.manual.filter(group => JSON.stringify([group.start, group.end]) !== folder.id);
-        if (meta.manual.length === before && !meta.hidden.includes(folder.id)) meta.hidden.push(folder.id);
-        delete meta.names[folder.id];
+        const before = meta.manual.length, sourceId = folder.sourceId || folder.id;
+        meta.manual = meta.manual.filter(group => JSON.stringify([group.start, group.end]) !== sourceId);
+        if (meta.manual.length === before && !meta.hidden.includes(sourceId)) meta.hidden.push(sourceId);
+        delete meta.names[sourceId];
         this.saveMeta(context, meta); this.render();
     }
     folders() { return [...this.folderNodes.values()].filter(r => r.folder && r.element.isConnected).map(r => r.folder); }
@@ -230,10 +244,6 @@ export class PresetEntryGroups {
             if (action === 'folder-create-child') return this.createSubgroup(context, record.folder.id);
             if (action === 'folder-rename') return this.renameFolder(record.folder);
             if (action === 'folder-remove') return this.removeGroup(record.folder);
-            if (action === 'folder-toggle-children') {
-                const folded = record.subs.every(id => this.folderNodes.get(id)?.folded);
-                return this.setFold(context, record.subs, !folded, record.header);
-            }
         });
     }
     async setFolderEnabled(context, record, enabled) {
@@ -267,11 +277,7 @@ export class PresetEntryGroups {
         };
         append('folder-enable', '整组启用');
         append('folder-disable', '整组禁用');
-        append('folder-create-child', '新建子分类', record.ids.length < 2);
-        if (record.subs.length) {
-            const folded = record.subs.every(id => this.folderNodes.get(id)?.folded);
-            append('folder-toggle-children', folded ? '展开全部子分类' : '折叠全部子分类');
-        }
+        append('folder-create-child', '划出独立分区', record.ids.length < 2);
         append('folder-rename', '改名');
         append('folder-remove', '删除分组');
         this.host.showMenu(menu, record.more);
@@ -327,11 +333,14 @@ export class PresetEntryGroups {
         this.foldMotion?.finish(); this.foldMotion = null;
         this.groupedDrag?.destroy(); this.groupedDrag = null;
         this.statusObserver?.disconnect(); this.statusObserver = null;
-        for (const node of this.folderNodes.values()) { node.element.remove(); node.end.remove(); }
+        this.leadingLabel?.remove(); this.leadingLabel = null;
+        for (const node of this.folderNodes.values()) { node.element.remove(); node.end.remove(); node.unassigned?.remove(); }
         if (!preserveFolders) this.folderNodes.clear();
         for (const row of this.rowMembership.keys()) {
             row.classList.remove('cla-preset-fold-hidden');
-            delete row.dataset.claPresetTone;
+            delete row.dataset.claPresetMarker;
+            delete row.dataset.claPresetAttached;
+            delete row.dataset.claPresetLeadingRow;
         }
         this.rowMembership.clear();
         for (const [row, styles] of this.rowStyles) {
@@ -340,7 +349,7 @@ export class PresetEntryGroups {
                 if (value) row.style.setProperty(property, value, priority); else row.style.removeProperty(property);
             }
         }
-        this.rowStyles.clear(); this.list?.classList.remove('cla-preset-grouped-list', 'cla-preset-readable');
+        this.rowStyles.clear(); this.list?.classList.remove('cla-preset-grouped-list', 'cla-preset-readable', 'cla-preset-hide-markers');
         this.renderedLayout = this.renderedRows = this.renderedView = this.searchSnapshot = null;
     }
     watchStatus(list, context) {
@@ -385,7 +394,7 @@ export class PresetEntryGroups {
             this.updateFolds(ids);
         });
     }
-    renderToolbar(list, context, autoSubgroups) {
+    renderToolbar(list, context, { showMarkers, automaticSubgroups }) {
         if (!this.root || this.toolbarKey !== context.key) {
             this.root?.remove();
             this.toolbarKey = context.key;
@@ -415,18 +424,28 @@ export class PresetEntryGroups {
             summary.append(this.node('span', '折叠操作', 'cla-preset-settings-label'), chevron); settings.append(summary);
             views.append(this.groupViewButton, this.rawViewButton);
             const tools = this.node('div', '', 'cla-preset-group-tools cla-preset-folder-tools');
-            const automatic = this.node('label', '', 'cla-preset-group-tools cla-preset-auto-subgroups');
-            this.automaticSubgroups = this.node('input');
-            this.automaticSubgroups.type = 'checkbox';
-            this.listen(this.automaticSubgroups, 'change', () => {
+            const markerVisibility = this.node('label', '', 'cla-preset-group-tools cla-preset-show-markers');
+            this.showMarkers = this.node('input');
+            this.showMarkers.type = 'checkbox';
+            this.listen(this.showMarkers, 'change', () => {
                 const ctx = this.context();
                 if (!currentScope() || !this.valid(ctx)) return;
                 const meta = this.meta(ctx);
-                const enabled = this.automaticSubgroups.checked;
+                const enabled = this.showMarkers.checked;
                 this.run(() => {
-                    this.saveMeta(ctx, { ...meta, automaticSubgroups: enabled });
+                    this.saveMeta(ctx, { ...meta, showMarkers: enabled });
                     this.render();
                 });
+                this.showMarkers.checked = this.meta(ctx).showMarkers;
+            });
+            markerVisibility.append(this.showMarkers, this.node('span', '显示分区标记条目'));
+            const automatic = this.node('label', '', 'cla-preset-group-tools cla-preset-auto-subgroups');
+            automatic.title = '主要分区始终平铺；开启后识别更细的子分区，同样平铺显示';
+            this.automaticSubgroups = this.node('input'); this.automaticSubgroups.type = 'checkbox';
+            this.listen(this.automaticSubgroups, 'change', () => {
+                const ctx = this.context();
+                if (!currentScope() || !this.valid(ctx)) return;
+                this.run(() => { this.saveMeta(ctx, { ...this.meta(ctx), automaticSubgroups: this.automaticSubgroups.checked }); this.render(); });
                 this.automaticSubgroups.checked = this.meta(ctx).automaticSubgroups;
             });
             automatic.append(this.automaticSubgroups, this.node('span', '自动识别子分类'));
@@ -434,19 +453,27 @@ export class PresetEntryGroups {
                 if (currentScope()) this.setFold(this.context(), [...this.folderNodes.keys()], folded);
             };
             tools.append(this.button('全部展开', () => toggleAll(false)), this.button('全部折叠', () => toggleAll(true)));
+            const create = this.button('新建分组', async () => {
+                if (!currentScope()) return;
+                const selection = this.host.selection;
+                if (await this.createGroup(new Set(selection?.selected))) selection?.exit();
+            });
+            create.title = '先选择起止条目，将包含中间所有条目；主动拖动会调整酒馆原生顺序';
+            tools.append(create);
             tools.append(this.button('恢复已删除的自动分组', () => {
                 const ctx = this.context(); if (!this.valid(ctx)) return;
                 const meta = this.meta(ctx); meta.hidden = []; this.saveMeta(ctx, meta); this.render();
             }));
             this.feedback = this.node('small', '', 'cla-preset-group-feedback'); this.feedback.setAttribute('role', 'status');
-            settings.append(bar, views, automatic, tools); this.root.append(settings, this.feedback);
-            toolbarRecords.set(this.root, Object.fromEntries(['search', 'statusFilter', 'automaticSubgroups', 'groupViewButton', 'rawViewButton', 'feedback'].map(key => [key, this[key]])));
+            settings.append(bar, views, markerVisibility, automatic, tools); this.root.append(settings, this.feedback);
+            toolbarRecords.set(this.root, Object.fromEntries(['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'groupViewButton', 'rawViewButton', 'feedback'].map(key => [key, this[key]])));
         }
         const toolbarAnchor = list.parentElement?.querySelector('[class$="prompt_manager_header"]') || list;
         if (this.root.parentElement !== toolbarAnchor.parentElement || this.root.nextElementSibling !== toolbarAnchor) toolbarAnchor.before(this.root);
         if (this.search.value !== this.query) this.search.value = this.query;
         if (this.statusFilter.value !== this.filter) this.statusFilter.value = this.filter;
-        if (this.automaticSubgroups.checked !== autoSubgroups) this.automaticSubgroups.checked = autoSubgroups;
+        if (this.showMarkers.checked !== showMarkers) this.showMarkers.checked = showMarkers;
+        if (this.automaticSubgroups.checked !== automaticSubgroups) this.automaticSubgroups.checked = automaticSubgroups;
         for (const [button, pressed] of [[this.groupViewButton, !this.rawOrder], [this.rawViewButton, this.rawOrder]]) {
             if (button.getAttribute('aria-pressed') !== String(pressed)) button.setAttribute('aria-pressed', String(pressed));
         }
@@ -481,7 +508,7 @@ export class PresetEntryGroups {
         const rows = this.host.rows?.() || new Map([...list.querySelectorAll('[data-pm-identifier]')].map(row => [row.dataset.pmIdentifier, row]));
         const layout = this.rawOrder ? null : this.layoutCache.get(entries, meta, context.key);
         const query = this.query.trim().toLocaleLowerCase(), filtering = !!query || this.filter !== 'all';
-        const view = JSON.stringify([this.rawOrder, query, this.filter, this.filter === 'all' ? null : context.order.map(item => !!item.enabled)]);
+        const view = JSON.stringify([this.rawOrder, meta.showMarkers, query, this.filter, this.filter === 'all' ? null : context.order.map(item => !!item.enabled)]);
         // Content is deliberately absent from the section key. Search uses
         // fresh content values; counting/editing content cannot retain a stale
         // prompt object or force name-boundary recognition to run again.
@@ -489,7 +516,7 @@ export class PresetEntryGroups {
         const sameContent = !query || (this.searchSnapshot?.length === content.length && content.every((value, i) => value === this.searchSnapshot[i]));
         if (this.renderedRows === rows && this.renderedLayout === layout && this.renderedView === view && sameContent) return;
         this.statusObserver?.disconnect(); this.statusObserver = null;
-        this.renderToolbar(list, context, meta.automaticSubgroups);
+        this.renderToolbar(list, context, meta);
         if (!list.classList.contains('cla-preset-readable')) list.classList.add('cla-preset-readable');
         const known = new Set(entries.map(prompt => prompt.identifier));
         const displayEntries = [...entries, ...[...rows.keys()].filter(id => !known.has(id)).map(identifier => byId.get(identifier) || { identifier, name: identifier })];
@@ -509,41 +536,50 @@ export class PresetEntryGroups {
             }
         } else {
             if (!list.classList.contains('cla-preset-grouped-list')) list.classList.add('cla-preset-grouped-list');
+            list.classList.toggle('cla-preset-hide-markers', !meta.showMarkers && !filtering);
             const displayLayout = [...layout, ...displayEntries.slice(entries.length).map(entry => ({ entry }))];
             const alive = new Set();
             const endAnchors = new Set();
             const expanded = this.expanded(context);
+            let firstLeading = null, leadingMatches = 0;
             this.rowMembership.clear();
-            const draw = (nodes, ancestors = [], groupNames = '', tone = '') => {
+            const draw = (nodes, ancestors = [], groupNames = '') => {
                 let matches = 0;
-                let nextTone = tone === 'soft' ? 'strong' : 'soft';
                 for (const node of nodes) {
                     if (node.entry) {
                         const row = rows.get(node.entry.identifier);
                         if (!row) continue;
-                        this.rowMembership.set(row, ancestors);
-                        if (tone && row.dataset.claPresetTone !== tone) row.dataset.claPresetTone = tone;
-                        else if (!tone && row.dataset.claPresetTone) delete row.dataset.claPresetTone;
-                        const match = visible(byId.get(node.entry.identifier) || node.entry, groupNames);
+                        const owner = node.attachedTo && this.folderNodes.get(node.attachedTo);
+                        this.rowMembership.set(row, owner ? [node.attachedTo] : ancestors);
+                        if (owner && row.dataset.claPresetAttached !== node.attachedTo) row.dataset.claPresetAttached = node.attachedTo;
+                        else if (!owner && row.hasAttribute('data-cla-preset-attached')) delete row.dataset.claPresetAttached;
+                        if (node.unassigned && !owner) row.dataset.claPresetLeadingRow = '';
+                        else if (row.hasAttribute('data-cla-preset-leading-row')) delete row.dataset.claPresetLeadingRow;
+                        if (node.marker && !row.hasAttribute('data-cla-preset-marker')) row.dataset.claPresetMarker = '';
+                        else if (!node.marker && row.hasAttribute('data-cla-preset-marker')) delete row.dataset.claPresetMarker;
+                        const match = visible(byId.get(node.entry.identifier) || node.entry, owner ? owner.folder.name : groupNames);
+                        if (node.unassigned && !owner) { firstLeading ??= row; if (match) leadingMatches++; }
                         this.setRowFiltered(row, !match);
+                        if (owner && match) { owner.matches++; owner.attachedMatches++; owner.filtered = false; }
                         if (match) matches++;
                         continue;
                     }
                     alive.add(node.id);
                     const record = this.drawFolder(node);
-                    if (record.element.dataset.claPresetTone !== nextTone) record.element.dataset.claPresetTone = nextTone;
                     record.ancestors = ancestors;
                     record.folded = query ? (this.searchFolders.get(node.id) ?? false) : !expanded.has(node.id);
                     const firstEntry = node.id && rows.get(JSON.parse(node.id)[0]);
                     if (firstEntry && record.element.nextElementSibling !== firstEntry) list.insertBefore(record.element, firstEntry);
                     const { ids, subs } = node;
                     record.ids = ids; record.subs = subs; record.folder = node;
+                    record.attachedMatches = 0;
+                    const firstAttached = rows.get(node.attachedIds[0]);
+                    if (firstAttached && record.unassigned?.nextElementSibling !== firstAttached) firstAttached.before(record.unassigned);
                     const lastEntry = rows.get(ids.at(-1));
                     record.hasSpacer = lastEntry && !endAnchors.has(lastEntry);
                     if (lastEntry) endAnchors.add(lastEntry);
                     if (lastEntry && lastEntry.nextElementSibling !== record.end) lastEntry.after(record.end);
-                    const childMatches = draw(node.children, [...ancestors, node.id], `${groupNames} ${node.name}`, nextTone);
-                    nextTone = nextTone === 'soft' ? 'strong' : 'soft';
+                    const childMatches = draw(node.children, [...ancestors, node.id], `${groupNames} ${node.name}`);
                     record.matches = childMatches;
                     record.filtered = filtering && !childMatches;
                     matches += childMatches;
@@ -551,9 +587,18 @@ export class PresetEntryGroups {
                 return matches;
             };
             draw(displayLayout);
+            if (firstLeading) {
+                if (!this.leadingLabel) {
+                    this.leadingLabel = this.node('li', '未分区条目', 'cla-preset-unassigned');
+                    this.leadingLabel.dataset.claPresetLeading = '';
+                }
+                if (this.leadingLabel.nextElementSibling !== firstLeading) firstLeading.before(this.leadingLabel);
+                this.leadingLabel.hidden = !leadingMatches;
+                this.leadingLabel.dataset.claPresetMatches = String(leadingMatches);
+            } else { this.leadingLabel?.remove(); this.leadingLabel = null; }
             for (const [id, record] of this.folderNodes) {
                 if (!alive.has(id)) {
-                    record.element.remove(); record.end.remove();
+                    record.element.remove(); record.end.remove(); record.unassigned?.remove();
                     this.folderNodes.delete(id);
                 }
             }
@@ -587,9 +632,14 @@ export class PresetEntryGroups {
         const hidden = !match || !matchesText;
         const wasVisible = !this.rowStyles.has(row);
         this.setRowFiltered(row, hidden);
+        if (this.leadingLabel && row.hasAttribute('data-cla-preset-leading-row')) {
+            const count = Number(this.leadingLabel.dataset.claPresetMatches) + Number(!hidden) - Number(wasVisible);
+            this.leadingLabel.dataset.claPresetMatches = String(count); this.leadingLabel.hidden = !count;
+        }
         for (const id of ancestors) {
             const record = this.folderNodes.get(id);
             record.matches += Number(!hidden) - Number(wasVisible);
+            if (row.dataset.claPresetAttached === id) record.attachedMatches += Number(!hidden) - Number(wasVisible);
             record.filtered = record.matches === 0;
         }
         this.updateFolds([]);
@@ -599,6 +649,10 @@ export class PresetEntryGroups {
         for (const record of this.folderNodes.values()) {
             const hidden = record.filtered || ancestorFolded(record.ancestors);
             if (record.element.hidden !== hidden) record.element.hidden = hidden;
+            if (record.unassigned) {
+                const unassignedHidden = hidden || record.folded || !record.attachedMatches;
+                if (record.unassigned.hidden !== unassignedHidden) record.unassigned.hidden = unassignedHidden;
+            }
             const endHidden = hidden || record.folded || !record.hasSpacer;
             if (record.end.hidden !== endHidden) record.end.hidden = endHidden;
             // Themes may force every native li to display even with [hidden].
@@ -626,10 +680,13 @@ export class PresetEntryGroups {
             const header = this.node('div', '', 'cla-preset-fold-header'); header.dataset.claPresetGroup = folder.id;
             const button = this.button('', () => this.setFold(this.context(), [folder.id], !element.classList.contains('collapsed'), header), 'cla-preset-fold-toggle');
             const dragHandle = this.node('span', '', 'drag-handle cla-preset-folder-drag-handle'); dragHandle.setAttribute('aria-hidden', 'true');
-            dragHandle.title = '按住文件夹图标拖动分组';
-            const arrow = this.node('i', '', 'cla-preset-folder-arrow'); dragHandle.append(arrow);
+            dragHandle.title = '按住拖动分组，会调整酒馆原生顺序';
+            dragHandle.append(this.node('i', '', 'fa-solid fa-grip-lines'));
+            const chevron = this.node('i', '', 'fa-solid fa-chevron-down cla-preset-fold-chevron'); chevron.setAttribute('aria-hidden', 'true');
+            const arrow = this.node('i', '', 'cla-preset-folder-arrow'); arrow.setAttribute('aria-hidden', 'true');
             const name = this.node('span', '', 'cla-preset-fold-name'), count = this.node('small', '', 'cla-preset-fold-count');
-            button.append(name, count);
+            const badge = this.node('small', '', 'cla-preset-fold-badge');
+            button.append(chevron, arrow, name, badge, count);
             const more = this.button('', () => {
                 if (this.host.busy) return;
                 const context = this.context();
@@ -644,12 +701,19 @@ export class PresetEntryGroups {
             const glyph = this.node('i', '', 'fa-solid fa-ellipsis');
             glyph.setAttribute('aria-hidden', 'true');
             more.append(glyph);
-            header.append(dragHandle, button, more); element.append(header);
-            record = { element, end, header, button, arrow, name, count, more }; this.folderNodes.set(folder.id, record);
+            header.append(button, dragHandle, more); element.append(header);
+            record = { element, end, header, button, arrow, name, badge, count, more }; this.folderNodes.set(folder.id, record);
             folderRecords.set(element, record);
         }
         this.bindControls(record.element);
+        if (folder.attachedIds.length && !record.unassigned) {
+            record.unassigned = this.node('li', '未分区条目 · 自动接续', 'cla-preset-unassigned');
+            record.unassigned.dataset.claPresetUnassigned = folder.id;
+        } else if (!folder.attachedIds.length && record.unassigned) { record.unassigned.remove(); record.unassigned = null; }
+        const badge = folder.custom ? '手动分组' : '自动分区';
+        if (record.badge.textContent !== badge) record.badge.textContent = badge;
         if (record.name.textContent !== folder.name) record.name.textContent = folder.name;
+        if (record.name.title !== folder.name) record.name.title = folder.name;
         if (record.count.textContent !== String(folder.total)) record.count.textContent = String(folder.total);
         const label = `${folder.name}，${folder.total} 条`, menuLabel = `${folder.name}的分类操作`;
         if (record.button.getAttribute('aria-label') !== label) record.button.setAttribute('aria-label', label);
@@ -685,6 +749,7 @@ export class PresetEntryGroups {
                 ancestors.push(record.folder.id); this.rowMembership.set(row, ancestors);
             }
         }
+        for (const row of rows.values()) if ((row.hasAttribute('data-cla-preset-marker') || row.hasAttribute('data-cla-preset-leading-row')) && !this.rowMembership.has(row)) this.rowMembership.set(row, []);
         this.renderedRows = rows;
     }
     suspend() {
@@ -700,8 +765,9 @@ export class PresetEntryGroups {
         this.sortRecords.clear();
         for (const [row, styles] of this.rowStyles) filteredStyles.set(row, styles);
         this.folderNodes.clear(); this.rowMembership.clear(); this.rowStyles.clear();
+        this.leadingLabel = null;
         this.list = this.root = this.feedback = null;
-        this.search = this.statusFilter = this.automaticSubgroups = this.groupViewButton = this.rawViewButton = null;
+        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.groupViewButton = this.rawViewButton = null;
         this.renderedRows = this.renderedLayout = this.renderedView = this.searchSnapshot = null;
     }
     restoreView(bind = true) {
@@ -712,6 +778,7 @@ export class PresetEntryGroups {
             return false;
         }
         this.list = list;
+        this.leadingLabel = list.querySelector(':scope > [data-cla-preset-leading]');
         this.root = root?.isConnected ? root : null;
         if (this.root) Object.assign(this, toolbarRecords.get(this.root));
         for (const element of list.querySelectorAll(':scope > .cla-preset-folder')) {
@@ -738,7 +805,7 @@ export class PresetEntryGroups {
         this.clearDisplay(); this.root?.remove(); this.root = null; this.toolbarKey = null; this.feedback = null;
         // These controls belong to the removed toolbar. Their listeners close
         // over its preset context; keeping even one child retains that tree.
-        this.search = this.statusFilter = this.automaticSubgroups = this.groupViewButton = this.rawViewButton = null;
+        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.groupViewButton = this.rawViewButton = null;
         for (const list of this.sortRecords.keys()) this.protectSortable(list, false);
         this.sortRecords.clear(); this.list = null;
         this.renderedRows = this.renderedLayout = this.renderedView = this.searchSnapshot = null;
