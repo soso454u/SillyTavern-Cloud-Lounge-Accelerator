@@ -260,8 +260,7 @@ export class PresetEntryGroups {
     protectSortable(list, grouped) {
         let record = this.sortRecords.get(list);
         if (!record) {
-            record = { refresh: () => this.protectSortable(list, !!this.query || this.filter !== 'all' || !!this.host.selection?.gesture?.active) };
-            for (const type of ['pointerdown', 'mousedown', 'touchstart']) list.addEventListener(type, record.refresh, { capture: true, passive: true });
+            record = {};
             this.sortRecords.set(list, record);
         }
         const instance = this.sortable(list);
@@ -269,7 +268,8 @@ export class PresetEntryGroups {
         if (record.instance !== instance) { record.instance = instance; record.previous = instance.options.cancel; record.applied = false; }
         if (grouped) {
             if (!record.applied || instance.options.cancel !== '*') record.previous = instance.options.cancel;
-            instance.option('cancel', '*'); record.applied = true;
+            if (instance.options.cancel !== '*') instance.option('cancel', '*');
+            record.applied = true;
         } else if (record.applied) {
             if (instance.options.cancel === '*') instance.option('cancel', record.previous);
             record.applied = false;
@@ -396,7 +396,7 @@ export class PresetEntryGroups {
         this.foldMotion?.finish();
         const list = this.host.manager?.listElement, context = this.context();
         if (!list?.isConnected || !context) { this.clear(); return; }
-        const drag = this.groupedDrag?.state;
+        const drag = this.groupedDrag?.state || this.groupedDrag?.hold;
         if (drag && (!drag.source.isConnected || list !== this.list || !this.valid(drag.context))) this.groupedDrag.finish();
         else if (drag?.active) return;
         if (this.sortable(list)?.dragging) return;
@@ -406,8 +406,7 @@ export class PresetEntryGroups {
         }
         if (this.list && this.list !== list) this.protectSortable(this.list, false);
         this.key = context.key; this.list = list;
-        for (const [element, record] of this.sortRecords) if (!element.isConnected) {
-            for (const type of ['pointerdown', 'mousedown', 'touchstart']) element.removeEventListener(type, record.refresh, true);
+        for (const element of this.sortRecords.keys()) if (!element.isConnected) {
             this.sortRecords.delete(element);
         }
         this.statusObserver?.disconnect();
@@ -502,7 +501,7 @@ export class PresetEntryGroups {
             if (!this.groupedDrag) this.groupedDrag = new PresetGroupedDrag(this, list);
             else this.groupedDrag.reconcile();
         }
-        this.protectSortable(list, filtering);
+        this.protectSortable(list, this.rawOrder && filtering);
         this.watchMultiDrag(list);
         this.host.selection?.render(); this.watchStatus(list, context);
     }
@@ -559,7 +558,7 @@ export class PresetEntryGroups {
     clear() {
         this.clearMultiDrag();
         this.clearDisplay(); this.root?.remove(); this.root = null; this.toolbarKey = null; this.feedback = null;
-        for (const [list, record] of this.sortRecords) { this.protectSortable(list, false); for (const type of ['pointerdown', 'mousedown', 'touchstart']) list.removeEventListener(type, record.refresh, true); }
+        for (const list of this.sortRecords.keys()) this.protectSortable(list, false);
         this.sortRecords.clear(); this.list = null; this.key = null;
     }
     stop() { this.clear(); }

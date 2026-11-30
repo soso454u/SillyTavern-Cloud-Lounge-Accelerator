@@ -1,3 +1,5 @@
+import { presetRowVisible } from './preset-drag-guard.js';
+
 const NAME = '.completion_prompt_manager_prompt_name';
 const ROW = '[data-pm-identifier]';
 
@@ -30,17 +32,17 @@ export class PresetEntrySelection {
     name(target) {
         if (target?.closest?.('button, input, select, .prompt_manager_prompt_controls, .drag-handle')) return null;
         const row = target?.closest?.(ROW), name = row?.querySelector(NAME);
-        return name && this.host.manager?.listElement?.contains(row) && row.getClientRects().length > 0 ? name : null;
+        return name && this.host.manager?.listElement?.contains(row) && presetRowVisible(row) ? name : null;
     }
     scope() { return this.host.groups.context()?.key || this.host.context()?.prompts; }
     current(context = this.context) { return this.host.current(context) && this.scope() === this.scopeKey; }
     down(event) {
         // A new physical gesture is allowed immediately. Only the compatibility
         // click from the completed hold/scroll is suppressed, even if layout moved.
-        this.suppressClick = false;
         if (event.button > 0 || event.isPrimary === false || this.host.busy) return;
         const name = this.name(event.target);
         if (!name) return;
+        this.suppressClick = false;
         this.cancelHold();
         const context = this.host.context();
         if (!context) return;
@@ -51,21 +53,21 @@ export class PresetEntrySelection {
             if (this.mode && !this.current()) this.selected.clear();
             this.mode = true; this.context = context; this.scopeKey = gesture.scope;
             this.selected.add(gesture.row.dataset.pmIdentifier); this.anchor = gesture.row.dataset.pmIdentifier;
-            gesture.active = true; this.suppressName = gesture.name; this.suppressClick = true; this.suppressUntil = Date.now() + 800;
+            gesture.active = true; this.suppressId = gesture.row.dataset.pmIdentifier; this.suppressClick = true; this.suppressUntil = Date.now() + 800;
             doc.getSelection?.()?.removeAllRanges();
-            gesture.name.setPointerCapture?.(gesture.pointer);
+            try { gesture.name.setPointerCapture?.(gesture.pointer); } catch { /* Pointer already ended. */ }
+            doc.addEventListener('touchmove', this.touchMove, { capture: true, passive: false });
             this.render();
         }, this.holdMs);
-        doc.addEventListener('pointermove', this.move, { capture: true, passive: false });
+        doc.addEventListener('pointermove', this.move, { capture: true, passive: true });
         for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) doc.addEventListener(type, this.end, true);
-        doc.addEventListener('touchmove', this.touchMove, { capture: true, passive: false });
     }
     move(event) {
         const gesture = this.gesture;
         if (!gesture || gesture.pointer !== event.pointerId) return;
         if (!this.host.current(gesture.context) || this.scope() !== gesture.scope) { this.cancelHold(); return; }
-        if (gesture.active) { event.preventDefault(); return; }
-        if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) { this.suppressName = gesture.name; this.suppressClick = true; this.suppressUntil = Date.now() + 400; this.cancelHold(); }
+        if (gesture.active) return;
+        if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) { this.suppressId = gesture.row.dataset.pmIdentifier; this.suppressClick = true; this.suppressUntil = Date.now() + 400; this.cancelHold(); }
     }
     end(event) {
         if (event.pointerId !== this.gesture?.pointer) return;
@@ -79,13 +81,15 @@ export class PresetEntrySelection {
         doc.removeEventListener('pointermove', this.move, true);
         for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) doc.removeEventListener(type, this.end, true);
         doc.removeEventListener('touchmove', this.touchMove, true);
-        if (gesture?.name.hasPointerCapture?.(gesture.pointer)) gesture.name.releasePointerCapture(gesture.pointer);
+        try {
+            if (gesture?.name.hasPointerCapture?.(gesture.pointer)) gesture.name.releasePointerCapture(gesture.pointer);
+        } catch { /* The browser already released a detached or ended pointer. */ }
     }
     click(event) {
-        if (this.suppressClick && Date.now() < (this.suppressUntil || 0)) {
+        const row = event.target?.closest?.(ROW);
+        if (this.suppressClick && this.suppressId === row?.dataset.pmIdentifier && Date.now() < (this.suppressUntil || 0)) {
             this.suppressClick = false; event.preventDefault(); event.stopImmediatePropagation(); return;
         }
-        const row = event.target?.closest?.(ROW);
         const name = this.name(event.target);
         if (!name) return;
         if (!this.mode) {
@@ -98,8 +102,7 @@ export class PresetEntrySelection {
         if (this.host.busy) return;
         const id = name.closest(ROW).dataset.pmIdentifier;
         if (event.shiftKey && this.anchor) {
-            const rows = [...this.host.manager.listElement.querySelectorAll(ROW)].filter(row => row.getClientRects().length > 0)
-                .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+            const rows = [...this.host.manager.listElement.querySelectorAll(ROW)].filter(presetRowVisible);
             const first = rows.findIndex(row => row.dataset.pmIdentifier === this.anchor), last = rows.findIndex(row => row.dataset.pmIdentifier === id);
             if (first >= 0 && last >= 0) for (const row of rows.slice(Math.min(first, last), Math.max(first, last) + 1)) this.selected.add(row.dataset.pmIdentifier);
         } else if (this.selected.has(id)) this.selected.delete(id); else this.selected.add(id);
@@ -137,8 +140,9 @@ export class PresetEntrySelection {
         globalThis.toastr?.info?.('再点选分组的最后一个条目，然后在它的「⋯」最下面点「用已选新建分组」', '新建分组');
     }
     exit() {
-        this.cancelHold(); this.mode = false; this.context = null; this.selected.clear(); this.anchor = null;
+        this.cancelHold(); this.mode = false; this.context = null; this.scopeKey = null; this.suppressId = null; this.suppressClick = false; this.selected.clear(); this.anchor = null;
         this.render();
+        this.list = null;
     }
     stop() {
         this.started = false; this.exit();

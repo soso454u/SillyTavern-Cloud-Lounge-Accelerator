@@ -358,6 +358,16 @@ export class PresetEntryActions {
         } finally { this.busy = false; if (this.started) this.decorate(); }
     }
 
+    getLifecycleDiagnostics() {
+        const { groups, selection } = this;
+        return {
+            folders: groups.folderNodes.size, rows: groups.rowMembership.size, actionNodes: this.nodes.size,
+            dragPrepared: Boolean(groups.groupedDrag?.state), folderHold: Boolean(groups.groupedDrag?.hold),
+            selecting: selection.selected.size, selectionHold: Boolean(selection.gesture),
+            foldAnimations: groups.foldMotion?.records.length ?? 0,
+        };
+    }
+
     stop() {
         ++this.generation;
         this.started = false;

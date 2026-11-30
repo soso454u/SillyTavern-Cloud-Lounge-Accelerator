@@ -26,3 +26,19 @@ export function pairs(values) {
     for (const [label, value] of values) list.append(element('dt', label), element('dd', value));
     return list;
 }
+
+export function check(label, checked = false) {
+    const control = element('input');
+    control.type = 'checkbox';
+    control.setAttribute('aria-label', label);
+    control.checked = checked;
+    return control;
+}
+
+export function toolbar(...controls) {
+    const bar = element('div', null, 'cla-resource-toolbar');
+    bar.append(...controls);
+    return bar;
+}
+
+export function note(text) { return element('p', text, 'cla-resource-note'); }

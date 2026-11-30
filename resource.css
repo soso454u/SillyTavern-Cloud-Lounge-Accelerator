@@ -102,3 +102,19 @@ dialog.cla-resource-compact[open] {
     .cla-resource-dialog .cla-resource-tabs { gap: 0.22rem; }
     .cla-resource-dialog .cla-resource-tabs button { padding-inline: 0.18rem; }
 }
+
+.cla-resource-dialog [hidden] { display: none !important; }
+.cla-resource-detail, .cla-resource-message { margin-block: 0.55rem; padding: 0.55rem; border: 1px solid var(--cla-resource-border); border-radius: 0.45rem; }
+.cla-resource-detail, .cla-resource-compare, .cla-resource-confirm-row { overflow-wrap: anywhere; }
+.cla-resource-avatar { float: inline-end; width: 4.5rem; height: 4.5rem; object-fit: cover; border-radius: 0.45rem; margin: 0.25rem; }
+.cla-resource-detail pre, .cla-resource-compare pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0.35rem 0; }
+.cla-resource-text { margin-block: 0.35rem; }
+.cla-resource-text summary { cursor: pointer; }
+.cla-resource-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
+.cla-resource-compare > section { min-width: 0; border: 1px solid var(--cla-resource-border); border-radius: 0.45rem; padding: 0.4rem; }
+.cla-resource-file > .cla-resource-toolbar { max-width: 10rem; justify-content: end; }
+.cla-resource-confirm-row { border-bottom: 1px solid var(--cla-resource-border); padding-block: 0.35rem; }
+.cla-resource-download { display: inline-flex; width: fit-content; }
+@media (max-width: 600px) {
+    .cla-resource-file > .cla-resource-toolbar { max-width: 7rem; }
+}

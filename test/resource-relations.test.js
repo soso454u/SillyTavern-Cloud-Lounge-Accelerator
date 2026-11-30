@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { gzipSync, deflateSync } from 'node:zlib';
+import { tmpdir } from 'node:os';
+import { createResourceRoutes } from '../server/resource-management.js';
+import { entryKey, ResourceClient } from '../modules/resource-client.js';
+
+function chunk(type, data) {
+    const bytes = Buffer.alloc(data.length + 12);
+    bytes.writeUInt32BE(data.length);
+    bytes.write(type, 4);
+    data.copy(bytes, 8);
+    let crc = 0xffffffff;
+    for (const byte of bytes.subarray(4, -4)) {
+        crc ^= byte;
+        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    bytes.writeUInt32BE((~crc) >>> 0, bytes.length - 4);
+    return bytes;
+}
+
+function png(card, pixel = 255) {
+    const head = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+    const meta = Buffer.concat([Buffer.from('ccv3\0'), Buffer.from(Buffer.from(JSON.stringify(card)).toString('base64'))]);
+    return Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head),
+        chunk('IDAT', deflateSync(Buffer.from([0, pixel, 0, 255]))), chunk('tEXt', meta), chunk('IEND', Buffer.alloc(0)),
+    ]);
+}
+
+const baseCard = {
+    spec: 'chara_card_v3', spec_version: '3.0', chat: 'same', data: {
+        name: '测试角色', description: '<script>fixture()</script>', creator: '测试作者', character_version: '1',
+        extensions: { world: 'shared' },
+        character_book: { name: '内嵌示例', entries: [{ keys: ['keyword'], content: 'embedded', enabled: true }] },
+    },
+};
+const book = { entries: { 0: { uid: 0, key: ['foo'], keysecondary: ['bar'], content: '<img src=x>', disable: false, caseSensitive: true } } };
+function chat(world, count = 1) {
+    return [{ character_name: '角色', chat_metadata: world ? { world_info: world } : {} },
+        ...Array.from({ length: count }, (_, i) => ({
+            name: i % 2 ? '角色' : '本人', mes: '正文 ' + i + '<iframe>plain</iframe>',
+            is_user: i % 2 === 0, swipes: ['第一版', '第二版'],
+        })),
+    ].map(item => JSON.stringify(item)).join('\n') + '\n';
+}
+
+async function fixture(t, version = '1.18.0') {
+    const top = await mkdtemp(path.join(tmpdir(), 'cla-related-fixture-'));
+    const data = path.join(top, 'data'), user = path.join(data, 'alice'), install = path.join(top, 'install');
+    const directories = { root: user };
+    for (const key of ['characters', 'chats', 'groupChats', 'groups', 'worlds', 'thumbnailsAvatar']) {
+        directories[key] = path.join(user, key === 'thumbnailsAvatar' ? 'thumbnails/avatar' : key);
+        await mkdir(directories[key], { recursive: true });
+    }
+    await mkdir(install);
+    await writeFile(path.join(install, 'package.json'), JSON.stringify({ name: 'sillytavern', version }));
+    const put = async (relative, value) => {
+        const target = path.join(user, relative);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value));
+    };
+    const worldSettings = { world_info: { globalSelect: ['global'], charLore: [{ name: 'A', extraBooks: ['additional'] }] } };
+    await put('settings.json', {
+        secretFixture: 'HIDDEN-TEST-KEY',
+        ...(version === '1.19.0' ? { world_info_settings: worldSettings } : worldSettings),
+        power_user: { persona_descriptions: { 'tester.png': { lorebook: 'persona' } } },
+    });
+    const routes = new Map(), router = Object.fromEntries(['get', 'post'].map(method => [method, (name, handle) => routes.set(method + name, handle)]));
+    const close = createResourceRoutes(router, { dataRoot: () => data, installRoot: install });
+    t.after(async () => { close(); await rm(top, { recursive: true, force: true }); });
+    const alice = { profile: { handle: 'alice', enabled: true }, directories };
+    const call = async (endpoint, input = {}, method = 'get') => {
+        const res = {
+            code: 200, set() {}, status(code) { this.code = code; return this; }, json(body) { this.body = body; },
+        };
+        await routes.get(method + '/resources' + endpoint)({ user: alice, query: input, body: input, is: () => true, get: () => '1' }, res);
+        return { code: res.code, ...res.body };
+    };
+    const all = async folder => (await call('/list', { root: 'user', path: folder })).rows;
+    const get = file => readFile(path.join(user, file));
+    const freeze = () => {
+        const now = Date.now() + 120000;
+        t.mock.method(Date, 'now', () => now);
+    };
+    const prepare = async item => {
+        const { plan } = await call('/preview', { entries: [item] }, 'post');
+        assert.ok(plan);
+        const key = entryKey(item);
+        const { receipt } = await call('/native/prepare', { plan, key, confirmUserData: true }, 'post');
+        assert.ok(receipt);
+        return { plan, key, receipt };
+    };
+    return { put, call, all, get, prepare, freeze, user };
+}
+
+test('compares card metadata and images and keeps separately named chat histories', async t => {
+    const { put, call, all } = await fixture(t);
+    await put('characters/A.png', png(baseCard));
+    await put('characters/B.png', png({ ...baseCard, chat: 'other' }));
+    await put('characters/C.png', png(baseCard, 0));
+    await put('characters/D.png', png({ ...baseCard, data: { ...baseCard.data, description: '新版', character_version: '2' } }));
+    await put('worlds/shared.json', book);
+    await put('worlds/additional.json', book);
+    await put('groups/room.json', { name: '群组', members: ['A.png'], chats: ['room'] });
+    await put('chats/A/same.jsonl', chat('shared', 23));
+    await put('chats/A/same.jsonl.gz', gzipSync(chat('shared', 23)));
+    await put('chats/B/other.jsonl', chat('global'));
+    const [first, second, third, fourth] = await all('characters');
+    const preview = await call('/content', first);
+    assert.equal(preview.type, 'character');
+    assert.equal(preview.card.embedded.count, 1);
+    assert.deepEqual(preview.refs.map(ref => ref.name), ['shared', 'additional']);
+    assert.equal(preview.groups[0].name, '群组');
+    assert.doesNotMatch(JSON.stringify(preview), /HIDDEN-TEST-KEY/);
+    const embedded = await call('/content', { ...first, view: 'embedded' });
+    assert.equal(embedded.book.rows[0].content, 'embedded');
+    const relatives = await call('/related-chats', first);
+    assert.equal(relatives.total, 2);
+    assert.equal((await call('/related-chats', second)).rows[0].name, 'other.jsonl');
+    const compare = (other) => call('/compare', { ...first, other: other.path, otherStamp: other.stamp });
+    assert.equal((await compare(second)).verdict, 'exact');
+    assert.equal((await compare(second)).bindingsEqual, false);
+    assert.equal((await compare(third)).verdict, 'avatar');
+    assert.equal((await compare(fourth)).verdict, 'revision');
+    for (const file of relatives.rows) {
+        const page = await call('/content', file);
+        assert.equal(page.rows.length, 10, JSON.stringify(page));
+        assert.match(page.rows[0].text, /正文 0.*<iframe>/u);
+        assert.equal(page.world, 'shared');
+        const next = await call('/content', { ...file, ...page.next, message: 0, swipe: 1 });
+        assert.equal(next.rows[0].text, '第二版');
+        assert.match(next.rows[1].text, /正文 11/u);
+    }
+    assert.equal((await call('/content', { path: 'settings.json' })).code, 403);
+    assert.equal((await call('/content', { path: 'characters/../settings.json' })).code, 403);
+});
+
+test('blocks referenced or unreadable world info and rechecks on execution', async t => {
+    const { put, call, all, prepare, freeze, user, get } = await fixture(t, '1.19.0');
+    await put('characters/A.png', png(baseCard));
+    for (const name of ['shared', 'global', 'chat-only', 'free', 'twin', 'persona', 'changed']) await put('worlds/' + name + '.json', book);
+    await put('worlds/twin.json', { entries: { 0: { ...book.entries[0], caseSensitive: false } } });
+    await put('groupChats/historical.jsonl.gz', gzipSync(chat('chat-only')));
+    freeze();
+    const items = await all('worlds');
+    const byName = name => items.find(item => item.name === name + '.json');
+    for (const name of ['shared', 'global', 'chat-only', 'persona']) {
+        const refs = await call('/world-references', byName(name));
+        assert.ok(refs.refs.length, JSON.stringify(refs));
+        assert.equal((await call('/preview', { entries: [byName(name)] }, 'post')).code, 409);
+    }
+    const diff = await call('/compare', { ...byName('free'), other: byName('twin').path });
+    assert.equal(diff.total, 1);
+    const fresh = await prepare(byName('free'));
+    await put('chats/A/late.jsonl', chat('free'));
+    assert.equal((await call('/native/execute', fresh, 'post')).code, 409);
+    assert.ok(await get('worlds/free.json'));
+    const unlinked = await prepare(byName('changed'));
+    if (process.platform === 'win32') await put('groupChats/unknown.jsonl', 'corrupt JSONL');
+    else await symlink(path.join(user, 'settings.json'), path.join(user, 'groupChats', 'unknown.jsonl'));
+    assert.equal((await call('/native/execute', unlinked, 'post')).code, 409);
+    assert.ok(await get('worlds/changed.json'));
+});
+
+test('scoped card removal keeps independent data and only deletes the opted-in thumbnail', async t => {
+    const { put, call, all, get, prepare, freeze } = await fixture(t);
+    for (const mode of ['keep', 'clean']) {
+        await put('characters/' + mode + '.png', png(baseCard));
+        await put('thumbnails/avatar/' + mode + '.png', png(baseCard));
+        await put('chats/' + mode + '/same.jsonl', chat('shared'));
+    }
+    await put('chats/clean/same.jsonl.gz', gzipSync(chat('shared')));
+    await put('worlds/shared.json', book);
+    freeze();
+    const cards = await all('characters');
+    for (const item of cards) {
+        const clean = item.name === 'clean.png';
+        const args = await prepare(item);
+        assert.equal((await call('/native/execute', { ...args, confirmLinkedCache: clean }, 'post')).ok, true);
+        const result = await call('/native/result', args, 'post');
+        assert.equal(result.removed, true);
+        if (clean) {
+            assert.ok(result.cache.size);
+            await assert.rejects(get('thumbnails/avatar/' + item.name), { code: 'ENOENT' });
+        } else assert.ok(await get('thumbnails/avatar/' + item.name));
+        assert.ok(await get('chats/' + item.name.slice(0, -4) + '/same.jsonl'));
+    }
+    const [regular, archive] = await all('chats/clean');
+    assert.equal(archive.risk, 'archived-chat');
+    const broken = gzipSync(chat('shared'));
+    broken[broken.length - 8] ^= 1;
+    await put('chats/clean/broken.jsonl.gz', broken);
+    const corrupted = (await all('chats/clean')).find(item => item.name === 'broken.jsonl.gz');
+    assert.equal((await call('/preview', { entries: [corrupted] }, 'post')).code, 422);
+    const preview = await call('/preview', { entries: [archive] }, 'post');
+    assert.equal((await call('/delete', { plan: preview.plan, entries: [entryKey(archive)] }, 'post')).code, 400);
+    const deleted = await call('/delete', { plan: preview.plan, entries: [entryKey(archive)], confirmUserData: true }, 'post');
+    assert.equal(deleted.success, 1);
+    assert.ok(await get(regular.path));
+    assert.ok(await get('worlds/shared.json'));
+    await assert.rejects(get(archive.path), { code: 'ENOENT' });
+});
+
+test('combined delete skips the card if any selected history fails', async () => {
+    const actions = [];
+    const client = new ResourceClient({ isBusy: () => false });
+    client.request = async method => {
+        if (method === '/native/prepare') return { receipt: 'receipt' };
+        if (method === '/native/result') return { removed: false, size: 0, allocated: 0 };
+        return {};
+    };
+    const entries = [
+        { root: 'user', path: 'characters/card.png', native: { kind: 'character', name: 'card.png' } },
+        { root: 'user', path: 'chats/card/chat.jsonl', native: { kind: 'chat', avatar: 'card.png' } },
+    ];
+    const result = await client.deleteItems('opaque', entries, {
+        confirmUserData: true, signal: new AbortController().signal,
+        prepareNative: async action => async () => actions.push(action.kind),
+    });
+    assert.deepEqual(actions, ['chat']);
+    assert.equal(result.failed, 1);
+    assert.equal(result.skipped, 1);
+});

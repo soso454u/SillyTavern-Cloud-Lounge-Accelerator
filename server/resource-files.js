@@ -1,7 +1,8 @@
 import path from 'node:path';
-import { constants, closeSync, fstatSync, lstatSync, openSync, realpathSync, unlinkSync } from 'node:fs';
-import { lstat, opendir, realpath, statfs } from 'node:fs/promises';
+import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, unlinkSync } from 'node:fs';
+import { lstat, open, opendir, realpath, statfs } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { archivedChat, hasVectorHeader, isVectorIndex, nativeAction, stableFile } from './resource-rules.js';
 
 export const PAGE_SIZE = 50;
 export const MAX_SELECTION = 200;
@@ -15,7 +16,6 @@ const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|
 const IMAGE = /\.(?:png|jpe?g|webp|bmp|tiff?)$/i;
 const SENSITIVE = /^(?:\..*|secrets?\.json|config\.ya?ml|credentials?\.json|id_(?:rsa|ed25519)|.*\.(?:key|pem|pfx|p12))$/i;
 const DAY = 86_400_000;
-const ACTIVE_WINDOW = 60_000;
 const CATEGORIES = {
     chats: ['chats', 'groupChats', 'groups'], characters: ['characters'],
     images: ['backgrounds', 'avatars', 'userImages'], worlds: ['worlds'],
@@ -107,8 +107,7 @@ function cleanupDirectories(root, start) {
 }
 
 function cleanupRule(root, relative, stat) {
-    if (!stat.isFile() || stat.nlink !== 1n || !stat.ino || stat.dev !== root.device
-        || Date.now() - Number(stat.ctimeMs > stat.mtimeMs ? stat.ctimeMs : stat.mtimeMs) < ACTIVE_WINDOW) return null;
+    if (!stableFile(root, stat)) return null;
     if (root.kind === 'character-cache' && /^[0-9a-f]{32}$|^[0-9a-f]{64}$/.test(relative)) return { risk: 'rebuild' };
     if (root.kind !== 'user') return null;
     const target = path.join(root.path, relative);
@@ -141,12 +140,29 @@ async function riskFor(root, relative, stat, category) {
     return root.kind === 'user' && ['images', 'backups'].includes(category) ? 'user' : 'unknown';
 }
 
+async function verifiedVector(root, relative, stat) {
+    if (!isVectorIndex(root, relative, stat)) return false;
+    try {
+        const { full } = await resolveEntry(root, relative);
+        const file = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+        try {
+            if (stamp(await file.stat({ bigint: true })) !== stamp(stat)) return false;
+            const buffer = Buffer.alloc(4096);
+            const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+            return hasVectorHeader(buffer.subarray(0, bytesRead));
+        } finally { await file.close(); }
+    } catch { return false; }
+}
+
 export async function describe(root, relative, stat) {
     const directory = stat.isDirectory();
     const category = categoryFor(root, relative, directory);
+    const native = nativeAction(root, relative, stat);
+    const vector = category === 'vectors' && await verifiedVector(root, relative, stat);
+    const archive = archivedChat(root, relative, stat);
     return {
         root: root.id, path: relative, name: relative.split('/').at(-1),
-        directory, category, risk: await riskFor(root, relative, stat, category),
+        directory, category, native, risk: native ? 'native' : vector ? 'vector' : archive ? 'archived-chat' : await riskFor(root, relative, stat, category),
         size: directory ? null : Number(stat.size), allocated: directory ? null : alloc(stat),
         modified: Number(stat.mtimeMs), stamp: stamp(stat),
     };
@@ -196,8 +212,8 @@ export async function listFiles(root, options, signal) {
     return { rows: pageRows, page, pageSize: PAGE_SIZE, total: rows.length, files, folders, skipped, partial: visited > limit || Date.now() >= deadline };
 }
 
-function confirmOrphan(root, rule) {
-    if (!rule?.old || !rule.source) return false;
+function confirmOrphan(root, rule, allowRecent = false) {
+    if ((!rule?.old && !allowRecent) || !rule?.source) return false;
     const relative = path.relative(root.path, rule.source);
     const directory = verifyPathSync(root, relative.split(path.sep));
     if (!directory.stat.isDirectory()) return false;
@@ -219,14 +235,17 @@ function verifyPathSync(root, segments) {
     return { full, stat };
 }
 
-export function deleteConfirmed(root, entry, mode) {
+export function deleteConfirmed(root, entry, mode, expectedNative) {
     let fd;
     try {
         const segments = parts(entry.path);
         const rulePath = verifyPathSync(root, segments);
         const previous = rulePath.stat;
-        const rule = cleanupRule(root, entry.path, previous);
-        if (!rule || (mode !== 'manual' && ['backup', 'user-image'].includes(rule.risk)) || stamp(previous) !== entry.stamp || (mode === 'safe' && !confirmOrphan(root, rule))) return { skipped: '文件已变化或不符合清理条件' };
+        const vector = mode === 'manual' && entry.risk === 'vector' && isVectorIndex(root, entry.path, previous);
+        const archive = mode === 'manual' && entry.risk === 'archived-chat' && archivedChat(root, entry.path, previous);
+        const native = expectedNative && nativeAction(root, entry.path, previous)?.kind === expectedNative;
+        const rule = vector || archive || native ? { risk: entry.risk } : cleanupRule(root, entry.path, previous);
+        if (!rule || (mode !== 'manual' && ['backup', 'user-image'].includes(rule.risk)) || stamp(previous) !== entry.stamp || (['safe', 'linked-cache'].includes(mode) && !confirmOrphan(root, rule, mode === 'linked-cache'))) return { skipped: '文件已变化或不符合清理条件' };
         let target = rulePath.full;
         if (process.platform === 'linux') {
             // Anchor the unlink to the validated parent directory on Linux.
@@ -236,6 +255,16 @@ export function deleteConfirmed(root, entry, mode) {
             const anchored = `/proc/self/fd/${fd}`;
             if (realpathSync(anchored) !== parent.full) return { skipped: '目录已变化' };
             target = path.join(anchored, segments.at(-1));
+        }
+        if (vector) {
+            const index = openSync(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+            try {
+                const header = Buffer.alloc(4096);
+                if (stamp(fstatSync(index, { bigint: true })) !== entry.stamp
+                    || !hasVectorHeader(header.subarray(0, readSync(index, header, 0, header.length, 0)))) {
+                    return { skipped: '向量索引格式或状态已变化' };
+                }
+            } finally { closeSync(index); }
         }
         if (stamp(lstatSync(target, { bigint: true })) !== entry.stamp) return { skipped: '文件已变化' };
         unlinkSync(target);
@@ -378,6 +407,19 @@ export class StorageScan {
             files: this.files, directories: this.directories,
         };
     }
+    async rankActions(roots, signal) {
+        return Promise.all(this.files.map(async item => {
+            signal.throwIfAborted();
+            const root = roots.find(root => root.id === item.root);
+            if (!root) return item;
+            try {
+                const { stat } = await resolveEntry(root, item.path);
+                if (!stat.isFile()) return item;
+                return describe(root, item.path, stat);
+            } catch { return item; }
+        }));
+    }
+
     async close() {
         this.done = true;
         this.pending.length = 0;

@@ -1,17 +1,26 @@
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, lstat, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { access, lstat, open, readFile } from 'node:fs/promises';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import {
     ResourceError, StorageScan, MAX_SELECTION, describe, deleteConfirmed, filesystemStats,
-    isWithin, listFiles, openRoot, resolveEntry, rootToken, visibleName,
+    isWithin, listFiles, openRoot, resolveEntry, rootToken, stamp, visibleName,
 } from './resource-files.js';
 
+import { allowUserConfirmation, nativeAction } from './resource-rules.js';
+import { contentType, directoryPath, openContent, readCard, validateArchive } from './resource-content.js';
+import { assertWorldUnreferenced, compareResources, contentPreview, linkedAvatarCache, relatedChats, worldReferences } from './resource-relations.js';
+
+const keyFor = item => JSON.stringify([item.root, item.path]);
 const PREFIX = '/resources';
 const JOB_IDLE = 15_000;
 const PLAN_EXPIRY = 120_000;
 const MAX_JOBS = 4;
+const PROCESS_START = Math.round(performance.timeOrigin);
+const PROCESS_ID = randomUUID();
 
 const exists = file => access(file).then(() => true, () => false);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -107,7 +116,7 @@ function getRoot(roots, id) {
 }
 
 function allowAction(item, mode) {
-    return item.risk === 'safe' || (mode !== 'safe' && item.risk === 'rebuild') || (mode === 'manual' && ['backup', 'user-image'].includes(item.risk));
+    return item.risk === 'safe' || (mode !== 'safe' && item.risk === 'rebuild') || (mode === 'manual' && ['backup', 'user-image', 'vector', 'native', 'archived-chat'].includes(item.risk));
 }
 
 export function createResourceRoutes(router, {
@@ -115,6 +124,26 @@ export function createResourceRoutes(router, {
 } = {}) {
     const jobs = new Map(), plans = new Map(), writers = new Set();
     let readers = 0;
+    let compatibility;
+    async function supportsRelations() {
+        compatibility ??= readFile(path.join(installRoot, 'package.json'), 'utf8')
+            .then(raw => {
+                const app = JSON.parse(raw);
+                return app.name === 'sillytavern' && ['1.18.0', '1.19.0'].includes(app.version);
+            }).catch(() => false);
+        return compatibility;
+    }
+
+    async function requireRelations() {
+        if (!await supportsRelations()) throw new ResourceError(409, '关联管理需要已核实数据结构的 SillyTavern 1.18.0 或 1.19.0');
+    }
+
+    async function readBounded(operation) {
+        if (readers >= MAX_JOBS) throw new ResourceError(429, '文件读取繁忙，请稍后重试');
+        readers++;
+        try { return await operation(); }
+        finally { readers--; }
+    }
     const dropJob = (id, job) => {
         if (jobs.get(id) !== job) return;
         jobs.delete(id);
@@ -134,9 +163,27 @@ export function createResourceRoutes(router, {
         }
         if (plans.size >= 12) plans.delete(plans.keys().next().value);
         const plan = randomUUID();
-        plans.set(plan, { owner: scope.owner, token: rootToken(roots), entries, mode, expires: Date.now() + PLAN_EXPIRY });
+        plans.set(plan, { owner: scope.owner, token: rootToken(roots), entries, mode, expires: Date.now() + PLAN_EXPIRY, nativeRuns: new Map() });
         return { plan, entries };
     };
+
+    function readPlan(scope, id) {
+        const plan = plans.get(id);
+        if (!plan || plan.owner !== scope.owner || plan.expires <= Date.now() || plan.token !== rootToken(scope.roots)) {
+            throw new ResourceError(409, '清理预览已使用或过期，请重新预览');
+        }
+        return plan;
+    }
+
+    async function checkNative(scope, item) {
+        if (!item?.native) throw new ResourceError(400, '所选文件没有可用的原生删除操作');
+        const root = getRoot(scope.roots, item.root);
+        const { full, stat } = await resolveEntry(root, item.path);
+        if (stamp(stat) !== item.stamp || !nativeAction(root, item.path, stat)) {
+            throw new ResourceError(409, '文件已变化，请重新预览');
+        }
+        return full;
+    }
 
     function route(method, name, handler) {
         router[method](PREFIX + name, async (request, response) => {
@@ -149,10 +196,10 @@ export function createResourceRoutes(router, {
                     throw new ResourceError(403, '资源管理请求无效');
                 }
                 const scope = await scopes(request, { dataRoot: dataRoot(), installRoot, externalRoots, singleUserAdmin });
-                const result = await handler(scope, method === 'get' ? request.query ?? {} : request.body ?? {}, controller.signal);
-                if (!controller.signal.aborted) response.json({ ok: true, ...result });
+                const result = await handler(scope, method === 'get' ? request.query ?? {} : request.body ?? {}, controller.signal, response);
+                if (!controller.signal.aborted && !response.headersSent) response.json({ ok: true, ...result });
             } catch (error) {
-                if (!controller.signal.aborted) {
+                if (!controller.signal.aborted && !response.headersSent) {
                     response.status(error instanceof ResourceError ? error.status : error.code === 'ENOENT' ? 404 : 503)
                         .json({ ok: false, error: error instanceof ResourceError ? error.message : '目录或资源暂不可用' });
                 }
@@ -162,7 +209,59 @@ export function createResourceRoutes(router, {
         });
     }
 
-    route('get', '/access', scope => ({ roots: publicRoots(scope.roots), admin: scope.admin }));
+    route('get', '/access', async scope => ({ roots: publicRoots(scope.roots), admin: scope.admin, relations: await supportsRelations(),
+        collections: Object.fromEntries(['characters', 'worlds'].map(key => [key, directoryPath(scope.roots[0], key)])) }));
+    for (const [name, handler] of [
+        ['content', (root, input, signal) => contentPreview(root, input.path, input.stamp, input, signal)],
+        ['related-chats', (root, input, signal) => relatedChats(root, input.path, input.stamp, input, signal)],
+        ['world-references', (root, input, signal) => worldReferences(root, input.path, input.stamp, { page: input.page }, signal)],
+        ['compare', compareResources],
+    ]) {
+        route('get', '/' + name, async (scope, query, signal) => {
+            await requireRelations();
+            return readBounded(() => handler(getRoot(scope.roots, 'user'), query, signal));
+        });
+    }
+
+    async function sendFile(root, relative, expected, signal, response, image = false) {
+        return readBounded(async () => {
+            const { file, stat } = await openContent(root, relative, expected);
+            try {
+                const length = Number(stat.size);
+                if (image) {
+                    const header = Buffer.alloc(24);
+                    const { bytesRead } = await file.read(header, 0, header.length, 0);
+                    if (bytesRead !== 24 || header.readUInt32BE(0) !== 0x89504e47 || header.toString('ascii', 12, 16) !== 'IHDR') {
+                        throw new ResourceError(422, '头像 PNG 无法识别');
+                    }
+                    if (length > 24 * 1024 * 1024 || header.readUInt32BE(16) * header.readUInt32BE(20) > 16_777_216) {
+                        throw new ResourceError(413, '角色头像超过安全读取上限');
+                    }
+                }
+                const name = encodeURIComponent(path.posix.basename(relative)).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16));
+                response.set({
+                    'Content-Type': image ? 'image/png' : 'application/octet-stream',
+                    'Content-Disposition': image ? 'inline' : `attachment; filename*=UTF-8''${name}`,
+                    'Content-Security-Policy': "default-src 'none'; sandbox",
+                    'Content-Length': String(length),
+                });
+                if (!length) response.end();
+                else await pipeline(file.createReadStream({ end: length - 1, autoClose: false }), response, { signal });
+            } finally { await file.close(); }
+            return {};
+        });
+    }
+
+    for (const name of ['download', 'avatar']) {
+        route('get', '/' + name, async (scope, query, signal, response) => {
+            await requireRelations();
+            const root = getRoot(scope.roots, 'user');
+            const type = contentType(root, query.path), image = name === 'avatar';
+            if (!type || image && type !== 'character' || typeof query.stamp !== 'string' || !query.stamp) throw new ResourceError(403, '此文件不支持下载或预览');
+            return sendFile(root, query.path, query.stamp, signal, response, image);
+        });
+    }
+    route('get', '/runtime', () => ({ boot: PROCESS_ID, startedAt: PROCESS_START, sampledAt: Date.now(), uptime: process.uptime() }));
     route('get', '/system', async scope => {
         if (!scope.admin) throw new ResourceError(403, '需要管理员权限');
         const [system, disks] = await Promise.all([environmentStats(), filesystemStats([...scope.roots, scope.aggregate])]);
@@ -185,7 +284,9 @@ export function createResourceRoutes(router, {
             roots = body.root ? [getRoot(scope.roots, body.root)] : scope.roots.filter(root => root.kind === 'user' || root.kind === 'character-cache');
             if (roots.some(root => !['user', 'character-cache'].includes(root.kind))) throw new ResourceError(403, '此目录不参与清理');
         } else if (body.mode === 'overview') {
-            roots = scope.aggregate ? [...scope.roots, scope.aggregate] : scope.roots;
+            if (Array.isArray(body.roots) && body.roots.length > 0 && body.roots.length <= 8) {
+                roots = [...new Set(body.roots)].map(id => getRoot(scope.roots, id));
+            } else roots = scope.aggregate ? [...scope.roots, scope.aggregate] : scope.roots;
         } else throw new ResourceError(400, '扫描方式无效');
         const id = randomUUID();
         const job = {
@@ -210,6 +311,7 @@ export function createResourceRoutes(router, {
             const progress = await job.scan.step(job.controller.signal);
             if (!progress.done) return { progress };
             const plan = job.cleanup ? savePlan(scope, job.scan.matched, job.cleanup, scope.roots) : {};
+            if (!job.cleanup) progress.files = await job.scan.rankActions(scope.roots, job.controller.signal);
             dropJob(body.id, job);
             return { progress, ...plan };
         } catch (error) {
@@ -231,15 +333,30 @@ export function createResourceRoutes(router, {
         if (!Array.isArray(body.entries) || !body.entries.length || body.entries.length > MAX_SELECTION) throw new ResourceError(400, '所选文件数量无效');
         if (readers >= MAX_JOBS) throw new ResourceError(429, '目录读取繁忙，请稍后重试');
         readers++;
+        const work = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
         try {
             const entries = new Map();
             for (const entry of body.entries) {
-                signal.throwIfAborted();
+                if (work.aborted) throw new ResourceError(408, '删除预览超过时间上限，请缩小本次选择');
                 const root = getRoot(scope.roots, entry?.root);
                 const { stat } = await resolveEntry(root, entry.path);
                 const next = await describe(root, entry.path, stat);
                 if (next.stamp !== entry.stamp || !allowAction(next, 'manual')) throw new ResourceError(409, '所选文件已变化或受保护，请刷新目录');
-                entries.set(JSON.stringify([next.root, next.path]), next);
+                if (next.native && ['character', 'chat', 'group-chat', 'world'].includes(next.native.kind) || next.risk === 'archived-chat') await requireRelations();
+                if (next.native?.kind === 'character') {
+                    await readCard(root, next.path, next.stamp, work);
+                    next.cache = await linkedAvatarCache(root, next);
+                    next.impact = '保留世界书、群组文件和所有未勾选的聊天。';
+                }
+                if (next.native?.kind === 'world') {
+                    await assertWorldUnreferenced(root, next, work);
+                    next.impact = '已核查磁盘上的角色、聊天和设置引用。';
+                }
+                if (next.risk === 'archived-chat') {
+                    await validateArchive(root, next.path, next.stamp, work);
+                    next.impact = '仅删除这个 gzip 存档。保留同名普通聊天以及其余文件。';
+                }
+                entries.set(keyFor(next), next);
             }
             return savePlan(scope, [...entries.values()], 'manual', scope.roots);
         } finally { readers--; }
@@ -250,24 +367,92 @@ export function createResourceRoutes(router, {
         return {};
     });
 
-    route('post', '/delete', async (scope, body, signal) => {
-        const plan = plans.get(body.plan);
-        if (!plan || plan.owner !== scope.owner || plan.expires <= Date.now() || plan.token !== rootToken(scope.roots)) {
-            throw new ResourceError(409, '清理预览已使用或过期，请重新预览');
+    route('get', '/backup', async (scope, query, signal, response) => {
+        const plan = readPlan(scope, query.plan);
+        if (typeof query.item !== 'string' || !/^\d{1,3}$/.test(query.item)) throw new ResourceError(400, '备份项目无效');
+        const item = plan.entries[Number(query.item)];
+        if (!item) throw new ResourceError(400, '备份项目无效');
+        if (item.native) await checkNative(scope, item);
+        const root = getRoot(scope.roots, item.root);
+        if (!item.native && root.kind !== 'user') throw new ResourceError(403, '此文件不支持备份');
+        return sendFile(root, item.path, item.stamp, signal, response);
+    });
+
+    route('post', '/native/prepare', async (scope, body, signal) => {
+        const plan = readPlan(scope, body.plan);
+        if (body.confirmUserData !== true) throw new ResourceError(400, '请再次确认永久删除用户数据');
+        const item = plan.entries.find(entry => keyFor(entry) === body.key);
+        if (!item?.native || plan.nativeRuns.has(body.key)) throw new ResourceError(409, '原生删除项目无效或已执行');
+        const receipt = randomUUID();
+        plan.nativeRuns.set(body.key, { receipt, ready: false });
+        try {
+            await checkNative(scope, item);
+
         }
+        catch (error) { plan.nativeRuns.delete(body.key); throw error; }
+        plan.nativeRuns.set(body.key, { receipt, ready: true });
+        return { receipt, action: item.native };
+    });
+
+    route('post', '/native/execute', async (scope, body, signal) => {
+        const plan = readPlan(scope, body.plan);
+        const state = plan.nativeRuns.get(body.key);
+        const item = plan.entries.find(entry => keyFor(entry) === body.key);
+        if (!state?.ready || state.executed || state.receipt !== body.receipt || !['character', 'world'].includes(item?.native?.kind)) {
+            throw new ResourceError(409, '当前删除操作无效或已执行');
+        }
+        if (writers.size) throw new ResourceError(429, '已有清理任务正在执行');
+        state.executed = true;
+        writers.add(scope.owner);
+        try {
+            const root = getRoot(scope.roots, item.root);
+            await checkNative(scope, item);
+            if (item.native.kind === 'world') await readBounded(() => assertWorldUnreferenced(root, item, signal));
+            signal.throwIfAborted();
+            if (plans.get(body.plan) !== plan) throw new ResourceError(409, '确认已取消，请重新检查');
+            const removed = deleteConfirmed(root, item, 'manual', item.native.kind);
+            if (removed.skipped || removed.failed) throw new ResourceError(409, removed.skipped || removed.failed);
+            state.mutation = removed;
+            if (item.cache && body.confirmLinkedCache === true) state.cache = deleteConfirmed(root, item.cache, 'linked-cache');
+            return {};
+        } finally { writers.delete(scope.owner); }
+    });
+
+    route('post', '/native/result', async (scope, body) => {
+        const plan = readPlan(scope, body.plan);
+        const state = plan.nativeRuns.get(body.key);
+        if (!state?.ready || state.receipt !== body.receipt) throw new ResourceError(409, '原生删除回执无效或已使用');
+        state.ready = false;
+        const item = plan.entries.find(entry => keyFor(entry) === body.key);
+        const root = getRoot(scope.roots, item.root);
+        const scoped = ['world', 'character'].includes(item.native.kind);
+        const removed = scoped ? Boolean(state.mutation)
+            : await resolveEntry(root, item.path).then(() => false, error => error.code === 'ENOENT');
+        return { removed, size: removed ? item.size : 0, allocated: removed ? item.allocated : 0, cache: state.cache };
+    });
+
+    route('post', '/delete', async (scope, body, signal) => {
+        const plan = readPlan(scope, body.plan);
         if (writers.size) throw new ResourceError(429, '已有清理任务正在执行');
         if (!Array.isArray(body.entries) || !body.entries.length || body.entries.length > MAX_SELECTION) throw new ResourceError(400, '请选择要清理的项目');
         const requested = new Set(body.entries);
         const entries = plan.entries.filter(item => requested.has(JSON.stringify([item.root, item.path])));
-        if (entries.length !== requested.size || entries.some(item => !allowAction(item, plan.mode))) throw new ResourceError(400, '清理项目与预览不一致');
-        if (entries.some(item => ['backup', 'user-image'].includes(item.risk)) && body.confirmUserData !== true) throw new ResourceError(400, '请单独确认删除用户数据');
-        plans.delete(body.plan);
+        if (entries.length !== requested.size || entries.some(item => item.native || !allowAction(item, plan.mode))) throw new ResourceError(400, '清理项目与预览不一致');
+        if (entries.some(allowUserConfirmation) && body.confirmUserData !== true) throw new ResourceError(400, '请单独确认删除用户数据');
+        if (entries.some(item => item.risk === 'vector') && body.confirmVectors !== true) throw new ResourceError(400, '请单独确认向量索引清理及重建影响');
+        if ([...plan.nativeRuns.values()].some(run => run.ready)) throw new ResourceError(409, '原生删除正在等待回执');
+        if (body.keepForNative === true && plan.entries.some(item => item.native?.kind === 'character')) {
+            // A combined confirmation can retain the native card action, but
+            // direct entries are single-use even when processing is interrupted.
+            plan.entries = plan.entries.filter(item => !requested.has(keyFor(item)));
+        } else plans.delete(body.plan);
         writers.add(scope.owner);
         const results = { success: 0, failed: 0, skipped: 0, size: 0, allocated: 0, issues: [] };
         try {
             for (const item of entries) {
                 if (signal.aborted) break;
-                const result = deleteConfirmed(getRoot(scope.roots, item.root), item, plan.mode);
+                const root = getRoot(scope.roots, item.root);
+                const result = deleteConfirmed(root, item, plan.mode);
                 if (result.skipped || result.failed) {
                     results[result.skipped ? 'skipped' : 'failed']++;
                     results.issues.push({ root: item.root, path: item.path, reason: result.skipped || result.failed });

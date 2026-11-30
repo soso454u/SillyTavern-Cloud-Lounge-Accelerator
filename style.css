@@ -1317,7 +1317,7 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     margin: 0 !important;
     transform: none !important;
     cursor: grab;
-    touch-action: none;
+    touch-action: pan-y;
 }
 #completion_prompt_manager #completion_prompt_manager_list .cla-preset-folder-drag-handle > .cla-preset-folder-arrow {
     display: inline-block !important;

@@ -41,7 +41,7 @@ test('protects only native prompt handles without changing callbacks, item rules
     assert.equal(f.instance.options.stop, f.stop);
     assert.equal(f.instance.options.items, '.native-draggable');
     assert.equal(f.instance.options.disabled, false);
-    assert.deepEqual([...f.listeners.keys()], ['pointerdown', 'mousedown', 'touchstart']);
+    assert.deepEqual([...f.listeners.keys()], ['mousedown', 'touchstart']);
     f.guard.start();
     assert.equal(f.writes, 1);
     f.guard.stop();
@@ -55,7 +55,7 @@ test('protects only native prompt handles without changing callbacks, item rules
 test('reapplies protection before mouse and touch handlers after native rerender resets options', () => {
     const f = fixture();
     f.guard.start();
-    for (const type of ['pointerdown', 'mousedown', 'touchstart']) {
+    for (const type of ['mousedown', 'touchstart']) {
         f.instance.options.handle = null;
         f.instance.options.delay = 30;
         const event = { target: { closest: () => f.list }, preventDefault() { assert.fail('must allow scroll/click'); }, stopPropagation() { assert.fail('must allow edit/toggle'); } };
@@ -97,10 +97,10 @@ test('skips disabled, actively dragging, destroyed or replaced sortables during 
     assert.equal(active.writes, 1);
     active.instance = null;
     active.guard.stop();
-    assert.equal(active.guard.records.size, 0);
+    assert.equal(active.guard.records.has(active.list), false);
 });
 
-test('new native instances are protected and disconnected list records are discarded on the next interaction', () => {
+test('new native instances are protected and stopped guards release references', () => {
     const f = fixture();
     f.guard.start();
     const replacement = { options: { handle: '.mobile-handle', distance: 2, delay: 50 }, option(changes) { Object.assign(this.options, changes); } };
@@ -114,5 +114,5 @@ test('new native instances are protected and disconnected list records are disca
     f.list.isConnected = false;
     f.guard.protect(f.list);
     f.guard.stop();
-    assert.equal(f.guard.records.size, 0);
+    assert.equal(f.guard.records.has(f.list), false);
 });

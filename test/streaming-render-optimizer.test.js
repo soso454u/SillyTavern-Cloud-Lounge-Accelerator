@@ -30,7 +30,7 @@ function fixture(t, { touch = true, cost = 0, renderNodes = null, trackFrames = 
         let index = 0;
         return { nextNode: () => renderNodes[index++] || null };
     };
-    const eventTypes = { STREAM_TOKEN_RECEIVED: 'token', GENERATION_ENDED: 'end', GENERATION_STOPPED: 'stop', CHAT_CHANGED: 'chat' };
+    const eventTypes = { STREAM_TOKEN_RECEIVED: 'token', GENERATION_STARTED: 'begin', GENERATION_ENDED: 'end', GENERATION_STOPPED: 'stop', CHAT_CHANGED: 'chat' };
     const eventSource = {
         on(name, fn) { callbacks.set(name, fn); },
         removeListener(name, fn) { if (callbacks.get(name) === fn) callbacks.delete(name); },
@@ -145,6 +145,7 @@ test('complexity follows the rendered message and clears when a lighter message 
     nodes.push({ nodeType: 3, length: 70000 });
     await f.token('heavy again', 450);
     f.emit('chat');
+    f.emit('begin');
     nodes.splice(0);
     await f.token('another chat', 451);
     await f.token('normal interval again', 551);
@@ -384,6 +385,19 @@ test('stop, end and chat switch restore native ownership without delayed DOM wor
     f.optimizer.stop();
     assert.equal(f.inputs.size, 0);
     assert.equal(f.callbacks.size, 0);
+});
+
+test('late tokens after stop cannot reacquire the retired processor', async t => {
+    const f = fixture(t, { trackFrames: true });
+    await f.token('preview', 0);
+    f.emit('stop');
+    f.emit('token');
+    assert.equal(f.optimizer.current, null);
+    assert.equal(f.inputs.size, 0);
+    assert.equal(f.frames.size, 0);
+    f.emit('begin');
+    await f.token('new generation', 20);
+    assert.ok(f.optimizer.current);
 });
 
 test('replaced processors restore the previous one and start with a fresh preview', async t => {

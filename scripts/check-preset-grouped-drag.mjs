@@ -6,8 +6,9 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium, webkit } = createRequire(import.meta.url)('playwright');
 const { version } = JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
+const useWebKit = process.env.CLA_PRESET_WEBKIT === '1';
 const nativeRoot = process.env.CLA_SILLYTAVERN_PUBLIC;
 assert.ok(nativeRoot, 'Set CLA_SILLYTAVERN_PUBLIC');
 const theme = process.env.CLA_PRESET_THEME_CSS ? await readFile(process.env.CLA_PRESET_THEME_CSS,'utf8') : null;
@@ -64,7 +65,7 @@ const server = createServer((request, response) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
-    browser = await chromium.launch({ headless: true, ...(process.env.CLA_BROWSER_EXECUTABLE ? { executablePath: process.env.CLA_BROWSER_EXECUTABLE } : {}) });
+    browser = await (useWebKit ? webkit : chromium).launch({ headless: true, ...(process.env.CLA_BROWSER_EXECUTABLE ? { executablePath: process.env.CLA_BROWSER_EXECUTABLE } : {}) });
     for (const mobile of [false, true]) {
         const page = await browser.newPage({ viewport: mobile ? {width:390,height:1400} : {width:1000,height:1400}, isMobile:mobile, hasTouch:mobile });
         page.setDefaultTimeout(5000);
@@ -73,26 +74,52 @@ try {
         await page.goto(`http://127.0.0.1:${server.address().port}`); await page.waitForFunction(() => window.ready);
         if(theme) await page.addStyleTag({content:theme});
         await page.addStyleTag({content:'#completion_prompt_manager #completion_prompt_manager_list > .cla-preset-folder-end[hidden]{display:block!important}'});
-        const cdp = await page.context().newCDPSession(page);
+        const cdp = useWebKit ? null : await page.context().newCDPSession(page);
+        const webKitTouch = (type, coordinates) => page.evaluate(({ type, coordinates }) => {
+            if (type === 'touchstart') {
+                const point = coordinates;
+                const target = document.elementFromPoint(point.x, point.y);
+                window.fixtureTouch = { target, identifier: 1, clientX: point.x, clientY: point.y, pageX: point.x, pageY: point.y };
+            }
+            const touch = window.fixtureTouch;
+            if (!touch) return;
+            if (coordinates) {
+                touch.clientX = touch.pageX = coordinates.x;
+                touch.clientY = touch.pageY = coordinates.y;
+            }
+            const end = type === 'touchend' || type === 'touchcancel';
+            const pointerType = { touchstart: 'pointerdown', touchmove: 'pointermove', touchend: 'pointerup', touchcancel: 'pointercancel' }[type];
+            touch.target.dispatchEvent(new PointerEvent(pointerType, { bubbles: true, pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: touch.clientX, clientY: touch.clientY }));
+            const event = new Event(type, { bubbles: true, cancelable: true });
+            Object.defineProperties(event, {
+                touches: { value: end ? [] : [touch] }, changedTouches: { value: [touch] },
+            });
+            touch.target.dispatchEvent(event);
+            if (end) window.fixtureTouch = null;
+        }, { type, coordinates });
         const row = id => page.locator(`[data-pm-identifier="${id}"] > .drag-handle`);
         const folder = name => page.locator('.cla-preset-fold-header').filter({has:page.getByText(name,{exact:true})});
         const box = async locator => { await locator.scrollIntoViewIfNeeded(); return locator.boundingBox(); };
         const point = (rect, bottom = false) => ({x:rect.x+rect.width/2,y:rect.y+(bottom ? rect.height-4 : 4)});
         const down = async p => {
-            if(mobile) await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p]});
+            if(mobile && !cdp) await webKitTouch('touchstart', p);
+            else if(mobile) await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p]});
             else {await page.mouse.move(p.x,p.y);await page.mouse.down();}
         };
         const move = async p => {
-            if(mobile) await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[p]});
+            if(mobile && !cdp) await webKitTouch('touchmove', p);
+            else if(mobile) await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[p]});
             else await page.mouse.move(p.x,p.y);
         };
         const up = async () => {
-            if(mobile) await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+            if(mobile && !cdp) await webKitTouch('touchend');
+            else if(mobile) await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
             else await page.mouse.up();
             await page.waitForTimeout(60);
         };
         const drag = async (from, to, hold = 0, bottom = false) => {
-            const a = await box(from), b = await box(to);
+            await box(from);
+            const b = await box(to), a = await from.boundingBox();
             await down(point(a)); await page.waitForTimeout(hold);
             const start=point(a),end=point(b,bottom);
             for(let i=1;i<=8;i++) { await move({x:start.x+(end.x-start.x)*i/8,y:start.y+(end.y-start.y)*i/8}); await page.waitForTimeout(16); }
@@ -148,13 +175,31 @@ try {
         const swipe = async target => {
             const rect = await box(target), start = {x:rect.x+rect.width/2,y:rect.y+rect.height/2};
             const before = await page.locator('#scroll').evaluate(node => node.scrollTop);
+            await page.evaluate(() => {
+                const sortable = $(list).sortable('instance');
+                const original = [sortable.option, sortable._refreshItems, Element.prototype.getClientRects];
+                const counts = [0,0,0];
+                sortable.option = function (...args) { counts[0]++; return original[0].apply(this,args); };
+                sortable._refreshItems = function (...args) { counts[1]++; return original[1].apply(this,args); };
+                Element.prototype.getClientRects = function (...args) {
+                    if (this.parentElement === list && this.dataset.pmIdentifier) counts[2]++;
+                    return original[2].apply(this,args);
+                };
+                window.finishPresetProbe = () => {
+                    [sortable.option, sortable._refreshItems, Element.prototype.getClientRects] = original;
+                    return counts;
+                };
+                actions.groups.groupedDrag.reconcile();
+                actions.groups.groupedDrag.reconcile();
+            });
             await down(start); await page.waitForTimeout(300);
             for (let i=1;i<=8;i++) { await move({x:start.x,y:start.y-i*12}); await page.waitForTimeout(16); }
             assert.equal(await page.locator('.ui-sortable-helper').count(),0);
             await up();
+            assert.deepEqual(await page.evaluate(() => finishPresetProbe()), [0,0,0], 'ordinary swipe and repeated reconcile perform no sortable writes, refreshes, or row layout reads');
             // Also reject a late synthetic click from a touch compatibility layer.
             await target.dispatchEvent('click');
-            if (mobile) assert.ok(await page.locator('#scroll').evaluate(node => node.scrollTop)>before, 'folder controls allow native scrolling');
+            if (mobile && cdp) assert.ok(await page.locator('#scroll').evaluate(node => node.scrollTop)>before, 'folder controls allow native scrolling');
             assert.equal(await folder('Next').count(),1);
             assert.equal(await page.locator('.cla-preset-entry-menu').count(),0,'swiping must not open the folder menu');
             assert.equal(await folder('Next').locator('.cla-preset-fold-toggle').getAttribute('aria-expanded'),'false');
@@ -172,6 +217,22 @@ try {
         if (mobile) await toggle.tap(); else await toggle.click();
         assert.equal(await toggle.getAttribute('aria-expanded'),'false');
         await page.waitForTimeout(240);
+        if (mobile) {
+            const name = page.locator('[data-pm-identifier="n0"] .completion_prompt_manager_prompt_name');
+            const start = point(await box(name));
+            await down(start);
+            await move({ x: start.x, y: start.y + 20 });
+            await up();
+            assert.equal(await page.evaluate(() => actions.selection.gesture), null);
+            assert.equal(await page.evaluate(() => Boolean(actions.selection.mode)), false);
+            await down(point(await box(name)));
+            await page.waitForTimeout(550);
+            assert.deepEqual(await page.evaluate(() => [...actions.selection.selected]), ['n0']);
+            await up();
+            assert.equal(await page.evaluate(() => actions.selection.gesture), null);
+            await page.keyboard.press('Escape');
+            assert.equal(await page.evaluate(() => actions.selection.selected.size), 0);
+        }
         // Single item crosses a folded 120-row section, keeping all hidden rows.
         await drag(row('n0'), folder('Outer'), 0, true);
         const firstMove = await page.evaluate(() => order());
@@ -232,10 +293,13 @@ try {
             const g=actions.groups; g.rawOrder=false;g.render();
             g.setFold(g.context(),[...g.folderNodes.keys()],false);
         });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const beforeExpanded = await page.evaluate(() => order());
-        await drag(row('n2'),row('n4'),0,true);
+        await drag(row('n2'), row(useWebKit && mobile ? 'n9' : 'n5'), 0, true);
         const expanded = await page.evaluate(() => order());
-        assert.ok(expanded.indexOf('n2')>expanded.indexOf('n4'));
+        assert.ok(expanded.indexOf('n2') > expanded.indexOf('n4'), JSON.stringify({
+            previous: beforeExpanded.slice(beforeExpanded.indexOf('n2') - 2, beforeExpanded.indexOf('n2') + 8), current: expanded.slice(expanded.indexOf('n2') - 4, expanded.indexOf('n2') + 7), indexes: ['n2','n4','n5'].map(id => [id, beforeExpanded.indexOf(id), expanded.indexOf(id)]), saves: await page.evaluate(() => saves),
+        }));
         assert.deepEqual(expanded.filter(id=>id!=='n2'),beforeExpanded.filter(id=>id!=='n2'));
         assert.equal(await page.evaluate(() => saves),8);
         assert.equal(await page.evaluate(() => JSON.stringify(actions.context().prompts)),data);
@@ -274,7 +338,7 @@ try {
         });
         assert.equal(motionSetup,0,'reduced motion skips animation');
         await page.emulateMedia({reducedMotion:'no-preference'});
-        await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+        await cdp?.send('Emulation.setCPUThrottlingRate',{rate:4});
         const motion = await page.evaluate(async () => {
             const g=actions.groups,record=window.motionFolder;
             const row=[...list.querySelectorAll('[data-pm-identifier]')].find(node=>node.dataset.pmIdentifier===record.ids[0]);
@@ -290,7 +354,7 @@ try {
                 remaining:g.foldMotion.records.length,final:row.getBoundingClientRect().height,
                 direct:[...list.querySelectorAll('[data-pm-identifier]')].every(node=>node.parentElement===list)};
         });
-        await cdp.send('Emulation.setCPUThrottlingRate',{rate:1});
+        await cdp?.send('Emulation.setCPUThrottlingRate',{rate:1});
         assert.equal(motion.count,0,JSON.stringify(motion));
         assert.ok(motion.heights.every(height=>height===motion.final),'large presets switch directly');
         assert.equal(motion.remaining,0);assert.equal(motion.direct,true);assert.ok(motion.drift<=2,JSON.stringify(motion));

@@ -1,0 +1,12 @@
+diff --git a/public/script.js b/public/script.js
+--- a/public/script.js
++++ b/public/script.js
+@@ -7927,5 +7927,8 @@ export async function getSettings(initLoaderHandle = null) {
+     const data = await response.json();
+     if (data.result != 'file not find' && data.settings) {
+         settings = JSON.parse(data.settings);
++        // Subsequent initialization uses the parsed settings. Release the
++        // serialized copy before waiting for extension and preset loaders.
++        delete data.settings;
+         if (settings.username !== undefined && settings.username !== '') {
+             name1 = settings.username;

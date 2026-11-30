@@ -2,13 +2,41 @@ import { classifyStartupRequest } from '../client-core.js';
 import { StartupDiagnostics } from './startup-diagnostics.js';
 
 const FETCH_TTL_MS = 20000;
-const LOG_PREFIX = '[Cloud Lounge Accelerator]';
 
 function cloneResponse(response) {
     try {
         return response.clone();
     } catch {
         return response;
+    }
+}
+
+async function snapshotRecent(response, signal) {
+    if (!response.body || signal.aborted) return null;
+    let reader;
+    try { reader = response.clone().body.getReader(); } catch { return null; }
+    const bytes = new Uint8Array(512 * 1024);
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    let expired = false;
+    const timer = setTimeout(() => { expired = true; cancel(); }, 1500);
+    signal.addEventListener('abort', cancel, { once: true });
+    let length = 0;
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) return signal.aborted || expired ? null : {
+                bytes: bytes.slice(0, length), status: response.status, statusText: response.statusText, headers: response.headers,
+            };
+            if (length + value.length > bytes.length) return null;
+            bytes.set(value, length);
+            length += value.length;
+        }
+    } catch { return null; }
+    finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', cancel);
+        cancel();
+        reader.releaseLock();
     }
 }
 
@@ -168,6 +196,8 @@ export class StartupOptimizer {
                         this.entries.clear();
                         this.recentGeneration += 1;
                         this.recentSnapshots.clear();
+                        this.recentRefreshController?.abort();
+                        this.recentRefreshController = null;
                         this.recentPending.clear();
                     }
                     return response;
@@ -188,6 +218,7 @@ export class StartupOptimizer {
         const now = performance.now();
         const existing = this.entries.get(key);
         if (existing?.expiresAt > now) return cloneResponse(await existing.promise);
+        if (this.entries.size >= 8) return nativeFetch(input, init, initiator);
         const promise = nativeFetch(input, init, initiator);
         this.entries.set(key, { promise, expiresAt: now + FETCH_TTL_MS });
         const forget = () => {
@@ -211,42 +242,32 @@ export class StartupOptimizer {
     async fetchRecentChats(nativeFetch, input, init, descriptor) {
         const key = fingerprint(descriptor);
         const cached = this.recentSnapshots.get(key);
-        if (cached) {
-            this.refreshRecentChats(nativeFetch, input, init, key);
-            return cloneResponse(cached);
-        }
-
         let pending = this.recentPending.get(key);
-        if (!pending) {
+        const first = !pending;
+        if (first && this.recentPending.size < 3) {
             const generation = this.recentGeneration;
-            pending = nativeFetch(input, init).then(response => {
-                if (response.ok && this.started && generation === this.recentGeneration) {
-                    this.recentSnapshots.set(key, cloneResponse(response));
+            this.recentRefreshController ??= new AbortController();
+            const signal = this.recentRefreshController.signal;
+            pending = nativeFetch(input, { ...init, signal }).then(async response => {
+                const snapshot = generation === this.recentGeneration && response.ok ? await snapshotRecent(response, signal) : null;
+                if (snapshot && this.started && generation === this.recentGeneration) {
+                    this.recentSnapshots.delete(key);
+                    this.recentSnapshots.set(key, snapshot);
+                    if (this.recentSnapshots.size > 4) this.recentSnapshots.delete(this.recentSnapshots.keys().next().value);
                 }
-                return response;
+                if (cached || snapshot) void response.body?.cancel().catch(() => {});
+                return { response, snapshot };
+            }).catch(error => {
+                if (!cached) throw error;
             }).finally(() => {
                 if (this.recentPending.get(key) === pending) this.recentPending.delete(key);
             });
             this.recentPending.set(key, pending);
         }
-        return cloneResponse(await pending);
-    }
-
-    refreshRecentChats(nativeFetch, input, init, key) {
-        if (this.recentPending.has(key)) return;
-        const generation = this.recentGeneration;
-        this.recentRefreshController ??= new AbortController();
-        const { signal } = this.recentRefreshController;
-        const pending = nativeFetch(input, { ...init, signal }).then(response => {
-            if (response.ok && this.started && generation === this.recentGeneration) {
-                this.recentSnapshots.set(key, cloneResponse(response));
-            }
-        }).catch(error => {
-            if (!signal.aborted) console.debug(LOG_PREFIX, '最近聊天后台刷新失败，继续使用本次会话缓存', error);
-        }).finally(() => {
-            if (this.recentPending.get(key) === pending) this.recentPending.delete(key);
-        });
-        this.recentPending.set(key, pending);
+        if (cached) return new Response(cached.bytes, cached);
+        if (!pending) return nativeFetch(input, init);
+        const { response, snapshot } = await pending;
+        return snapshot ? new Response(snapshot.bytes, snapshot) : first ? response : nativeFetch(input, init);
     }
 
     stop() {
@@ -267,6 +288,10 @@ export class StartupOptimizer {
         this.fetchWrapper = null;
         this.nativeFetch = null;
         this.startupFeatures = true;
+    }
+
+    getLifecycleDiagnostics() {
+        return { reusable: this.entries.size, recent: this.recentSnapshots.size, pending: this.recentPending.size };
     }
 
     getDiagnosticSummary() {

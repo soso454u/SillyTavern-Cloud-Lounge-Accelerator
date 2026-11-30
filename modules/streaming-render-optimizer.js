@@ -45,8 +45,12 @@ export class StreamingRenderOptimizer {
             }
         };
         this.onVisibilityChange = () => this.cancelPendingFrame(this.current);
-        this.onEnd = () => this.detach();
-        this.onChatChange = () => this.detach();
+        this.onBegin = () => { this.retiredProcessor = null; };
+        this.onEnd = () => {
+            const processor = this.current?.processor;
+            if (processor) this.retiredProcessor = new WeakRef(processor);
+            this.detach();
+        };
         this.onPointerInput = () => {
             if (this.current) this.interactingUntil = this.now() + 180;
         };
@@ -98,9 +102,10 @@ export class StreamingRenderOptimizer {
         this.report.profile = profile;
         for (const [name, handler] of [
             [this.eventTypes.STREAM_TOKEN_RECEIVED, this.onToken],
+            [this.eventTypes.GENERATION_STARTED, this.onBegin],
             [this.eventTypes.GENERATION_ENDED, this.onEnd],
             [this.eventTypes.GENERATION_STOPPED, this.onEnd],
-            [this.eventTypes.CHAT_CHANGED, this.onChatChange],
+            [this.eventTypes.CHAT_CHANGED, this.onEnd],
         ]) {
             if (!name) continue;
             this.eventSource?.on(name, handler);
@@ -122,7 +127,7 @@ export class StreamingRenderOptimizer {
     attach() {
         if (!this.started) return;
         const processor = this.getStreamingProcessor();
-        if (processor === this.current?.processor) return;
+        if (processor === this.current?.processor || processor && processor === this.retiredProcessor?.deref()) return;
         this.detach();
         // Unknown/native-incompatible implementations retain their own path.
         if (!processor || processor.type === 'impersonate'
@@ -133,7 +138,7 @@ export class StreamingRenderOptimizer {
         if (!ownDescriptor && !Object.isExtensible(processor)) return;
         const state = {
             processor, ownDescriptor, original: processor.onProgressStreaming,
-            nextAt: -Infinity, messageId: null,
+            nextAt: -Infinity, messageId: null, previewPending: false, epoch: 0,
             frameId: null, frameStartedAt: 0, awaitingFrame: false,
         };
         const optimizer = this;
@@ -144,15 +149,26 @@ export class StreamingRenderOptimizer {
                 && this === processor && !isFinal && Number.isInteger(messageId)
                 && messageId >= 0 && typeof text === 'string';
             const pendingFrame = state.awaitingFrame && !optimizer.document?.hidden;
-            if (preview && ((messageId === state.messageId && (now < state.nextAt || pendingFrame)) || now < optimizer.interactingUntil)) {
+            if (preview && (state.previewPending || (messageId === state.messageId && (now < state.nextAt || pendingFrame)) || now < optimizer.interactingUntil)) {
                 optimizer.report.skippedPreviews += 1;
                 if (messageId === state.messageId && pendingFrame) optimizer.report.frameCoalescedPreviews = (optimizer.report.frameCoalescedPreviews || 0) + 1;
                 return;
             }
             // Do not retain skipped text/DOM or schedule a delayed replay that
             // could overwrite a final render, tool call, stop or new chat.
-            const result = await state.original.apply(this, args);
-            if (preview && optimizer.current === state) {
+            if (isFinal) {
+                state.epoch++;
+                state.previewPending = false;
+                state.nextAt = -Infinity;
+                state.messageId = null;
+                optimizer.cancelPendingFrame(state);
+            }
+            const epoch = state.epoch;
+            if (preview) state.previewPending = true;
+            let result;
+            try { result = await state.original.apply(this, args); }
+            finally { if (preview && epoch === state.epoch) state.previewPending = false; }
+            if (preview && epoch === state.epoch && optimizer.current === state) {
                 state.messageId = messageId;
                 // Formatting time alone excludes subsequent browser layout and
                 // helper iframe work. Size the recovery from actual output too,
@@ -169,7 +185,7 @@ export class StreamingRenderOptimizer {
                 const finishedAt = optimizer.now();
                 const cost = Math.max(0, finishedAt - now);
                 const interval = finishedAt < optimizer.scrollingUntil ? SCROLL_INTERVAL_MS : optimizer.interval;
-                const recovery = Math.max(interval, complexityInterval, Math.min(1000, cost * 2));
+                const recovery = Math.max(interval, complexityInterval, Math.min(cost >= 1000 ? 4000 : 1000, cost * 2));
                 // Recovery starts AFTER native formatting finishes. A costly
                 // pass must never consume its own idle interval and immediately
                 // start another pass (the old start-time deadline did that).
@@ -186,10 +202,6 @@ export class StreamingRenderOptimizer {
                 optimizer.report.lastPreviewMs = Math.round(cost);
                 optimizer.report.maxPreviewMs = Math.max(optimizer.report.maxPreviewMs, Math.round(cost));
                 optimizer.report.maxRecoveryMs = Math.max(optimizer.report.maxRecoveryMs, Math.round(recovery));
-            } else if (isFinal) {
-                state.nextAt = -Infinity;
-                state.messageId = null;
-                state.awaitingFrame = false;
             }
             return result;
         };
@@ -232,6 +244,7 @@ export class StreamingRenderOptimizer {
             attached: Boolean(state),
             framePending: Boolean(state && state.frameId !== null),
             awaitingFrame: Boolean(state?.awaitingFrame),
+            previewPending: Boolean(state?.previewPending),
             touchActive: Boolean(this.touch),
             eventHandlers: this.handlers.length,
         };
@@ -251,7 +264,7 @@ export class StreamingRenderOptimizer {
             // Includes browser work that happens after the awaited formatter:
             // layout, theme effects and extension work on ordinary cards too.
             if (renderedPreview && delay > SLOW_FRAME_MS && state.messageId !== null) {
-                const recovery = Math.min(1000, delay * 2);
+                const recovery = Math.min(delay >= 1000 ? 3000 : 1000, delay * 2);
                 state.nextAt = Math.max(state.nextAt, now + recovery);
                 this.report.maxRecoveryMs = Math.max(this.report.maxRecoveryMs, Math.round(recovery));
             }
@@ -267,6 +280,7 @@ export class StreamingRenderOptimizer {
 
     stop() {
         this.started = false;
+        this.retiredProcessor = null;
         this.detach();
         for (const [name, handler] of this.handlers) this.eventSource?.removeListener(name, handler);
         this.handlers = [];

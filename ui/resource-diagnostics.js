@@ -8,6 +8,7 @@ const count = (value, capped) => value == null ? UNAVAILABLE : (capped ? '≥ ' 
 function samplePage(options) {
     const snapshot = collectMemoryDiagnostics({ chat: options.chat });
     snapshot.chat.rendered = document.querySelectorAll('#chat .mes[mesid]').length;
+    snapshot.lifecycle = options.getLifecycleDiagnostics?.() ?? null;
     return snapshot;
 }
 
@@ -88,9 +89,53 @@ function showTrend(target, report, samples) {
     }
 }
 
+const RUN_KEY = 'cla-runtime-sample';
+
+function previousRun() {
+    try { return JSON.parse(sessionStorage.getItem(RUN_KEY)); } catch { return null; }
+}
+
+async function sampleRun(client, signal) {
+    const previous = previousRun();
+    const page = Math.round(performance.timeOrigin);
+    const navigation = performance.getEntriesByType?.('navigation')?.[0]?.type ?? null;
+    let server, network = 'reachable';
+    try { server = await client.request('/runtime', { signal }); }
+    catch (error) {
+        signal.throwIfAborted();
+        network = error.status ? 'endpoint-unavailable' : navigator.onLine === false ? 'offline' : 'no-response';
+    }
+    let settingsRetries = null;
+    try {
+        const value = Number(sessionStorage.getItem('reloads') || 0);
+        if (Number.isInteger(value) && value >= 0 && value <= 5) settingsRetries = value;
+    } catch { /* Session storage may be disabled. */ }
+    const current = { page, navigation, settingsRetries, sampledAt: Date.now(), server: server?.boot ?? null, serverStartedAt: server?.startedAt ?? null };
+    try { sessionStorage.setItem(RUN_KEY, JSON.stringify({ ...current, server: current.server ?? previous?.server ?? null })); } catch { /* Private storage may be disabled. */ }
+    return {
+        ...current, network,
+        pageChanged: previous?.page == null ? null : previous.page !== page,
+        serverChanged: previous?.server && current.server ? previous.server !== current.server : null,
+    };
+}
+
+function showRun(target, run) {
+    const changed = value => value == null ? '缺少可对照采样' : value ? '标识已变化' : '标识相同';
+    target.replaceChildren(pairs([
+        ['页面会话', changed(run.pageChanged)],
+        ['浏览器导航类型', ({ reload: '重载', navigate: '导航', back_forward: '前进或后退' })[run.navigation] ?? UNAVAILABLE],
+        ['原生设置加载重试计数', run.settingsRetries ?? UNAVAILABLE],
+        ['服务端进程', changed(run.serverChanged)],
+        ['服务端启动时间', run.serverStartedAt == null ? UNAVAILABLE : new Date(run.serverStartedAt).toLocaleString()],
+        ['本次接口连通性', ({ reachable: '已响应', offline: '浏览器报告离线', 'no-response': '未收到响应', 'endpoint-unavailable': '接口不可用' })[run.network]],
+    ]), element('p', '异常退出、OOM 或进程管理器重启需要核对浏览器、系统或服务端日志。', 'cla-resource-note'));
+}
+
 export function mountResourceDiagnostics(target, options, reportStatus, onRecord) {
-    const { performanceDiagnostics, isBusy, getChatId } = options;
+    const { performanceDiagnostics, isBusy, getChatId, resourceClient } = options;
     const memory = element('div'), trend = element('div'), controls = element('div', null, 'cla-resource-toolbar');
+    const runView = element('div');
+    let run, runController;
     let snapshot, report, samples = [], timer, owned = false, disposed = false, chatId, epoch = 0;
     const recordSample = () => {
         if (isBusy()) return;
@@ -98,7 +143,7 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
         if (nextId !== chatId) { epoch++; chatId = nextId; }
         const current = samplePage(options);
         if (!current.dom) return;
-        samples.push({ at: Date.now(), epoch, elements: current.dom.elements, frames: current.dom.iframes, capped: current.dom.capped, heap: current.heap.usedBytes });
+        samples.push({ at: Date.now(), epoch, elements: current.dom.elements, frames: current.dom.iframes, capped: current.dom.capped, heap: current.heap.usedBytes, lifecycle: current.lifecycle });
         if (samples.length > 8) samples.shift();
     };
     const detect = button('立即检测', () => {
@@ -132,17 +177,38 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
         reportStatus('正在记录 30 秒性能数据…');
         onRecord();
     });
+    const checkRun = button('核对页面与服务端会话', async () => {
+        runController?.abort();
+        const controller = runController = new AbortController();
+        const timeout = setTimeout(() => controller.abort('timeout'), 5000);
+        checkRun.disabled = true;
+        try {
+            run = await sampleRun(resourceClient, controller.signal);
+            if (!disposed) showRun(runView, run);
+        } catch (error) {
+            if (!disposed && controller.signal.reason === 'timeout') reportStatus('服务端诊断在 5 秒内未响应。');
+            else if (!controller.signal.aborted && !disposed) reportStatus(error.message);
+        } finally {
+            clearTimeout(timeout);
+            if (!disposed && runController === controller) {
+                runController = null;
+                checkRun.disabled = false;
+            }
+        }
+    });
     const copy = button('复制诊断', async () => {
         try {
-            if (!snapshot && !report) { reportStatus('请先检测或完成一次记录。'); return; }
-            await copyDiagnosticText(JSON.stringify({ memory: snapshot ?? null, performance: report ?? null, documentSamples: samples }, null, 2));
+            if (!snapshot && !report && !run) { reportStatus('请先检测或完成一次记录。'); return; }
+            await copyDiagnosticText(JSON.stringify({ memory: snapshot ?? null, performance: report ?? null, runtime: run ?? null, documentSamples: samples }, null, 2));
             if (!disposed) reportStatus('诊断已复制');
         } catch (error) { if (!disposed) reportStatus(error.message); }
     });
-    controls.append(detect, start, end, copy);
-    target.append(controls, memory, trend);
+    controls.append(detect, start, end, checkRun, copy);
+    target.append(controls, memory, trend, runView);
     return () => {
         disposed = true;
+        runController?.abort();
+        runController = run = null;
         clearInterval(timer);
         if (owned) performanceDiagnostics.stop();
         snapshot = report = chatId = null;

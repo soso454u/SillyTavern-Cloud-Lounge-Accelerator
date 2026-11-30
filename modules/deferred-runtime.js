@@ -71,8 +71,13 @@ export function createDeferredRuntime({
         getResourceOptions() {
             return {
                 chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
-                cacheController: this.cacheController, performanceDiagnostics,
-                isBusy: () => document.hidden || isGenerating() || regexRefresh.refreshing || chatScrollActivity.active,
+                cacheController: this.cacheController, performanceDiagnostics, scriptApi,
+                getLifecycleDiagnostics: () => ({
+                    ...getLifecycleDiagnostics(),
+                    startup: this.startupOptimizer?.getLifecycleDiagnostics(),
+                    preset: miniFeatures.modules.presetEntryActions?.getLifecycleDiagnostics(),
+                }),
+                isBusy: () => document.hidden || isGenerating() || scriptApi?.isChatSaving || regexRefresh.refreshing || chatScrollActivity.active,
             };
         },
         async getPanelStatus(settings, runtimeStatus) {

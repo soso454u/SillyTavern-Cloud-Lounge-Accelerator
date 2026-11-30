@@ -1,8 +1,10 @@
 import styles from '../resource.css';
-import { ResourceClient, entryKey } from '../modules/resource-client.js';
+import { ResourceClient, backupUrl, entryKey } from '../modules/resource-client.js';
 import { inspectResourceCaches, clearResourceCacheSelection } from '../modules/resource-cache.js';
 import { mountResourceDiagnostics } from './resource-diagnostics.js';
-import { button, date, element, number, pairs, size } from './resource-elements.js';
+import { button, check, date, element, note, number, pairs, size, toolbar } from './resource-elements.js';
+import { ResourceDetails } from './resource-details.js';
+import { prepareNativeDelete } from '../modules/resource-native.js';
 import { copyDiagnosticText } from '../modules/interaction-diagnostics.js';
 
 const TABS = [['overview', '存储概览'], ['files', '文件管理'], ['cache', '缓存清理'], ['memory', '内存诊断']];
@@ -11,7 +13,7 @@ const CATEGORIES = {
     config: '配置', regex: '正则', vectors: '向量', backups: '备份', plugins: '扩展', other: '其他',
 };
 const RISKS = { safe: '可安全清理', rebuild: '可重建缓存', backup: '用户数据 · 历史备份',
-    'user-image': '用户数据 · 上传图片', user: '用户数据', protected: '受保护', unknown: '未知用途 · 只读' };
+    'user-image': '用户数据 · 上传图片', 'archived-chat': '用户数据 · 压缩聊天', native: '用户数据 · 原生管理', vector: '可重建向量索引', user: '用户数据', protected: '受保护', unknown: '未知用途 · 只读' };
 const UNAVAILABLE = '当前环境不支持';
 const CAN_DELETE = new Set(['safe', 'rebuild', 'backup', 'user-image']);
 const CATEGORY_COLORS = ['var(--SmartThemeQuoteColor)', 'var(--SmartThemeEmColor)', 'var(--SmartThemeBodyColor)'];
@@ -26,20 +28,7 @@ function select(label, options) {
     }
     return control;
 }
-function check(label, checked = false) {
-    const control = element('input');
-    control.type = 'checkbox';
-    control.setAttribute('aria-label', label);
-    control.checked = checked;
-    return control;
-}
-function toolbar(...controls) {
-    const bar = element('div', null, 'cla-resource-toolbar');
-    bar.append(...controls);
-    return bar;
-}
 function heading(title) { return element('h3', title); }
-function note(text) { return element('p', text, 'cla-resource-note'); }
 
 export class ResourcePanel {
     constructor(options) {
@@ -123,6 +112,7 @@ export class ResourcePanel {
         this.discardPlan();
         this.tabCleanup?.();
         this.tabCleanup = null;
+        this.details = null;
         this.fileRows = this.fileCrumbs = this.fileCount = this.fileSelected = this.fileActions = this.filePaging = this.fileControls = null;
         this.renderedFolder = this.pendingAnchor = null;
     }
@@ -132,6 +122,11 @@ export class ResourcePanel {
         const plan = this.pendingPlan;
         this.pendingPlan = null;
         void this.client.request('/preview/cancel', { body: { plan }, keepalive: true }).catch(() => {});
+    }
+
+    removeConfirmation() {
+        this.main?.querySelector('.cla-resource-confirm')?.remove();
+        this.discardPlan();
     }
 
     choose(id) {
@@ -149,7 +144,7 @@ export class ResourcePanel {
         if (id === 'overview') this.mountOverview();
         else if (id === 'files') this.mountFiles();
         else if (id === 'cache') this.mountCache();
-        else this.tabCleanup = mountResourceDiagnostics(this.main, this.options, message => this.report(message), () => this.setCompact(true));
+        else this.tabCleanup = mountResourceDiagnostics(this.main, { ...this.options, resourceClient: this.client }, message => this.report(message), () => this.setCompact(true));
     }
 
     report(message) { if (this.status) this.status.textContent = message; }
@@ -170,6 +165,7 @@ export class ResourcePanel {
         signal.throwIfAborted();
         if (!access.available) throw new Error('服务器功能需要安装或更新服务端插件。浏览器缓存及内存诊断可继续使用。');
         this.roots = access.roots;
+        this.relations = access.relations === true;
         return access;
     }
 
@@ -314,9 +310,13 @@ export class ResourcePanel {
         this.fileRows = element('div', null, 'cla-resource-file-list');
         this.fileActions = toolbar();
         this.filePaging = toolbar();
-        this.main.append(toolbar(roots, query, sort, order, minimum, category, button('刷新', reload)),
-            this.fileCrumbs, this.fileCount, this.fileActions, this.fileSelected, this.fileRows, this.filePaging);
-        this.fileControls = { roots, query };
+        const detailHost = element('div');
+        this.details = new ResourceDetails(this, detailHost);
+        const collections = toolbar(button('角色卡', () => this.browseCollection('characters')), button('世界书', () => this.browseCollection('worlds')));
+        collections.hidden = true;
+        this.main.append(collections, toolbar(roots, query, sort, order, minimum, category, button('刷新', reload)),
+            this.fileCrumbs, this.fileCount, this.fileActions, this.fileSelected, detailHost, this.fileRows, this.filePaging);
+        this.fileControls = { roots, query, collections };
         void reload();
     }
 
@@ -334,6 +334,17 @@ export class ResourcePanel {
         return { scroll: scroller.scrollTop, key: row?.dataset.path, offset: row?.getBoundingClientRect().top - top };
     }
 
+    browseCollection(kind) {
+        void this.run(async (signal, current) => {
+            const access = await this.getAccess(signal);
+            if (!current()) return;
+            if (!access.relations || !access.collections?.[kind]) throw new Error('关联管理需要 SillyTavern 1.18.0 或 1.19.0 及当前用户的数据目录');
+            this.work = null;
+            if (this.tab !== 'files') this.choose('files');
+            this.showFolder(access.collections[kind], 'user');
+        }, { replace: true });
+    }
+
     showFolder(path, root = this.fileState.root) {
         this.rememberScroll();
         this.pendingAnchor = null;
@@ -345,11 +356,14 @@ export class ResourcePanel {
         void this.loadFiles(this.fileControls.roots);
     }
 
-    loadFiles(roots) {
+    loadFiles(roots, { keepDetails = false } = {}) {
+        if (this.work?.writing) return;
+        if (!keepDetails) this.details?.close();
         return this.run(async (signal, current) => {
             this.client.checkIdle();
             const access = await this.getAccess(signal);
             if (!current()) return;
+            this.fileControls.collections.hidden = !access.relations;
             const state = this.fileState;
             if (!access.roots.some(root => root.id === state.root)) Object.assign(state, { root: 'user', path: '', page: 0 });
             if (!roots.options.length) {
@@ -396,7 +410,7 @@ export class ResourcePanel {
             button('预览删除所选', () => this.previewSelection()),
             ...(parts.length && ['user', 'character-cache'].includes(state.root) ? [button('预览目录内缓存清理', () => {
                 const options = { mode: 'deep', root: state.root, path: state.path };
-                void this.scanCleanup(options, this.fileRows, () => this.loadFiles(this.fileControls.roots));
+                void this.scanCleanup(options, this.fileRows, null);
             })] : []));
         const fragment = document.createDocumentFragment();
         for (const item of result.rows) {
@@ -421,7 +435,13 @@ export class ResourcePanel {
             const copy = button('复制路径', () => {
                 void copyDiagnosticText(`${this.rootName(item.root)}/${item.path}`).then(() => this.report('相对路径已复制'), error => this.report(error.message));
             });
-            row.append(selector, data, copy);
+            const actions = toolbar(copy);
+            if (this.relations && item.root === 'user' && !item.directory
+                && (item.category === 'characters' && item.name.endsWith('.png') || item.category === 'worlds' && item.name.endsWith('.json')
+                    || item.category === 'chats' && /\.jsonl(?:\.gz)?$/u.test(item.name))) {
+                actions.prepend(button(item.category === 'characters' ? '展开角色' : '预览', () => this.details.open(item)));
+            }
+            row.append(selector, data, actions);
             fragment.append(row);
         }
         if (!result.rows.length) fragment.append(note('没有符合条件的文件或文件夹。'));
@@ -459,8 +479,18 @@ export class ResourcePanel {
             this.client.checkIdle();
             if (!this.selection.size) throw new Error('请选择允许删除的文件。');
             const data = await this.client.request('/preview', { body: { entries: [...this.selection.values()].map(({ root, path, stamp }) => ({ root, path, stamp })) }, signal });
-            if (current()) this.showServerConfirmation(data, this.fileRows, () => this.loadFiles(this.fileControls.roots), true);
+            if (current()) this.showServerConfirmation(data, this.fileRows, null, true);
         });
+    }
+
+    confirmFiles(entries, target, refresh, options) {
+        return this.run(async (signal, current) => {
+            this.client.checkIdle();
+            const data = await this.client.request('/preview', {
+                body: { entries: entries.map(({ root, path, stamp }) => ({ root, path, stamp })) }, signal,
+            });
+            if (current()) this.showServerConfirmation(data, target, refresh, true, options);
+        }, { replace: true });
     }
 
     scanCleanup(options, target, refresh) {
@@ -478,7 +508,7 @@ export class ResourcePanel {
         });
     }
 
-    showServerConfirmation(data, target, refresh, manual) {
+    showServerConfirmation(data, target, refresh, manual, { requiredCard } = {}) {
         if (!data.plan || !data.entries.length) {
             this.report('本次扫描未发现符合条件的文件。');
             return;
@@ -493,12 +523,26 @@ export class ResourcePanel {
         const verifyLabel = element('label', ' 我确认永久删除所选用户数据');
         verifyLabel.prepend(verify);
         const selected = new Map();
+        const linkedCache = check('同时清理确认失效的角色缩略图');
+        const cache = data.entries.find(item => requiredCard && entryKey(item) === entryKey(requiredCard))?.cache;
+        const cacheLabel = element('label');
+        if (cache) cacheLabel.append(linkedCache, element('span', ` 同时清理失效头像缩略图 · ${cache.path} · ${size(cache.size)}`));
         const list = element('div', null, 'cla-resource-confirm-list');
-        for (const item of data.entries) {
+        for (const [index, item] of data.entries.entries()) {
             const control = check(`删除 ${item.name}`, true);
+            control.disabled = requiredCard && entryKey(item) === entryKey(requiredCard);
             const label = element('label');
             label.append(control, element('span', `${this.rootName(item.root)}/${item.path} · ${size(item.size)} · ${RISKS[item.risk]}`));
-            list.append(label);
+            const row = element('div', null, 'cla-resource-confirm-row');
+            row.append(label);
+            if (item.impact) row.append(note(item.impact));
+            if (manual) {
+                const link = element('a', '下载备份', 'menu_button cla-resource-download');
+                link.href = backupUrl(data.plan, index);
+                link.download = item.name;
+                row.append(link);
+            }
+            list.append(row);
             selected.set(entryKey(item), { item, control });
             control.addEventListener('change', update);
         }
@@ -507,7 +551,21 @@ export class ResourcePanel {
             this.client.checkIdle();
             deleteButton.disabled = true;
             try {
-                const result = await this.client.request('/delete', { body: { plan: data.plan, entries: files().map(entryKey), confirmUserData: verify.checked }, signal });
+                const entries = files();
+                const prepareNative = (action, context) => prepareNativeDelete(action, {
+                    ...context, scriptApi: this.options.scriptApi, checkIdle: () => this.client.checkIdle(),
+                    getRequestHeaders: this.options.getRequestHeaders,
+                });
+                // Check the card can be removed before deleting any selected history.
+                for (const entry of entries) if (entry.native?.kind === 'character') await prepareNative(entry.native);
+                const result = await this.client.deleteItems(data.plan, entries, {
+                    confirmUserData: verify.checked, confirmLinkedCache: Boolean(cache && linkedCache.checked), signal, prepareNative,
+                    checkDirect: item => {
+                        if (item.risk === 'archived-chat' && item.name.slice(0, -9) === this.options.getChatId?.()) {
+                            throw new Error('请先切换当前聊天');
+                        }
+                    },
+                });
                 if (!current()) return;
                 this.pendingPlan = null;
                 box.remove();
@@ -517,7 +575,8 @@ export class ResourcePanel {
                     this.pendingAnchor = this.captureAnchor(this.main);
                     const tab = this.tabController;
                     this.work = null;
-                    await refresh();
+                    if (this.fileControls) await this.loadFiles(this.fileControls.roots, { keepDetails: Boolean(refresh) });
+                    if (refresh && this.tabController === tab) await refresh();
                     if (this.tabController !== tab || !this.dialog) return;
                 }
                 if (this.tabController && !signal.aborted) this.renderResults(result, false);
@@ -525,15 +584,19 @@ export class ResourcePanel {
         }, { writing: true }));
         function update() {
             const entries = files();
-            const userData = entries.some(item => item.risk === 'backup' || item.risk === 'user-image');
+            const counted = cache && linkedCache.checked ? [...entries, cache] : entries;
+            const userData = entries.some(item => item.native || ['backup', 'user-image', 'archived-chat'].includes(item.risk));
             verifyLabel.hidden = !userData;
             deleteButton.disabled = !entries.length || userData && !verify.checked;
-            const allocated = entries.every(item => item.allocated != null) ? entries.reduce((sum, item) => sum + item.allocated, 0) : null;
-            totals.textContent = `选中 ${entries.length} 项 · 逻辑大小 ${size(entries.reduce((sum, item) => sum + item.size, 0))} · 分配块 ${size(allocated)}`;
+            const allocated = counted.every(item => item.allocated != null) ? counted.reduce((sum, item) => sum + item.allocated, 0) : null;
+            totals.textContent = `选中 ${counted.length} 项 · 逻辑大小 ${size(counted.reduce((sum, item) => sum + item.size, 0))} · 分配块 ${size(allocated)}`;
         }
         verify.addEventListener('change', update);
-        box.append(title, note('失效缩略图的原图已不存在。可重建缓存下次访问可能重新生成。历史备份及上传图片无法自动恢复，旧聊天中的图片引用可能失效。'),
-            list, totals, verifyLabel, toolbar(deleteButton, button('取消', () => { box.remove(); this.discardPlan(); this.report('已取消删除'); })));
+        linkedCache.addEventListener('change', update);
+        box.append(title, note(requiredCard ? '只处理此角色卡和勾选的聊天。可在下方核对分页关联和备份。'
+            : data.entries.some(item => item.native || item.risk === 'archived-chat') ? '只处理勾选的文件。用户数据删除后需要从备份恢复。'
+                : '可重建缓存下次访问可能重新生成。历史备份和上传图片删除后需要从备份恢复。'),
+            list, ...(cache ? [cacheLabel] : []), totals, verifyLabel, toolbar(deleteButton, button('取消', () => { box.remove(); this.discardPlan(); this.report('已取消删除'); })));
         update();
         target.before(box);
         this.report(data.progress?.partial ? '部分扫描结果。请核对本批文件。' : '请核对所选文件及影响。');
@@ -570,7 +633,10 @@ export class ResourcePanel {
         const serverSection = element('section');
         browserSection.append(heading('浏览器缓存'), note('HTTP 磁盘缓存由浏览器管理。站点存储估计包含该站点的其他数据。'), browser);
         serverSection.append(heading('服务器缓存'), note('安全清理仅预览失效缩略图。深度清理可选择重建缓存。实际删除前都会显示候选项目。'), server);
-        this.main.append(cancel, browserSection, serverSection);
+        const review = element('details');
+        review.append(element('summary', '残留与闲置文件'), note('按所选角色卡或世界书检查重复内容和绑定。未查到绑定的世界书标记为疑似闲置。'),
+            toolbar(button('检查角色卡与关联聊天', () => this.browseCollection('characters')), button('检查世界书与引用', () => this.browseCollection('worlds'))));
+        this.main.append(cancel, browserSection, serverSection, review);
     }
 
     renderBrowserCache(target, data) {

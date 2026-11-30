@@ -201,3 +201,17 @@ test('completed startup diagnostics do not inspect later native fetch responses'
     assert.equal(await window.fetch('/api/settings/get', { method: 'POST', body: '{}' }), response);
     window.fetch = optimizer.nativeFetch;
 });
+
+test('recent-chat cache keeps at most four bounded response snapshots', async () => {
+    const optimizer = new StartupOptimizer({});
+    optimizer.started = true;
+    const fetchRecent = (id, contents) => optimizer.fetchRecentChats(
+        async () => new Response(contents), '/api/chats/recent', {}, { ...descriptor(), body: id },
+    );
+    for (let index = 0; index < 7; index++) assert.equal(await (await fetchRecent(String(index), 'small')).text(), 'small');
+    assert.equal(optimizer.recentSnapshots.size, 4);
+    assert.ok([...optimizer.recentSnapshots.values()].every(item => item.bytes.byteLength === 5));
+    const large = 'x'.repeat(600 * 1024);
+    assert.equal((await (await fetchRecent('large', large)).text()).length, large.length);
+    assert.equal(optimizer.recentSnapshots.size, 4);
+});
