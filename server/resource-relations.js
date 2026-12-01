@@ -316,10 +316,12 @@ export async function contentPreview(root, relative, expected, query, signal) {
         world: limitedText(header.chat_metadata?.world_info, 180), character: limitedText(header.character_name, 180) };
 }
 
-function globalReferences(configured, name) {
+function globalReferences(configured, name, removedNames) {
     const refs = [];
     if (configured.globals.includes(name)) refs.push({ source: '全局启用', name: '全局世界书设置' });
-    for (const row of configured.extra) if (row.extraBooks.includes(name)) refs.push({ source: '角色附加世界书', name: row.name });
+    for (const row of configured.extra) {
+        if (!removedNames?.has(row.name) && row.extraBooks.includes(name)) refs.push({ source: '角色附加世界书', name: row.name });
+    }
     if (configured.persona === name) refs.push({ source: '当前 Persona', name: '当前 Persona 设置' });
     for (const [avatar, data] of Object.entries(configured.personas)) {
         if (data.lorebook === name) refs.push({ source: 'Persona 绑定', name: avatar });
@@ -367,15 +369,35 @@ export async function worldReferences(root, relative, expected, options, signal)
         unknown, hiddenReferences: Math.max(0, visible.length - 200), examined: batch.length, pageSize: PAGE, total: candidates.length, next: start + PAGE < candidates.length ? page + 1 : null };
 }
 
-export async function worldDeletionStatuses(root, items, signal, removingCards) {
+export async function worldDeletionStatuses(root, items, signal, { removingCards, removedAvatars } = {}) {
     const budget = scanBudget(signal, { verify: true });
     const names = new Set(items.map(item => item.native.name));
     const unreferenced = new Set(names);
+    const references = new Map();
     const configured = await settings(root, budget).catch(() => null);
     let unknown = !configured;
     if (configured) {
+        const removedNames = new Set();
+        const folder = directoryPath(root, 'characters');
+        if (folder && removedAvatars?.length) {
+            const extraNames = new Set(configured.extra.filter(row => row.extraBooks.some(name => names.has(name))).map(row => row.name));
+            for (const avatar of removedAvatars) {
+                const name = avatar.slice(0, -4);
+                if (!extraNames.has(name)) continue;
+                const relative = folder + '/' + avatar;
+                const missing = await resolveEntry(root, relative).then(() => false, error => error.code === 'ENOENT');
+                if (missing) {
+                    budget.track(relative, null);
+                    removedNames.add(name);
+                }
+            }
+        }
         for (const name of names) {
-            if (globalReferences(configured, name).length) unreferenced.delete(name);
+            const [reference] = globalReferences(configured, name, removedNames);
+            if (reference) {
+                references.set(name, reference);
+                unreferenced.delete(name);
+            }
         }
     }
     let count = 0;
@@ -387,7 +409,7 @@ export async function worldDeletionStatuses(root, items, signal, removingCards) 
                 if (++count > MAX_FILES) throw new ResourceError(413, '关联检查超过项目上限');
                 try {
                     const ref = await worldReferenceAt(root, candidate, signal, budget, removingCards);
-                    if (ref) unreferenced.delete(ref.world);
+                    if (ref && unreferenced.delete(ref.world)) references.set(ref.world, ref);
                 } catch { unknown = true; }
                 if (!unreferenced.size) break;
             }
@@ -402,7 +424,8 @@ export async function worldDeletionStatuses(root, items, signal, removingCards) 
         }
     }
     const withoutMatch = unknown ? 'unknown' : 'clear';
-    return new Map([...names].map(name => [name, unreferenced.has(name) ? withoutMatch : 'referenced']));
+    return new Map([...names].map(name => [name, unreferenced.has(name)
+        ? { status: withoutMatch } : { status: 'referenced', reference: references.get(name) }]));
 }
 
 function canonical(value, depth = 0) {

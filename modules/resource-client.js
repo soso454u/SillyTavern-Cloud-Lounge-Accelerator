@@ -60,13 +60,17 @@ export class ResourceClient {
         const characters = native.filter(item => item.native.kind === 'character');
         const worlds = native.filter(item => item.native.kind === 'world' && (characters.length || item.linkedCards));
         const ordinary = native.filter(item => item.native.kind !== 'character' && !worlds.includes(item));
+        const removedCards = new Map();
         const runNative = async item => {
             signal.throwIfAborted();
             this.checkIdle();
             const key = entryKey(item);
             try {
                 const deletingCharacter = characters.some(card => card.native.name === item.native.avatar);
-                const perform = await prepareNative(item.native, { deletingCharacter, standaloneWorld: item.standaloneWorld === true });
+                const perform = await prepareNative(item.native, {
+                    deletingCharacter, standaloneWorld: item.standaloneWorld === true,
+                    removedAvatars: item.linkedCards ? new Set(removedCards.values()) : undefined,
+                });
                 const { receipt } = await this.request('/native/prepare', {
                     body: { plan, key, confirmUserData, confirmUnknownWorld: item.worldReferences === 'unknown',
                         confirmStandaloneWorld: item.standaloneWorld === true, discardEmbeddedWorld: discardEmbeddedKeys?.has(key) === true }, signal,
@@ -121,10 +125,9 @@ export class ResourceClient {
         }
         const historyFailed = (result.failed || result.skipped) && (ordinary.some(item => ['chat', 'group-chat'].includes(item.native.kind))
             || direct.some(item => item.risk === 'archived-chat'));
-        const removedCards = new Set();
         for (const item of characters) {
             if (!historyFailed) {
-                if (await runNative(item)) removedCards.add(entryKey(item));
+                if (await runNative(item)) removedCards.set(entryKey(item), item.native.name);
             } else {
                 add({ success: 0, failed: 0, skipped: 1, size: 0, allocated: 0, issues: [{ path: item.path, reason: '所选聊天未全部删除，已保留角色卡' }] });
             }

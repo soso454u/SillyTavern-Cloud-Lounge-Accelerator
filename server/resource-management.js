@@ -399,7 +399,7 @@ export function createResourceRoutes(router, {
                                 const key = keyFor(world);
                                 if (!entries.has(key)) {
                                     const linked = linkedWorlds.get(key) ?? { ...world, linkedCards: [],
-                                        impact: '这本独立世界书默认保留。勾选后会复核其他角色和聊天的引用。' };
+                                        impact: '勾选后会检查其他角色卡、保留的聊天和设置是否仍引用这本世界书。' };
                                     linked.linkedCards.push(keyFor(next));
                                     linkedWorlds.set(key, linked);
                                 }
@@ -433,9 +433,9 @@ export function createResourceRoutes(router, {
                     item.impact = '仍指向这本世界书的角色卡和聊天在删除后会失去关联。';
                 }
             } else if (worlds.length) {
-                const statuses = await worldDeletionStatuses(getRoot(scope.roots, 'user'), worlds, work, removingCards);
+                const statuses = await worldDeletionStatuses(getRoot(scope.roots, 'user'), worlds, work, { removingCards });
                 for (const item of worlds) {
-                    const status = statuses.get(item.native.name);
+                    const { status } = statuses.get(item.native.name);
                     if (status !== 'clear' && body.reviewWorlds !== true) throw new ResourceError(409, WORLD_DELETE_MESSAGES[status]);
                     item.worldReferences = status;
                     item.impact = WORLD_DELETE_MESSAGES[status] ?? (removingCards.size
@@ -500,9 +500,16 @@ export function createResourceRoutes(router, {
                 if (item.linkedCards && !item.linkedCards.some(key => plan.nativeRuns.get(key)?.mutation)) {
                     throw new ResourceError(409, '关联角色卡尚未删除，已保留世界书');
                 }
-                const statuses = await readBounded(() => worldDeletionStatuses(root, [item], signal));
-                const status = statuses.get(item.native.name);
+                const removedAvatars = item.linkedCards ? plan.entries
+                    .filter(entry => entry.native?.kind === 'character' && plan.nativeRuns.get(keyFor(entry))?.mutation)
+                    .map(entry => entry.native.name) : undefined;
+                const statuses = await readBounded(() => worldDeletionStatuses(root, [item], signal, { removedAvatars }));
+                const { status, reference } = statuses.get(item.native.name);
                 if (status === 'referenced' || status === 'unknown' && !state.allowUnknownWorld) {
+                    if (item.linkedCards) {
+                        const detail = reference ? `仍有引用（${reference.source} · ${reference.path || reference.name}）` : '部分引用无法核实';
+                        throw new ResourceError(409, `${detail}，已保留这本世界书。可到世界书列表单独删除。`);
+                    }
                     throw new ResourceError(409, WORLD_DELETE_MESSAGES[status]);
                 }
             }

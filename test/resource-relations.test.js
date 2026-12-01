@@ -386,6 +386,7 @@ test('previews a card and its world together, but only removes the world after t
 
     const cardOnly = await preview([a]);
     assert.deepEqual(cardOnly.entries.map(entryKey), [entryKey(a)]);
+    await put('settings.json', { world_info_settings: { world_info: { charLore: [{ name: 'A', extraBooks: ['shared'] }] } } });
     const previewLinked = entries => call('/preview', { entries, includeLinkedWorlds: true }, 'post');
     const linkedEarly = await previewLinked([a, b]);
     const linked = linkedEarly.entries.at(-1);
@@ -405,7 +406,11 @@ test('previews a card and its world together, but only removes the world after t
     const result = await client.deleteItems(plan, entries, {
         confirmUserData: true,
         signal: new AbortController().signal,
-        prepareNative: async action => async execute => { actions.push(action.kind); await execute(); },
+        prepareNative: async (action, options) => async execute => {
+            actions.push(action.kind);
+            if (action.kind === 'world') assert.deepEqual(options.removedAvatars, new Set(['A.png', 'B.png']));
+            await execute();
+        },
     });
     assert.deepEqual(actions, ['character', 'character', 'world']);
     assert.equal(result.success, 3);
@@ -436,7 +441,7 @@ test('keeps an optional linked world when a retained chat still references it', 
         prepareNative: async () => execute => execute(),
     });
     assert.deepEqual([result.success, result.failed], [1, 1]);
-    assert.match(result.issues[0].reason, /世界书仍有引用/);
+    assert.match(result.issues[0].reason, /仍有引用（聊天绑定 · chats\/A\/retained\.jsonl）/);
     await assert.rejects(get(card.path), { code: 'ENOENT' });
     assert.ok(await get(world.path));
     assert.ok(await get('chats/A/retained.jsonl'));

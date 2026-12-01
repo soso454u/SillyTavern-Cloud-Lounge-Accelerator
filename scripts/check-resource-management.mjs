@@ -29,7 +29,7 @@ assert.ok(popupTemplate, 'native Popup template exists');
 nativeAssets.set('/RossAscends-mods.js', 'export const shouldSendOnEnter = () => true;');
 nativeAssets.set('/i18n.js', 'export const t = (strings, ...values) => String.raw({raw: strings}, ...values);');
 nativeAssets.set('/power-user.js', 'export const power_user = {}; export const toastPositionClasses = [];');
-nativeAssets.set('/world-info.js', "export const world_names = ['示例世界书']; export const selected_world_info = ['示例世界书']; export const worldInfoCache = new Map();");
+nativeAssets.set('/world-info.js', "export const world_names = ['示例世界书']; export const selected_world_info = ['示例世界书']; export const worldInfoCache = new Map(); export const world_info = {};");
 nativeAssets.set('/preset-manager.js', `export function getPresetManager(apiId) {
     return {
         select: window.jQuery('#fixture-native-preset'),
@@ -659,6 +659,31 @@ async function appearanceSmoke(browser, url) {
         assert.equal(await page.locator('#world_editor_select').inputValue(), '');
         assert.equal(worlds.length, 0);
         worlds.push(sampleWorld);
+        if (label === 'desktop-light') {
+            const cleared = await page.evaluate(async () => {
+                const { prepareNativeDelete } = await import('/modules/resource-native.js');
+                const worldApi = await import('/world-info.js');
+                worldApi.world_names.push('连删夹具');
+                worldApi.world_info.charLore = [{ name: '已删除角色', extraBooks: ['连删夹具'] }];
+                const editor = document.getElementById('world_editor_select');
+                editor.append(new Option('连删夹具', '0', false, true));
+                for (const [id, value] of [['character_world', '连删夹具'], ['avatar_url_pole', '已删除角色.png']]) {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.id = id;
+                    input.value = value;
+                    document.body.append(input);
+                }
+                const perform = await prepareNativeDelete({ kind: 'world', name: '连删夹具' }, {
+                    scriptApi: { characters: [], menu_type: 'characters' }, checkIdle() {},
+                    removedAvatars: new Set(['已删除角色.png']),
+                });
+                let executed = false;
+                await perform(async () => { executed = true; });
+                return executed && editor.value === '' && !worldApi.world_names.includes('连删夹具');
+            });
+            assert.ok(cleared, 'the deleted card and its stale native editor selections do not block the linked world');
+        }
 
         await nav('酒馆预设');
         await page.getByRole('button', { name: '示例预设.json', exact: true }).click();

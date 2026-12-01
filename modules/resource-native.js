@@ -124,7 +124,7 @@ export async function prepareNativeEdit(action, { scriptApi, checkIdle }) {
     throw new Error('酒馆未提供此项目的编辑入口');
 }
 
-export async function prepareNativeDelete(action, { scriptApi, checkIdle, getRequestHeaders, deletingCharacter, standaloneWorld }) {
+export async function prepareNativeDelete(action, { scriptApi, checkIdle, getRequestHeaders, deletingCharacter, standaloneWorld, removedAvatars }) {
     checkIdle();
     const { kind, name } = action;
     if (kind === 'chat' || kind === 'group-chat') {
@@ -206,16 +206,25 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
         const checkLiveReferences = () => {
             checkIdle();
             if (standaloneWorld) return;
-            if (worldApi.selected_world_info?.includes(name) || scriptApi.chat_metadata?.world_info === name
-                || worldApi.world_info?.charLore?.some(row => row.extraBooks?.includes(name))
-                || scriptApi.characters?.some(character => character.data?.extensions?.world === name)
-                || document.getElementById('character_world')?.value === name
-                || power_user?.persona_description_lorebook === name
-                || Object.values(power_user?.persona_descriptions ?? {}).some(persona => persona?.lorebook === name)) {
-                throw new Error('当前页面仍有世界书引用，请先解除引用并保存');
+            const cardWasRemoved = avatar => removedAvatars?.has(avatar) && indexFor(scriptApi, avatar) < 0;
+            const editorAvatar = document.getElementById('avatar_url_pole')?.value;
+            const editorReferencesWorld = document.getElementById('character_world')?.value === name
+                && (scriptApi.menu_type === 'create' || !cardWasRemoved(editorAvatar));
+            const linkedCard = scriptApi.characters?.find(character => character.data?.extensions?.world === name);
+            const extra = worldApi.world_info?.charLore?.find(row => row.extraBooks?.includes(name) && !cardWasRemoved(row.name + '.png'));
+            let source;
+            if (linkedCard) source = `角色卡「${linkedCard.name || linkedCard.avatar}」`;
+            else if (extra) source = `角色「${extra.name}」的附加世界书设置`;
+            else if (worldApi.selected_world_info?.includes(name)) source = '全局世界书设置';
+            else if (scriptApi.chat_metadata?.world_info === name) source = '当前聊天';
+            else if (editorReferencesWorld) source = '原生角色编辑器';
+            else if (power_user?.persona_description_lorebook === name
+                || Object.values(power_user?.persona_descriptions ?? {}).some(persona => persona?.lorebook === name)) source = 'Persona 设置';
+            if (source) {
+                throw new Error(`仍被${source}引用，已保留这本世界书。可到世界书列表单独删除。`);
             }
             const picker = document.getElementById('world_editor_select');
-            if (picker && picker.value !== '' && worldApi.world_names?.[Number(picker.value)] === name) {
+            if (!removedAvatars?.size && picker && picker.value !== '' && worldApi.world_names?.[Number(picker.value)] === name) {
                 throw new Error('请先关闭或切换正在编辑的世界书');
             }
             return true;
