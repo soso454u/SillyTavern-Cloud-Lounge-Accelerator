@@ -103,7 +103,9 @@ try {
   await settings.locator('summary').click();
   const continuation=settings.getByRole('checkbox',{name:'未分区条目自动接续',exact:true,includeHidden:true});
   const fitting=settings.getByRole('checkbox',{name:'缩小条目名称以显示全文',exact:true,includeHidden:true});
+  const compact=settings.getByRole('checkbox',{name:'紧凑条目布局',exact:true,includeHidden:true});
   assert.equal(await continuation.isChecked(),false);assert.equal(await fitting.isChecked(),false);
+  assert.equal(await compact.isChecked(),true);
   assert.equal(await page.locator('[data-cla-preset-standalone]:visible').count(),4);
   assert.equal(await row('x5').isVisible(),true,'standalone prompts remain visible beside collapsed groups');
   assert.equal(await row('x5').getAttribute('data-cla-preset-attached'),null);
@@ -115,6 +117,27 @@ try {
   await folder('基础设定').locator('.cla-preset-fold-toggle').click();await page.evaluate(()=>groups.foldMotion?.finish());
   const textStyle=()=>row('x2').locator('.prompt-manager-inspect-action').evaluate(n=>({size:parseFloat(getComputedStyle(n).fontSize),overflow:n.scrollWidth>n.clientWidth+1,nowrap:getComputedStyle(n).whiteSpace}));
   const controls=()=>row('x2').evaluate(n=>[...n.querySelectorAll('.drag-handle,.fa-asterisk,.prompt_manager_prompt_controls,.prompt_manager_prompt_tokens')].map(e=>[getComputedStyle(e).fontSize,e.getBoundingClientRect().width]));
+  const density=()=>row('x2').evaluate(node=>{
+   const controls=node.querySelector('.prompt_manager_prompt_controls');
+   const toggle=controls.querySelector('.prompt-manager-toggle-action');
+   return {row:node.getBoundingClientRect().height,width:controls.getBoundingClientRect().width,
+    toggle:toggle.getBoundingClientRect().height, gap:parseFloat(getComputedStyle(controls).columnGap)};
+  });
+  await page.waitForFunction(()=>{
+   const row=document.querySelector('[data-pm-identifier=x2]');
+   return parseFloat(getComputedStyle(row).borderTopWidth)>0;
+  });
+  const tight=await density();
+  await row('x2').evaluate(node=>node.dataset.fixtureDensity='original');
+  await compact.uncheck();
+  const roomy=await density();
+  assert.ok(roomy.width-tight.width>=8,JSON.stringify({tight,roomy}));
+  assert.ok(roomy.row-tight.row>=3&&roomy.row-tight.row<=8,JSON.stringify({tight,roomy}));
+  assert.equal(tight.toggle,mobile?42:30);
+  assert.equal(tight.gap,2);
+  await compact.check();
+  assert.deepEqual(await density(),tight);
+  assert.equal(await row('x2').getAttribute('data-fixture-density'),'original','density changes retain the native row');
   const baseText=await textStyle(),baseControls=await controls();
   const shortSize=await row('x3').locator('.prompt-manager-inspect-action').evaluate(n=>getComputedStyle(n).fontSize);
   await fitting.check();
@@ -122,6 +145,11 @@ try {
   assert.ok((await textStyle()).size<baseText.size);assert.equal((await textStyle()).nowrap,'nowrap');
   assert.deepEqual(await controls(),baseControls,'name fitting cannot resize icons, controls or token columns');
   assert.equal(await row('x3').locator('.prompt-manager-inspect-action').evaluate(n=>getComputedStyle(n).fontSize),shortSize);
+  const fittedSize=(await textStyle()).size;
+  await compact.uncheck();
+  await page.waitForFunction(size=>parseFloat(getComputedStyle(document.querySelector('[data-pm-identifier=x2] .prompt-manager-inspect-action')).fontSize)<size,fittedSize);
+  assert.equal((await textStyle()).overflow,false);
+  await compact.check();
   await page.locator('#completion_prompt_manager').evaluate(n=>n.style.width='330px');
   await page.waitForFunction(()=>{const t=document.querySelector('[data-pm-identifier=x2] .prompt-manager-inspect-action');return t.scrollWidth<=t.clientWidth+1});
   assert.equal((await textStyle()).overflow,false);
@@ -178,8 +206,10 @@ try {
   await settings.getByRole('button',{name:'新建分组',exact:true}).click();
   await folder('互动规则').waitFor();
   assert.equal(await folder('互动规则').locator('.cla-preset-fold-badge').textContent(),'手动分组');
-  await page.evaluate(()=>{presetName='UI B';groups.render()});assert.equal(await folder('互动规则').count(),0);assert.equal(await continuation.isChecked(),false);
-  await page.evaluate(()=>{presetName='UI A';groups.render()});assert.equal(await folder('互动规则').count(),1);assert.equal(await continuation.isChecked(),true);
+  await compact.uncheck();
+  await page.evaluate(()=>{presetName='UI B';groups.render()});assert.equal(await folder('互动规则').count(),0);assert.equal(await continuation.isChecked(),false);assert.equal(await compact.isChecked(),true);
+  await page.evaluate(()=>{presetName='UI A';groups.render()});assert.equal(await folder('互动规则').count(),1);assert.equal(await continuation.isChecked(),true);assert.equal(await compact.isChecked(),false);
+  await compact.check();
   assert.equal(await page.evaluate(()=>snapshot()),core,'manual metadata and preset switching never touch native data');
   await page.evaluate(()=>{groups.setFold(groups.context(),[...groups.folderNodes.keys()],false);groups.foldMotion?.finish()});
   await page.locator('#drawer').evaluate(n=>n.scrollTop=0);
@@ -219,8 +249,9 @@ try {
   });
   await page.evaluate(()=>{actions.stop();guard.stop();tokens.stop();toggle.stop()});
   assert.equal(await page.locator('.cla-preset-unassigned, [data-cla-preset-attached], [data-cla-preset-marker], [data-cla-preset-standalone-row]').count(),0);
+  assert.equal(await page.locator('.cla-preset-compact').count(),0);
   assert.deepEqual(errors,[]);
-  console.log(`${mobile?'Mobile light':'Desktop dark'}: optional continuation, standalone separators, name fitting/restore/resize, flat sections, filters, preset preferences, native multi-row/group drag and cleanup passed. ${JSON.stringify(geometry)}`);
+  console.log(`${mobile?'Mobile light':'Desktop dark'}: optional continuation, standalone separators, name fitting/restore/resize, flat sections, filters, preset preferences, native multi-row/group drag and cleanup passed. ${JSON.stringify({geometry,tight,roomy})}`);
   await page.close();
  }
 } finally {await browser?.close();await new Promise(resolve=>server.close(resolve))}

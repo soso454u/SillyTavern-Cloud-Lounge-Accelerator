@@ -107,8 +107,8 @@ try {
             });
             assert.ok(Math.abs(geometry.nameOffset) < 4 && geometry.textInset <= 32, JSON.stringify(geometry));
             assert.ok(Math.abs(geometry.tokenOffset) < 4 && geometry.overlap <= 0, JSON.stringify(geometry));
-            assert.equal(geometry.width, mobile ? 44 : 32);
-            assert.equal(geometry.height, mobile ? 44 : 32);
+            assert.equal(geometry.width, mobile ? 38 : 28);
+            assert.equal(geometry.height, mobile ? 42 : 30);
             assert.equal(geometry.transition, '0s');
             assert.deepEqual(geometry.controls, [1, 2, 3, 4].map(slot => ({ slot, visible: true })));
         };

@@ -104,14 +104,17 @@ test('continuation is opt-in and standalone segments keep their native positions
     assert.equal(JSON.stringify(prompts), before);
 });
 
-test('continuation and name fitting are independent, preset-scoped display preferences', () => {
+test('continuation, name fitting and compact rows are independent preset display preferences', () => {
     const groups = new PresetEntryGroups({ extensionSettings: {} });
     const a = { key: 'a', presetName: 'A' }, b = { key: 'b', presetName: 'B' };
     assert.equal(groups.meta(a).autoContinue, false); assert.equal(groups.meta(a).fitNames, false);
     groups.saveMeta(a, { ...groups.meta(a), autoContinue: true, fitNames: true });
-    groups.saveMeta(a, { ...groups.meta(a), autoContinue: false });
+    assert.equal(groups.meta(a).compactRows, true, 'existing presets get the compact layout');
+    groups.saveMeta(a, { autoContinue: false, compactRows: false });
     assert.equal(groups.meta(a).autoContinue, false); assert.equal(groups.meta(a).fitNames, true);
+    assert.equal(groups.meta(a).compactRows, false);
     assert.equal(groups.meta(b).autoContinue, false); assert.equal(groups.meta(b).fitNames, false);
+    assert.equal(groups.meta(b).compactRows, true);
     assert.equal(groups.extensionSettings[PRESET_GROUPS_KEY].schema, 5);
 });
 
@@ -247,7 +250,7 @@ test('clearing a preset view releases toolbar children and their captured preset
     groups.clearDisplay = () => {};
     let removed = 0;
     groups.root = { remove() { removed++; } };
-    const fields = ['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'autoContinue', 'fitNames', 'groupViewButton', 'rawViewButton'];
+    const fields = ['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'autoContinue', 'fitNames', 'compactRows', 'groupViewButton', 'rawViewButton'];
     const oldContext = { prompts: [{ content: 'old preset' }] };
     for (const field of fields) groups[field] = { listener: () => oldContext };
     groups.clear();

@@ -6,8 +6,8 @@ export class PresetNameFit {
     constructor(list, getRows) {
         this.list = list; this.getRows = getRows; this.win = list.ownerDocument.defaultView;
         this.saved = new Map(); this.pending = new Set(); this.visible = new Set();
-        this.measured = new WeakMap(); this.fontRevision = 0;
-        this.onFonts = () => { this.fontRevision++; this.request(); };
+        this.measured = new WeakMap(); this.layoutRevision = 0;
+        this.onFonts = () => this.invalidateLayout();
         list.ownerDocument.fonts?.addEventListener('loadingdone', this.onFonts);
         if (this.win.IntersectionObserver) {
             this.visibility = new this.win.IntersectionObserver(entries => {
@@ -35,6 +35,10 @@ export class PresetNameFit {
         }
         this.rows = rows;
         for (const row of rows.values()) this.visibility?.observe(row);
+    }
+    invalidateLayout() {
+        this.layoutRevision++;
+        this.request();
     }
     request(rows) {
         if (!this.list) return;
@@ -64,7 +68,7 @@ export class PresetNameFit {
                 || row.classList.contains('completion_prompt_manager_prompt_invisible')) continue;
             const text = row.querySelector(TEXT);
             if (!text) continue;
-            const key = [text.textContent, this.width, this.fontRevision];
+            const key = [text.textContent, this.width, this.layoutRevision];
             const previous = this.measured.get(text);
             if (previous && key.every((value, i) => value === previous[i])) continue;
             this.measured.set(text, key);

@@ -1169,6 +1169,7 @@ body.cla-preset-drag-guard [id$="prompt_manager_list"] [data-pm-identifier][clas
     --cla-pm-drag: 1.75rem;
     --cla-pm-action: 1.5rem;
     --cla-pm-toggle: 32px;
+    --cla-pm-control-height: var(--cla-pm-toggle);
     --cla-pm-control-gap: 3px;
     --cla-pm-controls: calc(3 * (var(--cla-pm-action) + var(--cla-pm-control-gap)) + var(--cla-pm-toggle));
 }
@@ -1176,6 +1177,20 @@ body.cla-preset-drag-guard [id$="prompt_manager_list"] [data-pm-identifier][clas
 @media (pointer: coarse) {
     #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable {
         --cla-pm-toggle: 44px;
+    }
+}
+
+#completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact {
+    --cla-pm-action: max(22px, 1.375rem);
+    --cla-pm-toggle: 28px;
+    --cla-pm-control-height: 30px;
+    --cla-pm-control-gap: 2px;
+}
+@media (pointer: coarse) {
+    #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact {
+        --cla-pm-action: max(24px, 1.375rem);
+        --cla-pm-toggle: 38px;
+        --cla-pm-control-height: 42px;
     }
 }
 
@@ -1187,6 +1202,16 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     gap: 4px !important;
     box-sizing: border-box;
     padding-inline: 8px !important;
+}
+html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact
+    > li:is(.completion_prompt_manager_list_head, .completion_prompt_manager_prompt[data-pm-identifier]) {
+    column-gap: 3px !important;
+    padding-inline: 6px !important;
+}
+html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact
+    > li.completion_prompt_manager_prompt[data-pm-identifier] {
+    padding-block: 0.375em !important;
+    margin-block-end: 0.375em !important;
 }
 #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable
     > li[data-pm-identifier]:where(:not(.completion_prompt_manager_prompt_invisible, .cla-preset-fold-hidden, [hidden])) {
@@ -1254,7 +1279,7 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable .prompt_manager_prompt_controls {
     display: grid !important;
     grid-template-columns: repeat(3, var(--cla-pm-action)) var(--cla-pm-toggle) !important;
-    grid-template-rows: var(--cla-pm-toggle) !important;
+    grid-template-rows: var(--cla-pm-control-height) !important;
     align-items: center;
     gap: var(--cla-pm-control-gap) !important;
     width: auto !important;
@@ -1267,8 +1292,13 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     justify-content: center;
     box-sizing: border-box;
     width: 100% !important;
-    height: var(--cla-pm-toggle) !important;
+    height: var(--cla-pm-control-height) !important;
     margin: 0 !important;
+}
+html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact .prompt_manager_prompt_controls
+    > :is(.cla-preset-entry-more, .prompt-manager-detach-action, .prompt-manager-edit-action, .prompt-manager-toggle-action) {
+    min-width: 0 !important;
+    padding-inline: 0 !important;
 }
 #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable .prompt_manager_prompt_controls > span[class="fa-solid"]:empty {
     display: none !important;

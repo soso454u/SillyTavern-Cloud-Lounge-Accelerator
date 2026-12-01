@@ -46,6 +46,7 @@ export class PresetEntryGroups {
             automaticSubgroups: item?.automaticSubgroups === true,
             autoContinue: item?.autoContinue === true,
             fitNames: item?.fitNames === true,
+            compactRows: item?.compactRows !== false,
         };
     }
     saveMeta(context, meta, { expand } = {}) {
@@ -405,7 +406,7 @@ export class PresetEntryGroups {
                 if (value) row.style.setProperty(property, value, priority); else row.style.removeProperty(property);
             }
         }
-        this.rowStyles.clear(); this.list?.classList.remove('cla-preset-grouped-list', 'cla-preset-readable', 'cla-preset-hide-markers');
+        this.rowStyles.clear(); this.list?.classList.remove('cla-preset-grouped-list', 'cla-preset-readable', 'cla-preset-hide-markers', 'cla-preset-compact');
         this.renderedLayout = this.renderedRows = this.renderedView = this.searchSnapshot = null;
     }
     watchStatus(list, context) {
@@ -450,7 +451,7 @@ export class PresetEntryGroups {
             this.updateFolds(ids);
         });
     }
-    renderToolbar(list, context, { showMarkers, automaticSubgroups, autoContinue, fitNames }) {
+    renderToolbar(list, context, { showMarkers, automaticSubgroups, autoContinue, fitNames, compactRows }) {
         if (!this.root || this.toolbarKey !== context.key) {
             this.root?.remove();
             this.toolbarKey = context.key;
@@ -509,13 +510,22 @@ export class PresetEntryGroups {
             for (const [key, label, title] of [
                 ['autoContinue', '未分区条目自动接续', '默认关闭；开启后接续上一分区，并随该分区折叠和整组操作'],
                 ['fitNames', '缩小条目名称以显示全文', '默认关闭；只缩小放不下的条目名称，保持单行，名称很长时文字会较小'],
+                ['compactRows', '紧凑条目布局', '收紧右侧操作间距和条目高度；取消勾选恢复原间距'],
             ]) {
                 const option = this.node('label', '', 'cla-preset-group-tools cla-preset-display-option'); option.title = title;
                 this[key] = this.node('input'); this[key].type = 'checkbox';
                 this.listen(this[key], 'change', () => {
                     const ctx = this.context();
                     if (!currentScope() || !this.valid(ctx)) return;
-                    this.run(() => { this.saveMeta(ctx, { ...this.meta(ctx), [key]: this[key].checked }); this.render(); });
+                    this.run(() => {
+                        this.saveMeta(ctx, { [key]: this[key].checked });
+                        if (key === 'compactRows') {
+                            this.list.classList.toggle('cla-preset-compact', this.compactRows.checked);
+                            this.nameFit?.invalidateLayout();
+                        } else {
+                            this.render();
+                        }
+                    });
                     this[key].checked = this.meta(ctx)[key];
                 });
                 option.append(this[key], this.node('span', label)); options.push(option);
@@ -537,7 +547,7 @@ export class PresetEntryGroups {
             }));
             this.feedback = this.node('small', '', 'cla-preset-group-feedback'); this.feedback.setAttribute('role', 'status');
             settings.append(bar, views, markerVisibility, automatic, ...options, tools); this.root.append(settings, this.feedback);
-            toolbarRecords.set(this.root, Object.fromEntries(['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'autoContinue', 'fitNames', 'groupViewButton', 'rawViewButton', 'feedback'].map(key => [key, this[key]])));
+            toolbarRecords.set(this.root, Object.fromEntries(['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'autoContinue', 'fitNames', 'compactRows', 'groupViewButton', 'rawViewButton', 'feedback'].map(key => [key, this[key]])));
         }
         const toolbarAnchor = list.parentElement?.querySelector('[class$="prompt_manager_header"]') || list;
         if (this.root.parentElement !== toolbarAnchor.parentElement || this.root.nextElementSibling !== toolbarAnchor) toolbarAnchor.before(this.root);
@@ -547,6 +557,7 @@ export class PresetEntryGroups {
         if (this.automaticSubgroups.checked !== automaticSubgroups) this.automaticSubgroups.checked = automaticSubgroups;
         if (this.autoContinue.checked !== autoContinue) this.autoContinue.checked = autoContinue;
         if (this.fitNames.checked !== fitNames) this.fitNames.checked = fitNames;
+        if (this.compactRows.checked !== compactRows) this.compactRows.checked = compactRows;
         for (const [button, pressed] of [[this.groupViewButton, !this.rawOrder], [this.rawViewButton, this.rawOrder]]) {
             if (button.getAttribute('aria-pressed') !== String(pressed)) button.setAttribute('aria-pressed', String(pressed));
         }
@@ -693,6 +704,7 @@ export class PresetEntryGroups {
             this.boundControls.delete(node);
         }
         this.host.selection?.render(); this.watchStatus(list, context);
+        list.classList.toggle('cla-preset-compact', meta.compactRows);
         this.configureNameFit(meta.fitNames);
     }
     syncSortable() {
@@ -870,7 +882,7 @@ export class PresetEntryGroups {
         this.folderNodes.clear(); this.rowMembership.clear(); this.rowStyles.clear();
         this.unassignedNodes.clear();
         this.list = this.root = this.feedback = null;
-        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.autoContinue = this.fitNames = this.groupViewButton = this.rawViewButton = null;
+        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.autoContinue = this.fitNames = this.compactRows = this.groupViewButton = this.rawViewButton = null;
         this.renderedRows = this.renderedLayout = this.renderedView = this.searchSnapshot = null;
     }
     restoreView(bind = true) {
@@ -912,7 +924,7 @@ export class PresetEntryGroups {
         this.clearDisplay(); this.root?.remove(); this.root = null; this.toolbarKey = null; this.feedback = null;
         // These controls belong to the removed toolbar. Their listeners close
         // over its preset context; keeping even one child retains that tree.
-        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.autoContinue = this.fitNames = this.groupViewButton = this.rawViewButton = null;
+        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.autoContinue = this.fitNames = this.compactRows = this.groupViewButton = this.rawViewButton = null;
         for (const list of this.sortRecords.keys()) this.protectSortable(list, false);
         this.sortRecords.clear(); this.list = null;
         this.renderedRows = this.renderedLayout = this.renderedView = this.searchSnapshot = null;
