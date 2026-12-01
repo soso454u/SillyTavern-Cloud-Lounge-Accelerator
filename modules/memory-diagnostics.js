@@ -40,7 +40,7 @@ function readAnimations(documentRef) {
     } catch { return null; }
 }
 
-function readDocument(documentRef, limit = NODE_LIMIT, frames = []) {
+function readDocument(documentRef, limit = NODE_LIMIT, frames = [], detailed = true) {
     const result = { elements: 0, iframes: 0, images: 0, gifImages: 0, decodedImagePixels: 0, playingMedia: 0, capped: false };
     try {
         if (!documentRef?.documentElement || typeof documentRef.createTreeWalker !== 'function') return null;
@@ -49,19 +49,28 @@ function readDocument(documentRef, limit = NODE_LIMIT, frames = []) {
             result.elements++;
             if (node.nodeName === 'IFRAME') {
                 result.iframes++;
-                if (frames.length < FRAME_LIMIT) frames.push(node);
+                if (detailed && frames.length < FRAME_LIMIT) frames.push(node);
             } else if (node.nodeName === 'IMG') {
                 result.images++;
-                if (/\.gif(?:[?#]|$)/i.test(node.currentSrc || node.src || '')) result.gifImages++;
-                result.decodedImagePixels += (positiveNumber(node.naturalWidth) || 0) * (positiveNumber(node.naturalHeight) || 0);
-            } else if (['VIDEO', 'AUDIO'].includes(node.nodeName) && node.paused === false && !node.ended) {
+                if (detailed) {
+                    if (/\.gif(?:[?#]|$)/i.test(node.currentSrc || node.src || '')) result.gifImages++;
+                    result.decodedImagePixels += (positiveNumber(node.naturalWidth) || 0) * (positiveNumber(node.naturalHeight) || 0);
+                }
+            } else if (detailed && ['VIDEO', 'AUDIO'].includes(node.nodeName) && node.paused === false && !node.ended) {
                 result.playingMedia++;
             }
             if (result.elements >= limit) { result.capped = true; break; }
         }
-        result.animations = readAnimations(documentRef);
+        if (detailed) result.animations = readAnimations(documentRef);
         return result;
     } catch { return null; }
+}
+
+export function collectDocumentCounts(documentRef = globalThis.document) {
+    const result = readDocument(documentRef, NODE_LIMIT, null, false);
+    if (!result) return null;
+    const { elements, iframes, images, capped } = result;
+    return { elements, iframes, images, capped };
 }
 
 function readRegion(documentRef, roots) {

@@ -1,4 +1,4 @@
-import { collectMemoryDiagnostics } from '../modules/memory-diagnostics.js';
+import { collectDocumentCounts, collectMemoryDiagnostics } from '../modules/memory-diagnostics.js';
 import { copyDiagnosticText } from '../modules/interaction-diagnostics.js';
 import { button, element, number, pairs, size } from './resource-elements.js';
 
@@ -52,6 +52,9 @@ function showTrend(target, report, samples) {
     const supported = type => report.supported.includes(type);
     const blockingTimes = report.longAnimationFrames.map(frame => frame.blockingMs).filter(Number.isFinite);
     const lastGeneration = report.generations.at(-1);
+    const history = report.interactions.filter(item => item.operation === 'history-loaded' && Number.isFinite(item.domUpdateMs));
+    const swipes = report.interactions.filter(item => item.operation === 'message-swiped');
+    const lastDocument = samples.at(-1);
     const stageText = lastGeneration?.stages.map(stage => `${({
         'generation-started': '生成开始', 'first-token': '首字', 'message-received': '收到消息', 'message-rendered': '渲染完成',
         'dom-committed': '正文插入', 'render-settled': '渲染稳定', 'generation-ended': '生成结束',
@@ -62,6 +65,9 @@ function showTrend(target, report, samples) {
             ['长任务 / 最长', supported('longtask') ? `${report.longTasks.length} 次 · ${Math.max(0, ...report.longTasks.map(task => task.durationMs))} ms` : UNAVAILABLE],
             ['长动画帧 / 最大阻塞', supported('long-animation-frame') ? `${report.longAnimationFrames.length} 次 · ${blockingTimes.length ? Math.max(...blockingTimes) + ' ms' : '—'}` : UNAVAILABLE],
             ['聊天滚动 / 最大事件间隔', scroll.length ? `${scroll.length} 段 · ${Math.max(0, ...scroll.map(item => item.maxEventGapMs ?? 0))} ms` : '未记录到滚动'],
+            ['历史加载 / 点击至原生事件最长', history.length ? `${history.length} 次 · ${Math.max(...history.map(item => item.domUpdateMs))} ms` : '未记录到点击后的加载事件'],
+            ['Swipe 原生事件 / 至后续帧最长', swipes.length ? `${swipes.length} 次 · ${Math.max(...swipes.map(item => item.nextFrameMs))} ms` : '未记录到 Swipe'],
+            ['最近采样 DOM / 图片', lastDocument ? `${count(lastDocument.elements, lastDocument.capped)} / ${count(lastDocument.images, lastDocument.capped)}` : UNAVAILABLE],
             ['生成与渲染', stageText || '未记录到生成'],
         ]));
     const evidence = [];
@@ -136,15 +142,18 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
     const memory = element('div'), trend = element('div'), controls = element('div', null, 'cla-resource-toolbar');
     const runView = element('div');
     let run, runController;
-    let snapshot, report, samples = [], timer, owned = false, disposed = false, chatId, epoch = 0;
-    const recordSample = () => {
-        if (isBusy()) return;
+    let snapshot, report, samples = [], owned = false, disposed = false, chatId, epoch = 0;
+    const recordSample = ({ usedBytes }) => {
+        if (disposed || isBusy()) return;
         const nextId = getChatId?.();
         if (nextId !== chatId) { epoch++; chatId = nextId; }
-        const current = samplePage(options);
-        if (!current.dom) return;
-        samples.push({ at: Date.now(), epoch, elements: current.dom.elements, frames: current.dom.iframes, capped: current.dom.capped, heap: current.heap.usedBytes, lifecycle: current.lifecycle });
-        if (samples.length > 8) samples.shift();
+        const current = collectDocumentCounts();
+        if (!current) return;
+        samples.push({
+            at: Date.now(), epoch, elements: current.elements, frames: current.iframes,
+            images: current.images, capped: current.capped, heap: usedBytes,
+            lifecycle: options.getLifecycleDiagnostics?.() ?? null,
+        });
     };
     const detect = button('立即检测', () => {
         if (isBusy()) { reportStatus('请在生成、更新聊天及滚动结束后检测。'); return; }
@@ -156,8 +165,13 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
     end.disabled = true;
     const start = button('记录 30 秒', () => {
         if (isBusy()) { reportStatus('请在生成、更新聊天及滚动结束后开始记录。'); return; }
-        if (!performanceDiagnostics?.start(() => {
-            clearInterval(timer);
+        if (!performanceDiagnostics || performanceDiagnostics.active) {
+            reportStatus('当前已有性能记录，或浏览器不支持记录。');
+            return;
+        }
+        samples = [];
+        epoch = 0;
+        if (!performanceDiagnostics.start(() => {
             owned = false;
             chatId = null;
             if (disposed) return;
@@ -166,12 +180,8 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
             end.disabled = true;
             showTrend(trend, report, samples);
             reportStatus('性能记录已结束');
-        })) { reportStatus('当前已有性能记录，或浏览器不支持记录。'); return; }
+        }, { onSample: recordSample })) { reportStatus('浏览器不支持性能记录。'); return; }
         owned = true;
-        samples = [];
-        epoch = 0;
-        recordSample();
-        timer = setInterval(recordSample, 5000);
         start.disabled = true;
         end.disabled = false;
         reportStatus('正在记录 30 秒性能数据…');
@@ -217,7 +227,6 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
         disposed = true;
         runController?.abort();
         runController = run = null;
-        clearInterval(timer);
         if (owned) performanceDiagnostics.stop();
         snapshot = report = chatId = null;
         samples = [];

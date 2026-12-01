@@ -100,38 +100,47 @@ async function trimCache(cache) {
     if (overflow > 0) await Promise.all(keys.slice(0, overflow).map(key => cache.delete(key)));
 }
 
-async function fetchAndCache(request, cacheMode = 'no-cache') {
-    const networkRequest = new Request(request, { cache: cacheMode, credentials: 'same-origin' });
-    const response = await fetch(networkRequest);
-    const contentLength = Number(response.headers.get('content-length') || 0);
-    const withinSizeLimit = !Number.isFinite(contentLength) || contentLength <= 0 || contentLength <= MAX_RESOURCE_BYTES;
-    if (isCacheableResponse(response) && withinSizeLimit) {
-        const cache = await openRuntimeCache();
-        await cache.put(request, response.clone());
+async function storeResponse(cache, request, response, preserveBody = false) {
+    let cacheResponse = null;
+    try {
+        const contentLength = Number(response.headers.get('content-length') || 0);
+        const withinSizeLimit = !Number.isFinite(contentLength) || contentLength <= 0 || contentLength <= MAX_RESOURCE_BYTES;
+        if (!isCacheableResponse(response) || !withinSizeLimit) return false;
+        cacheResponse = preserveBody ? response.clone() : response;
+        await cache.put(request, cacheResponse);
         runtimeWrites += 1;
         writesSinceTrim += 1;
         if (writesSinceTrim >= 50) {
             writesSinceTrim = 0;
-            await trimCache(cache);
+            await trimCache(cache).catch(() => {});
         }
+        return true;
+    } catch {
+        // Storage or quota failures must not replace the network response.
+        return false;
+    } finally {
+        const unused = preserveBody ? cacheResponse : response;
+        if (unused && !unused.bodyUsed) void unused.body?.cancel().catch(() => {});
     }
-    return response;
 }
 
 async function cacheFirst(request) {
-    const cache = await openRuntimeCache();
-    const cached = await cache.match(request);
-    if (cached) {
-        runtimeHits += 1;
-        return cached;
+    let cache;
+    try {
+        cache = await openRuntimeCache();
+        const cached = await cache.match(request);
+        if (cached) {
+            runtimeHits += 1;
+            return cached;
+        }
+    } catch {
+        // Storage can be disabled or unavailable as a worker starts.
+        cache = null;
     }
     runtimeMisses += 1;
-    return fetchAndCache(request);
-}
-
-async function handlePotentialStaticRequest(event) {
-    if (!isEligibleRequest(event.request)) return fetch(event.request);
-    return cacheFirst(event.request);
+    const response = await fetch(new Request(request, { cache: 'no-cache', credentials: 'same-origin' }));
+    if (cache) await storeResponse(cache, request, response, true);
+    return response;
 }
 
 function isExtensionMutation(request) {
@@ -176,8 +185,8 @@ async function warmUrls(urls) {
             try {
                 const request = new Request(new URL(rawUrl, self.location.origin), { credentials: 'same-origin' });
                 if (await cache.match(request)) continue;
-                await fetchAndCache(request, 'force-cache');
-                if (await cache.match(request)) warmed += 1;
+                const response = await fetch(new Request(request, { cache: 'force-cache', credentials: 'same-origin' }));
+                if (await storeResponse(cache, request, response)) warmed += 1;
             } catch {
                 // Optional warm-up failures never block the remaining queue.
             }
@@ -229,7 +238,7 @@ self.addEventListener('fetch', event => {
         return;
     }
     if (!isEligibleRequest(event.request)) return;
-    event.respondWith(handlePotentialStaticRequest(event));
+    event.respondWith(cacheFirst(event.request));
 });
 
 self.addEventListener('message', event => {

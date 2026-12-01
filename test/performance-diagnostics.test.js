@@ -225,15 +225,21 @@ test('long-task attribution exports only coarse frame metadata, never frame URLs
 test('opt-in capture samples only numeric heap stages and clears its sample timer on stop', () => {
     const env = fixture();
     const diagnostics = new PerformanceDiagnostics(env.windowRef);
-    diagnostics.start(() => {});
+    const pageSamples = [];
+    diagnostics.start(() => {}, { onSample: ({ stage }) => pageSamples.push(stage) });
+    assert.equal(env.timers.size, 2, 'page sampling adds no timer');
     env.setHeap(250);
     env.advance(10000);
     env.runTimer(10000);
+    env.advance(20000);
+    env.runTimer(10000);
+    assert.equal(env.timers.size, 1, 'the capture deadline also serves as the last sample');
     env.setHeap(500);
-    env.advance(15000);
+    env.advance(25000);
     const report = diagnostics.stop();
+    assert.deepEqual(pageSamples, ['start', '10s', '20s', 'end']);
     assert.deepEqual(report.heapStages.map(({ stage, usedBytes }) => [stage, usedBytes]), [
-        ['start', 100], ['10s', 250], ['end', 500],
+        ['start', 100], ['10s', 250], ['20s', 250], ['end', 500],
     ]);
     assert.equal(report.schema, 2);
     assert.equal(report.heapCoverage.includes('no forced GC'), true);

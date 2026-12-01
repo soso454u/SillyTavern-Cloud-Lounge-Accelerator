@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectMemoryDiagnostics } from '../modules/memory-diagnostics.js';
+import { collectDocumentCounts, collectMemoryDiagnostics } from '../modules/memory-diagnostics.js';
 
 function documentFixture(nodes, animations = []) {
     const documentElement = {};
@@ -76,4 +76,15 @@ test('samples at most eight embedded documents and tolerates missing document AP
     assert.equal(result.embedded.length, 8);
     assert.equal(reads, 8);
     assert.equal(collectMemoryDiagnostics({ documentRef: {}, performanceRef: {} }).dom, null);
+});
+
+test('in-capture counts do not read images, embed documents, or enumerate animations', () => {
+    const reads = [];
+    const documentRef = documentFixture([
+        { nodeName: 'IMG', get currentSrc() { reads.push('image'); } },
+        { nodeName: 'IFRAME', get contentDocument() { reads.push('frame'); } },
+    ]);
+    documentRef.getAnimations = () => { reads.push('animation'); };
+    assert.deepEqual(collectDocumentCounts(documentRef), { elements: 2, iframes: 1, images: 1, capped: false });
+    assert.deepEqual(reads, []);
 });

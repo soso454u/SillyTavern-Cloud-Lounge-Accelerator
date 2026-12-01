@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 
 import {
     ACCELERATOR_VERSION,
@@ -85,4 +86,38 @@ test('worker clears caches after extension changes and version signatures', () =
     assert.equal(source.match(/caches\.open\(CACHE_NAME\)/g)?.length, 1);
     assert.doesNotMatch(source, /allowThirdPartyAssets/);
     assert.doesNotMatch(source, /importScripts\s*\(/);
+});
+
+test('worker warm-up writes the original response with one lookup and storage failure falls back to network', async () => {
+    const origin = 'https://tavern.example';
+    const entries = new Map();
+    let lookups = 0, writes = 0, clones = 0, requests = 0, failWrites = false;
+    const cache = {
+        async match(request) { lookups++; return entries.get(request.url); },
+        async put(request, response) {
+            writes++;
+            if (failWrites) throw new Error('quota exceeded');
+            entries.set(request.url, new Response(await response.text()));
+        },
+        async keys() { return [...entries.keys()]; },
+    };
+    const { warmUrls, cacheFirst } = runInNewContext(createServiceWorkerSource() + '\n({ warmUrls, cacheFirst });', {
+        self: { addEventListener() {}, location: { origin } }, Request, URL,
+        caches: { async open() { return cache; } },
+        async fetch() {
+            requests++;
+            const response = new Response('native script');
+            Object.defineProperty(response, 'type', { value: 'basic' });
+            response.clone = () => { clones++; return Response.prototype.clone.call(response); };
+            return response;
+        },
+    });
+    const url = origin + '/script.js';
+    assert.equal(await warmUrls([url]), 1);
+    assert.deepEqual({ lookups, writes, clones, requests }, { lookups: 1, writes: 1, clones: 0, requests: 1 });
+    assert.equal(await warmUrls([url]), 0);
+    assert.equal(requests, 1);
+    failWrites = true;
+    assert.equal(await (await cacheFirst(new Request(origin + '/style.css'))).text(), 'native script');
+    assert.deepEqual({ lookups, writes, clones, requests }, { lookups: 3, writes: 2, clones: 1, requests: 2 });
 });

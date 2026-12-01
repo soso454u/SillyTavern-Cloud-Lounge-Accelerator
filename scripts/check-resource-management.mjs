@@ -737,6 +737,15 @@ async function appearanceSmoke(browser, url) {
         if (label === 'desktop-light') {
             assert.equal(await rankings.getByRole('button', { name: new RegExp(rankedName) }).count(), 0);
             assert.ok(await page.getByText('文件可能已变更，容量仍为上次扫描的数据。').isVisible());
+            await page.getByRole('button', { name: '内存诊断' }).click();
+            await page.getByRole('button', { name: '记录 30 秒' }).click();
+            await page.getByRole('button', { name: '打开面板' }).click();
+            await page.getByRole('button', { name: '结束记录' }).click();
+            await page.getByRole('button', { name: '复制诊断' }).click();
+            const samples = await page.evaluate(() => JSON.parse(window.copiedText).documentSamples);
+            assert.equal(samples.length, 2, 'a short manual capture samples start and stop');
+            assert.ok(samples.every(sample => sample.elements > 0 && Number.isInteger(sample.images)));
+            assert.equal(await page.evaluate(() => window.performanceDiagnostics.active), false);
         }
         await page.getByRole('button', { name: '关闭', exact: true }).click();
         await page.getByRole('dialog').waitFor({ state: 'detached' });

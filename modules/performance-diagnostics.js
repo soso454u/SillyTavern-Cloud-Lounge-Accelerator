@@ -159,10 +159,13 @@ export class PerformanceDiagnostics {
 
     get active() { return this.session !== null; }
 
-    start(onFinish) {
+    start(onFinish, { onSample } = {}) {
         if (this.active || !this.performance?.now) return false;
         const current = this.session = {
             start: this.performance.now(), startedAt: new Date().toISOString(), onFinish,
+            onSample: onSample && (sample => {
+                try { onSample(sample); } catch { /* An optional page sample must not interrupt capture. */ }
+            }),
             listeners: [], observers: [], frames: new Set(), interactions: [],
             longtask: [], 'long-animation-frame': [], dropped: {}, supported: [],
             generationRequests: [], worldRequests: [], dataRequests: [], characterOperations: [], unhandledRejections: [],
@@ -365,11 +368,14 @@ export class PerformanceDiagnostics {
         const sampleHeap = () => {
             if (this.session !== current) return;
             const atMs = ms(this.performance.now() - current.start);
-            current.heapStages.push({ stage: `${Math.round(atMs / 1000)}s`, atMs, ...this.readHeap() });
-            current.heapTimer = this.window.setTimeout(sampleHeap, HEAP_SAMPLE_MS);
+            const sample = { stage: `${Math.round(atMs / 1000)}s`, atMs, ...this.readHeap() };
+            current.heapStages.push(sample);
+            if (atMs + HEAP_SAMPLE_MS < CAPTURE_MS) current.heapTimer = this.window.setTimeout(sampleHeap, HEAP_SAMPLE_MS);
+            current.onSample?.(sample);
         };
         current.heapTimer = this.window.setTimeout(sampleHeap, HEAP_SAMPLE_MS);
         current.timer = this.window.setTimeout(() => this.stop(), CAPTURE_MS);
+        current.onSample?.(current.heapStages[0]);
         return true;
     }
 
@@ -640,6 +646,7 @@ export class PerformanceDiagnostics {
             dataTimingCoverage: 'Resource Timing only; does not separate upload, server parsing, JSON processing, DOM rendering or image decoding',
             dropped: current.dropped,
         };
+        current.onSample?.(current.heapStages.at(-1));
         current.onFinish?.();
         return this.report;
     }
