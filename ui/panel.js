@@ -1,3 +1,4 @@
+import { icon } from './resource-elements.js';
 import { createAdvancedPanel } from './advanced-panel.js';
 import { createPerformancePanel } from './performance-panel.js';
 import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize } from '../client-core.js';
@@ -15,6 +16,8 @@ function createSwitch(key, title, description, checked, onChange) {
     const note = document.createElement('small');
     note.textContent = description;
     text.append(name, note);
+    const glyph = icon(({regexCollections:'presets',presetEntryActions:'presets',presetTokenPreview:'storage',secretKeyBatch:'backups',chatHistoryBatch:'chats',autoConnect:'transfer',separatePresetConnection:'settings',modelListPreview:'memory'})[key] ?? 'settings');
+    row.prepend(glyph);
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.checked = checked;
@@ -88,7 +91,23 @@ function createLazyGroup(title, build, onClose = () => {}) {
     const element = document.createElement('details');
     element.className = 'cla-advanced';
     const summary = document.createElement('summary');
-    summary.textContent = title;
+    const metadata = {
+        '角色卡与世界书': ['characters', '直接进入资源列表，预览内容与关联记录'],
+        '存储与资源管理': ['folder', '存储概览 · 文件管理 · 缓存清理 · 内存诊断'],
+        '条目转移': ['transfer', '世界书、正则与预设的双栏复制和移动'],
+    }[title];
+    element.classList.add('cla-management-group');
+    const text = document.createElement('span');
+    const name = document.createElement('strong');
+    name.textContent = title;
+    const description = document.createElement('small');
+    description.textContent = metadata?.[1] ?? '';
+    text.append(name, description);
+    summary.append(icon(metadata?.[0] ?? 'folder'), text);
+    const arrow = document.createElement('span');
+    arrow.className = 'cla-group-arrow';
+    arrow.setAttribute('aria-hidden', 'true');
+    summary.append(arrow);
     element.append(summary);
     let body;
     element.addEventListener('toggle', () => {
@@ -103,54 +122,45 @@ function createLazyGroup(title, build, onClose = () => {}) {
 }
 
 function createResourceEntry(options) {
-    let panel, generation = 0;
+    let panel, generation = 0, compactHost;
     const close = () => { generation++; panel?.close(); };
+    const open = async (opener, collection) => {
+        const current = ++generation;
+        const { ResourcePanel } = await import('./resource-panel.js');
+        if (current !== generation || !opener.isConnected) return;
+        panel ??= new ResourcePanel({ ...options });
+        await panel.open(opener, { collection, compactHost: compactHost ?? opener.closest('.cla-advanced-body') ?? opener.parentElement });
+    };
     const group = createLazyGroup('存储与资源管理', body => {
+        compactHost = body;
+        const openButton = createButton('打开资源管理', 'fa-solid fa-hard-drive', () => open(openButton));
         const note = document.createElement('small');
-        note.textContent = '查看酒馆缓存、文件大小、存储占用与内存状态，支持多选删除及一键安全清理。';
-        const open = createButton('打开资源管理', 'fa-solid fa-hard-drive', async () => {
-            const current = ++generation;
-            const { ResourcePanel } = await import('./resource-panel.js');
-            if (current !== generation || !group.element.isConnected || !group.element.open) return;
-            panel ??= new ResourcePanel({ ...options, compactHost: body });
-            await panel.open(open);
-        });
-        body.append(note, open);
+        note.textContent = '在一个窗口查看文件、角色卡、世界书与关联聊天，按需扫描和清理。';
+        body.append(note, openButton);
     }, close);
     group.element.classList.add('cla-resource-entry');
-    return group;
+    return { ...group, open };
 }
 
-// These IDs and drawer states are native index.html/script.js entry points.
-// Click through the existing handlers; do not load or replace their managers.
-function openNativeManagement(kind) {
-    const character = kind === 'characters';
-    const drawer = document.getElementById(character ? 'right-nav-panel' : 'WorldInfo');
-    const icon = document.getElementById(character ? 'rightNavDrawerIcon' : 'WIDrawerIcon');
-    const list = character ? document.getElementById('rm_button_characters') : null;
-    if (!drawer || !icon || character && !list) throw new Error('当前酒馆未找到原生管理入口');
-    if (drawer.classList.contains('closedDrawer')) icon.click();
-    if (character) list.click();
-}
-
-function createNativeManagementEntry(settings, onSettingChange) {
+function createCollectionManagementEntry(settings, onSettingChange, resources) {
     return createLazyGroup('角色卡与世界书', body => {
-        for (const [key, kind, title, icon] of [
-            ['characterManagement', 'characters', '角色卡管理', 'fa-solid fa-address-card'],
-            ['worldBookManagement', 'worlds', '世界书管理', 'fa-solid fa-book-atlas'],
+        for (const [key, kind, title, glyph] of [
+            ['characterManagement', 'characters', '角色卡管理', 'characters'],
+            ['worldBookManagement', 'worlds', '世界书管理', 'worlds'],
         ]) {
-            const open = createButton(`打开${title}`, icon, () => openNativeManagement(kind));
-            open.disabled = settings[key] === false;
+            const open = createButton(`打开${title}`, '', () => resources.open(open, kind));
+            open.prepend(icon(glyph));
+            open.disabled = settings[key] === false || !resources;
             const row = document.createElement('div');
             row.className = 'cla-management-row';
-            row.append(createSwitch(key, title, '启用此管理入口，使用酒馆原生管理界面', settings[key] !== false, async (name, value) => {
+            row.append(createSwitch(key, title, '在资源管理中预览、查看关联记录及管理文件', settings[key] !== false, async (name, value) => {
                 await onSettingChange(name, value);
                 settings[name] = value;
-                open.disabled = !value;
+                open.disabled = !value || !resources;
             }), open);
             body.append(row);
         }
-    });
+    }, () => resources?.close());
 }
 
 function createTransferEntry(settings, onSettingChange, options) {
@@ -395,7 +405,7 @@ export class SettingsPanel {
             ['modelListPreview', '可用模型快速回显', '按端点和密钥分别短暂缓存最近列表；后台仍用原生连接刷新，首次访问需等待接口'],
         ]) miniPage.append(createSwitch(key, title, description, this.settings[key], this.onSettingChange));
         this.resourceEntry = this.resourceOptions ? createResourceEntry(this.resourceOptions) : null;
-        this.nativeEntry = createNativeManagementEntry(this.settings, this.onSettingChange);
+        this.nativeEntry = createCollectionManagementEntry(this.settings, this.onSettingChange, this.resourceEntry);
         this.transferEntry = this.resourceOptions ? createTransferEntry(this.settings, this.onSettingChange, this.resourceOptions) : null;
         miniPage.append(this.nativeEntry.element);
         if (this.resourceEntry) miniPage.append(this.resourceEntry.element);

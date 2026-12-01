@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const worldFixture = process.env.CLA_WORLD_FIXTURE ? JSON.parse(await readFile(process.env.CLA_WORLD_FIXTURE, 'utf8')) : null;
-const assets=new Map(await Promise.all(['modules/transfer-menu.js','modules/transfer-tools.js','modules/content-transfer.js','modules/auto-connect.js','utils/transfer-drag.js','utils/press-sweep-selection.js','utils/regex-collections.js','utils/transfer-editor-style.js','utils/transfer-reader-stats.js','utils/transfer-list-model.js','style.css'].map(async path=>['/'+path,await readFile(new URL('../'+path,import.meta.url),'utf8')])));
+const assets=new Map(await Promise.all(['modules/interaction-diagnostics.js','modules/diagnostic-source.js','client-core.js','modules/transfer-menu.js','modules/transfer-tools.js','modules/content-transfer.js','modules/auto-connect.js','utils/transfer-drag.js','utils/press-sweep-selection.js','utils/regex-collections.js','utils/transfer-editor-style.js','utils/transfer-reader-stats.js','utils/transfer-list-model.js','style.css'].map(async path=>['/'+path,await readFile(new URL('../'+path,import.meta.url),'utf8')])));
 const manifest=JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
 // Emulate a browser with the old unversioned CSS cached. The native manifest
 // loader must request the new versioned URL to get the matching four controls.
@@ -39,9 +39,9 @@ assets.set('/openai.js','export const promptManager = {render(){}}');
 assets.set('/popup.js',`
 export const POPUP_TYPE={TEXT:1,CONFIRM:2};export const POPUP_RESULT={AFFIRMATIVE:1};
 export class Popup{
-constructor(content,type,text,options){this.content=content;this.options=options;this.dialog=document.createElement('dialog');this.dialog.className='fixture-popup popup';this.dlg=this.dialog;const body=document.createElement('div');body.className='popup-body';const wrapper=document.createElement('div');wrapper.className='popup-content';this.buttonControls=document.createElement('div');this.buttonControls.className='popup-controls';wrapper.append(content);body.append(wrapper,this.buttonControls);this.dialog.append(body);const close=document.createElement('button');close.id='fixture-close';close.textContent='关闭';close.className='menu_button';close.onclick=()=>this.complete(0);this.buttonControls.append(close);if(type===2){close.dataset.editorCancel='';close.textContent='取消';const save=document.createElement('button');save.textContent='保存';save.className='menu_button';save.dataset.editorSave='';save.onclick=()=>this.complete(1);this.buttonControls.append(save)}this.dialog.oncancel=e=>{e.preventDefault();this.complete(0)}}
+constructor(content,type,text,options){this.content=content;this.options=options;this.onClose=options.onClose;this.dialog=document.createElement('dialog');this.dialog.className='fixture-popup popup';this.dlg=this.dialog;const body=document.createElement('div');body.className='popup-body';const wrapper=document.createElement('div');wrapper.className='popup-content';this.buttonControls=document.createElement('div');this.buttonControls.className='popup-controls';wrapper.append(content);body.append(wrapper,this.buttonControls);this.dialog.append(body);const close=document.createElement('button');close.id='fixture-close';close.textContent='关闭';close.className='menu_button';close.onclick=()=>this.complete(0);this.buttonControls.append(close);if(type===2){close.dataset.editorCancel='';close.textContent='取消';const save=document.createElement('button');save.textContent='保存';save.className='menu_button';save.dataset.editorSave='';save.onclick=()=>this.complete(1);this.buttonControls.append(save)}this.dialog.oncancel=e=>{e.preventDefault();this.complete(0)}}
 show(){document.body.append(this.dialog);this.dialog.showModal();return new Promise(r=>this.resolve=r)}
-async complete(value){this.result=value;if(await this.options.onClosing?.(this)===false)return;await this.options.onClose?.();this.dialog.close();this.dialog.remove();this.resolve?.(value)}
+async complete(value){this.result=value;if(await this.options.onClosing?.(this)===false)return;await this.onClose?.(this);this.dialog.close();this.dialog.remove();this.resolve?.(value)}
 static show={confirm:async(header,content)=>{window.confirmations++;const dialog=document.createElement('dialog');dialog.id='confirm-transfer';dialog.append(content);document.body.append(dialog);dialog.showModal();return new Promise(resolve=>{for(const [id,text,value]of [['approve','确认',1],['cancel','取消',0]]){const button=document.createElement('button');button.id=id;button.textContent=text;button.className='menu_button';button.onclick=()=>{dialog.close();dialog.remove();resolve(value)};dialog.append(button)};dialog.oncancel=e=>{e.preventDefault();dialog.remove();resolve(null)}})}};
 }
 `);
@@ -148,8 +148,72 @@ try{
   };
   assert.equal(await page.locator('#cla-transfer-styles').count(),0);
   assert.equal(transferRequests.length,0,'the wand entry does not download the transfer implementation');
+  if(process.env.CLA_READER_COPY_SMOKE === '1') {
+    await page.evaluate(async () => {
+      const {Popup,POPUP_TYPE} = await import('/popup.js');
+      const host = document.createElement('div');
+      host.append(document.getElementById('extensionsMenu'));
+      window.settingsPopup = new Popup(host,POPUP_TYPE.TEXT,'',{});
+      void settingsPopup.show();
+      window.parentBackdrop = getComputedStyle(settingsPopup.dlg,'::backdrop').backgroundColor;
+    });
+  }
   await press(page.locator('#cla-transfer-menu'));await selected('0').waitFor();
   assert.equal(transferRequests.length,1,'the first click loads the transfer implementation once');assert.equal(await page.locator('.cla-transfer-item img').count(),0);
+  if(process.env.CLA_READER_COPY_SMOKE === '1') {
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedReader = text; } } });
+    });
+    const before = await page.evaluate(() => JSON.stringify({data:tools.sourceData, ids:[...tools.selected]}));
+    const frame = await page.locator('.cla-transfer-tool').evaluate(el=>({width:el.closest('dialog').getBoundingClientRect().width,height:el.closest('dialog').getBoundingClientRect().height}));
+    await press(page.locator('[data-cla-transfer-pane="source"] [data-cla-transfer-action="reader"]'));
+    const reader = page.locator('.cla-transfer-reader');
+    await reader.waitFor();
+    assert.equal(await page.locator('dialog.cla-transfer-underlay').count(), 2);
+    assert.equal(await page.locator('dialog.cla-transfer-underlay').first().evaluate(el=>getComputedStyle(el,'::backdrop').backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.equal(await reader.locator('article').count(), 20);
+    await press(reader.locator('.cla-transfer-pagination').getByRole('button',{name:'下一页',exact:true}));
+    const expected = await page.evaluate(async () => {
+      const { transferItems } = await import('/modules/content-transfer.js');
+      const data = await tools.repository.read(tools.refFor('source'));
+      return transferItems('world',data).sort((a,b)=>(a.value.displayIndex??0)-(b.value.displayIndex??0));
+    });
+    await reader.getByRole('button',{name:'复制筛选内容',exact:true}).click();
+    await reader.getByRole('status').getByText(`已复制 ${expected.length} 项`,{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>copiedReader), expected.map(item=>item.value.content??'').join('\n\n'));
+    await reader.locator('[data-filter="green"]').click();
+    const green = expected.filter(item=>!item.value.disable&&!item.value.constant&&!item.value.vectorized);
+    await reader.getByRole('button',{name:'复制筛选内容',exact:true}).click();
+    await reader.getByRole('status').getByText(`已复制 ${green.length} 项`,{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>copiedReader), green.map(item=>item.value.content??'').join('\n\n'));
+    await reader.getByRole('button',{name:'关闭',exact:true}).click();
+    await reader.waitFor({state:'detached'});
+    assert.equal(await page.locator('.cla-transfer-underlay').count(),1);
+    assert.equal(await page.evaluate(() => JSON.stringify({data:tools.sourceData, ids:[...tools.selected]})),before);
+    assert.deepEqual(await page.locator('.cla-transfer-tool').evaluate(el=>({width:el.closest('dialog').getBoundingClientRect().width,height:el.closest('dialog').getBoundingClientRect().height})),frame);
+    const columns = await page.locator('.cla-transfer-pane').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().x));
+    assert.ok(columns[1] > columns[0], 'both desktop and phone keep side-by-side panes');
+    await field('kind').selectOption('prompt');
+    await page.waitForFunction(()=>tools.refFor('source')?.kind==='prompt' && !tools.loading);
+    await press(page.locator('[data-cla-transfer-pane="source"] [data-cla-transfer-action="reader"]'));
+    await reader.waitFor();
+    await reader.getByRole('button',{name:'复制筛选内容',exact:true}).click();
+    await reader.getByRole('status').getByText('已复制 2 项',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>copiedReader),'preserve\n\n');
+    await reader.locator('[data-filter="disabled"]').click();
+    await reader.getByRole('button',{name:'复制筛选内容',exact:true}).click();
+    await reader.getByRole('status').getByText('已复制 1 项',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>copiedReader),'disabled text');
+    assert.deepEqual(writes, []);
+    await page.evaluate(()=>transferMenu.stop());
+    assert.equal(await page.locator('.cla-transfer-underlay').count(),0);
+    assert.equal(await page.evaluate(()=>getComputedStyle(settingsPopup.dlg,'::backdrop').backgroundColor===parentBackdrop),true);
+    await page.evaluate(()=>settingsPopup.complete(0));
+    assert.deepEqual(errors,[]);
+    console.log('Reader cross-page copy, source preservation and local backdrop smoke passed: '+(mobile?'touch':'desktop'));
+    await page.close();
+    continue;
+  }
   if(process.env.CLA_TRANSFER_SMOKE === '1') {
     await page.evaluate(()=>transferMenu.configure({transferWandShortcut:false}));
     assert.equal(await page.locator('#cla-transfer-menu').count(),0);

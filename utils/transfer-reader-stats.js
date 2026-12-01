@@ -44,3 +44,9 @@ export async function countReaderTokens(kind, items, countText, active = () => t
     }
     return totals;
 }
+
+// Reader copy uses the full snapshot in its existing display order, before paging.
+export function readerCopy(items, kind, filter = 'all') {
+    const selected = filter === 'all' ? items : items.filter(item => entryStatus(kind, item) === filter);
+    return { count: selected.length, text: selected.map(item => typeof item.value.content === 'string' ? item.value.content : '').join('\n\n') };
+}

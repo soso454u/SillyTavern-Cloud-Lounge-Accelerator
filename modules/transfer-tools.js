@@ -1,5 +1,6 @@
 export { default as transferStyles } from '../transfer.css';
-import { WORLD_FILTERS, PRESET_FILTERS, entryStatus, countReaderTokens } from '../utils/transfer-reader-stats.js';
+import { WORLD_FILTERS, PRESET_FILTERS, entryStatus, countReaderTokens, readerCopy } from '../utils/transfer-reader-stats.js';
+import { copyDiagnosticText } from './interaction-diagnostics.js';
 import { ensureTransferEditorStyles } from '../utils/transfer-editor-style.js';
 import { PressSweepSelection } from '../utils/press-sweep-selection.js';
 import { TransferDrag } from '../utils/transfer-drag.js';
@@ -113,6 +114,8 @@ const expandIcon = (collapse = false) => {
     svg.append(path); control.append(svg); return control;
 };
 
+const backdropUsers = new WeakMap();
+
 export class TransferTools {
     constructor({ scriptApi, extensionSettings = {}, isGenerating = () => false, onRegexSaved = () => {}, loadApis = () => Promise.all([
         import('../../../../world-info.js'), import('../../../../preset-manager.js'), import('../../../../popup.js'), import('../../../../openai.js').catch(() => null),
@@ -121,6 +124,32 @@ export class TransferTools {
         this.started = true;
         this.generation = 0;
         this.busy = false;
+    }
+
+    preparePopup(popup, resize = true) {
+        if (resize) popup.dlg?.classList.add('cla-transfer-dialog');
+        // Native Popup dialogs are body siblings in the top layer. Keep one
+        // native backdrop while this child is open; restore lower layers exactly.
+        const lower = [...document.querySelectorAll('dialog[open]')].filter(dialog => dialog !== popup.dlg);
+        for (const dialog of lower) {
+            const state = backdropUsers.get(dialog) ?? { count: 0, original: dialog.classList.contains('cla-transfer-underlay') };
+            state.count++;
+            backdropUsers.set(dialog, state);
+            dialog.classList.add('cla-transfer-underlay');
+        }
+        const onClose = popup.onClose;
+        popup.onClose = async (...args) => {
+            try { await onClose?.(...args); }
+            finally {
+                for (const dialog of lower) {
+                    const state = backdropUsers.get(dialog);
+                    if (state && --state.count === 0) {
+                        if (!state.original) dialog.classList.remove('cla-transfer-underlay');
+                        backdropUsers.delete(dialog);
+                    }
+                }
+            }
+        };
     }
 
     async open() {
@@ -138,7 +167,7 @@ export class TransferTools {
                 wide: true, large: true, leftAlign: true, okButton: '关闭',
                 onClose: () => { this.popup = null; this.nameSelection?.destroy(); this.nameSelection = null; this.dragger?.destroy(); this.dragger = null; this.generation++; this.view = null; this.loadSequence++; this.targetLoadSequence++; },
             });
-            popup.dlg?.classList.add('cla-transfer-dialog');
+            this.preparePopup(popup);
             if (popup.buttonControls) this.view.querySelector('.cla-transfer-heading').append(popup.buttonControls);
             this.popup = popup;
             this.chooseKind();
@@ -814,6 +843,20 @@ export class TransferTools {
                 filters.append(control);
             }
             const unit = node('small', '正文 Token', 'cla-transfer-reader-unit');
+            const copy = button('复制筛选内容', 'reader-copy');
+            const copyStatus = node('small');
+            copyStatus.setAttribute('role', 'status');
+            copy.addEventListener('click', async () => {
+                const snapshot = readerCopy(items, ref.kind, filter);
+                if (!snapshot.count) { copyStatus.textContent = '没有符合筛选的条目'; return; }
+                copy.disabled = true;
+                try {
+                    await copyDiagnosticText(snapshot.text);
+                    if (active()) copyStatus.textContent = `已复制 ${snapshot.count} 项`;
+                } catch (error) { if (active()) copyStatus.textContent = error.message || '复制失败'; }
+                finally { if (active()) copy.disabled = false; }
+            });
+            filters.append(copy, copyStatus);
             meta.append(total, filters, unit);
             const list = node('div', undefined, 'cla-transfer-reader-list');
             list.tabIndex = 0;
@@ -849,7 +892,7 @@ export class TransferTools {
                 wide: true, large: true, leftAlign: true, okButton: '关闭',
                 onClose: () => { if (this.readerPopup === popup) this.readerPopup = null; },
             });
-            popup.dlg?.classList.add('cla-transfer-dialog');
+            this.preparePopup(popup);
             if (popup.buttonControls) heading.append(popup.buttonControls);
             this.readerPopup = popup;
             const closed = this.readerClosed = popup.show();
@@ -977,6 +1020,7 @@ export class TransferTools {
                     this.updateControls();
                 },
             });
+            this.preparePopup(popup, false);
             this.editorPopup = popup; this.updateControls();
             this.editorClosed = popup.show();
             await this.editorClosed;

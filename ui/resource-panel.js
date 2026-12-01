@@ -2,7 +2,7 @@ import styles from '../resource.css';
 import { ResourceClient, backupUrl, entryKey } from '../modules/resource-client.js';
 import { inspectResourceCaches, clearResourceCacheSelection } from '../modules/resource-cache.js';
 import { mountResourceDiagnostics } from './resource-diagnostics.js';
-import { button, check, date, element, note, number, pairs, size, toolbar } from './resource-elements.js';
+import { button, check, date, element, icon, note, number, pairs, size, toolbar } from './resource-elements.js';
 import { ResourceDetails } from './resource-details.js';
 import { prepareNativeDelete, prepareNativeEdit } from '../modules/resource-native.js';
 import { copyDiagnosticText } from '../modules/interaction-diagnostics.js';
@@ -39,14 +39,18 @@ export class ResourcePanel {
         this.anchors = new Map();
     }
 
-    async open(opener) {
-        if (this.dialog) { await this.setCompact(false); return; }
+    async open(opener, { collection, compactHost } = {}) {
+        if (this.dialog) {
+            await this.setCompact(false);
+            if (collection) this.browseCollection(collection);
+            return;
+        }
         const revision = this.openRevision = (this.openRevision ?? 0) + 1;
         const api = await (this.options.loadPopup?.() ?? import('../../../../popup.js'));
         if (revision !== this.openRevision) return;
         this.popupApi = api;
         this.opener = opener;
-        this.compactHost = this.options.compactHost ?? opener?.parentElement;
+        this.compactHost = compactHost ?? this.options.compactHost ?? opener?.parentElement;
         this.styles = element('style', styles);
         document.head.append(this.styles);
         // Popup owns the only modal dialog and backdrop; this is its content.
@@ -54,8 +58,18 @@ export class ResourcePanel {
         const top = element('header', null, 'cla-resource-header');
         this.restore = button('打开面板', () => this.setCompact(false));
         this.restore.hidden = true;
-        top.append(element('h2', '存储与资源管理'), this.restore, button('关闭', () => this.close()));
-        this.tabs = new Map(TABS.map(([id, label]) => [id, button(label, () => this.choose(id))]));
+        const title = element('div', null, 'cla-resource-title');
+        const titleText = element('div');
+        titleText.append(element('h2', '存储与资源管理'), element('small', '你的酒馆资源，集中管理'));
+        title.append(icon('storage'), titleText);
+        const close = button('关闭', () => this.close());
+        close.prepend(icon('close'));
+        top.append(title, this.restore, close);
+        this.tabs = new Map(TABS.map(([id, label]) => {
+            const control = button(label, () => this.choose(id));
+            control.prepend(icon(({ overview: 'storage', files: 'folder', cache: 'cache', memory: 'memory' })[id]));
+            return [id, control];
+        }));
         const nav = toolbar(...this.tabs.values());
         nav.classList.add('cla-resource-tabs', 'cla-tabs');
         nav.setAttribute('aria-label', '资源管理功能');
@@ -75,7 +89,8 @@ export class ResourcePanel {
         this.removeGenerationListener = () => {
             if (this.options.generationStarted) this.options.eventSource?.removeListener(this.options.generationStarted, interrupt);
         };
-        this.choose('overview');
+        if (collection) this.browseCollection(collection);
+        else this.choose('overview');
     }
 
     showPopup() {
@@ -135,7 +150,7 @@ export class ResourcePanel {
         this.removeGenerationListener?.();
         this.removeGenerationListener = null;
         this.stopTab();
-        this.tabController = null;
+        this.tabController = this.tab = null;
         view.remove();
         if (closed) void closed.then(() => styles?.remove(), () => styles?.remove());
         else styles?.remove();
@@ -145,7 +160,7 @@ export class ResourcePanel {
         this.renderedFolder = this.pendingAnchor = null;
         this.selection.clear();
         this.anchors.clear();
-        this.overview = this.system = this.roots = null;
+        this.overview = this.system = this.roots = this.directoryRows = this.fileSummary = null;
     }
 
     stopTab() {
@@ -157,7 +172,7 @@ export class ResourcePanel {
         this.tabCleanup?.();
         this.tabCleanup = null;
         this.details = null;
-        this.fileRows = this.fileCrumbs = this.fileCount = this.fileSelected = this.fileActions = this.filePaging = this.fileControls = null;
+        this.fileRows = this.fileCrumbs = this.fileCount = this.fileTitle = this.fileSelected = this.fileActions = this.filePaging = this.fileControls = this.fileSummary = null;
         this.renderedFolder = this.pendingAnchor = null;
     }
 
@@ -221,9 +236,8 @@ export class ResourcePanel {
 
     rootName(id) { return this.roots?.find(root => root.id === id)?.label ?? (id === 'data' ? '其余酒馆数据目录' : id); }
 
-    mountOverview() {
-        const output = element('div');
-        const scan = button('扫描存储', () => this.run(async (signal, current) => {
+    scanStorage(render) {
+        return this.run(async (signal, current) => {
             this.client.checkIdle();
             await this.getAccess(signal);
             this.report('正在扫描文件元数据…');
@@ -232,9 +246,14 @@ export class ResourcePanel {
                 this.overview = progress;
                 this.lastScanAt = progress.at;
                 this.report(`${progress.done ? '扫描结束' : '扫描中'} · 已检查 ${number(progress.visited)} 项`);
-                if (progress.done) this.renderOverview(output);
+                if (progress.done) render();
             });
-        }));
+        });
+    }
+
+    mountOverview() {
+        const output = element('div');
+        const scan = button('扫描存储', () => this.scanStorage(() => this.renderOverview(output)));
         const stop = button('停止扫描', () => {
             if (!this.work) return;
             this.work.abort();
@@ -255,6 +274,9 @@ export class ResourcePanel {
 
     renderOverview(output) {
         output.replaceChildren();
+        const strip = element('div', null, 'cla-resource-storage-strip');
+        this.renderStorageSummary(strip);
+        output.append(strip);
         const result = this.overview;
         if (result) {
             const summary = element('div', null, 'cla-resource-overview-grid');
@@ -323,6 +345,77 @@ export class ResourcePanel {
         }
     }
 
+    renderStorageSummary(target) {
+        target.replaceChildren();
+        const result = this.overview;
+        const categories = Object.entries(result?.categories ?? {}).sort(([, a], [, b]) => b.size - a.size);
+        const total = categories.reduce((sum, [, value]) => sum + value.size, 0);
+        const usage = element('section', null, 'cla-resource-usage');
+        const title = toolbar(element('strong', '存储使用情况'), element('span', result ? `${size(total)}${result.done ? '' : ' · 部分'}` : '尚未扫描'));
+        const distribution = element('div', null, 'cla-resource-distribution');
+        distribution.setAttribute('aria-label', '扫描文件容量分布');
+        for (const [index, [key, value]] of categories.entries()) {
+            if (!value.size) continue;
+            const part = element('span');
+            part.style.flexGrow = String(value.size / (total || 1));
+            part.style.background = CATEGORY_COLORS[index % CATEGORY_COLORS.length];
+            part.title = `${CATEGORIES[key]} · ${size(value.size)}`;
+            distribution.append(part);
+        }
+        const legend = element('div', null, 'cla-resource-legend');
+        if (result) {
+            for (const [key, value] of categories.slice(0, 4)) legend.append(element('small', `${CATEGORIES[key]} ${size(value.size)}`));
+            legend.title = `扫描时间 ${date(result.at)}${result.done ? '' : ' · 部分结果'}`;
+        } else legend.append(element('small', '按需扫描，查看真实容量分布'));
+        const scan = button(result ? '更新统计' : '扫描存储', () => this.scanStorage(() => this.renderStorageSummary(target)));
+        title.append(scan);
+        usage.append(title, distribution, legend);
+        target.append(usage);
+        for (const key of ['images', 'chats', 'characters', 'worlds']) {
+            const metric = element('section', null, 'cla-resource-metric');
+            const label = element('span');
+            label.append(icon(key), document.createTextNode(CATEGORIES[key]));
+            metric.append(label, element('strong', result ? size(result.categories?.[key]?.size ?? 0) : '—'));
+            target.append(metric);
+        }
+    }
+
+    renderFileNavigation(access) {
+        const nav = this.fileControls.collections;
+        nav.replaceChildren();
+        nav.setAttribute('aria-label', '资源分类');
+        const all = button('全部文件', () => this.showFolder('', this.fileState.root));
+        all.prepend(icon('folder'));
+        all.setAttribute('aria-current', String(!this.fileState.path));
+        nav.append(all);
+        const directories = this.directoryRows?.get(this.fileState.root) ?? [];
+        const open = path => {
+            this.fileState.category = this.fileState.min = '';
+            this.fileControls.category.value = this.fileControls.minimum.value = '';
+            this.showFolder(path, this.fileState.root);
+        };
+        for (const key of ['characters', 'worlds', 'presets', 'chats', 'vectors', 'images', 'backups']) {
+            let entries = directories.filter(item => item.directory && item.category === key);
+            const collection = this.fileState.root === 'user' && access.collections?.[key];
+            if (collection && !entries.some(item => item.path === collection)) entries = [{ path: collection, name: CATEGORIES[key] }, ...entries];
+            const group = element('div', null, 'cla-resource-nav-group');
+            const current = entries.some(item => this.fileState.path === item.path || this.fileState.path.startsWith(item.path + '/'));
+            const control = button(CATEGORIES[key], () => open(entries[0].path));
+            control.prepend(icon(key));
+            control.disabled = !entries.length;
+            control.setAttribute('aria-current', String(current));
+            if (!entries.length) control.title = '当前目录范围未提供此分类';
+            group.append(control);
+            if (entries.length > 1) {
+                const more = element('details');
+                more.append(element('summary', '选择目录'));
+                for (const entry of entries) more.append(button(entry.name, () => open(entry.path)));
+                group.append(more);
+            }
+            nav.append(group);
+        }
+    }
+
     mountFiles() {
         const state = this.fileState;
         const roots = select('目录范围', []);
@@ -369,11 +462,20 @@ export class ResourcePanel {
         const detailHost = element('div', null, 'cla-resource-inline-detail');
         detailHost.id = 'cla-resource-inline-detail';
         this.details = new ResourceDetails(this, detailHost);
-        const collections = toolbar(button('角色卡', () => this.browseCollection('characters')), button('世界书', () => this.browseCollection('worlds')));
-        collections.hidden = true;
-        this.main.append(collections, toolbar(roots, query, sort, order, minimum, category, button('刷新', reload)),
-            this.fileCrumbs, this.fileCount, actions, this.fileRows, this.filePaging);
-        this.fileControls = { roots, query, collections };
+        const collections = element('aside', null, 'cla-resource-sidebar');
+        const workspace = element('div', null, 'cla-resource-workspace');
+        const files = element('section', null, 'cla-resource-browser');
+        this.fileTitle = element('h3', '文件目录');
+        const heading = element('header', null, 'cla-resource-browser-heading');
+        heading.append(this.fileTitle, this.fileCount);
+        const filters = toolbar(roots, query, sort, order, minimum, category, button('刷新', reload));
+        filters.classList.add('cla-resource-filters');
+        files.append(this.fileCrumbs, heading, filters, actions, this.fileRows, this.filePaging);
+        workspace.append(collections, files);
+        this.fileSummary = element('div', null, 'cla-resource-storage-strip');
+        this.renderStorageSummary(this.fileSummary);
+        this.main.append(this.fileSummary, workspace);
+        this.fileControls = { roots, query, collections, category, minimum };
         void reload();
     }
 
@@ -420,7 +522,6 @@ export class ResourcePanel {
             this.client.checkIdle();
             const access = await this.getAccess(signal);
             if (!current()) return;
-            this.fileControls.collections.hidden = !access.relations;
             const state = this.fileState;
             if (!access.roots.some(root => root.id === state.root)) Object.assign(state, { root: 'user', path: '', page: 0 });
             if (!roots.options.length) {
@@ -433,8 +534,17 @@ export class ResourcePanel {
             roots.value = state.root;
             this.report('正在读取目录…');
             const folderKey = entryKey(state);
-            const result = await this.client.request('/list', { query: state, signal });
+            this.directoryRows ??= new Map();
+            const rootListing = !state.path && !state.q && !state.category && !state.min;
+            const [result, navigation] = await Promise.all([
+                this.client.request('/list', { query: state, signal }),
+                !this.directoryRows.has(state.root) && !rootListing
+                    ? this.client.request('/list', { query: { root: state.root, path: '', page: 0, sort: 'name', direction: 'asc' }, signal }).catch(() => { signal.throwIfAborted(); return null; }) : null,
+            ]);
             if (!current()) return;
+            if (rootListing || navigation) this.directoryRows.set(state.root, (navigation ?? result).rows.filter(item => item.directory));
+            if (!this.directoryRows.has(state.root)) this.directoryRows.set(state.root, []);
+            this.renderFileNavigation(access);
             this.rememberScroll();
             state.page = result.page;
             this.renderFileRows(result, folderKey);
@@ -477,6 +587,7 @@ export class ResourcePanel {
         this.fileCrumbs.replaceChildren(button(this.rootName(state.root), () => this.showFolder('')));
         for (const [index, part] of parts.entries()) this.fileCrumbs.append(element('span', '/'), button(part, () => this.showFolder(parts.slice(0, index + 1).join('/'))));
         if (parts.length) this.fileCrumbs.append(button('上一级', () => this.showFolder(parts.slice(0, -1).join('/'))));
+        this.fileTitle.textContent = CATEGORIES[result.rows.find(item => !item.directory)?.category] ?? (state.path.split('/').at(-1) || '文件目录');
         this.fileCount.textContent = `${number(result.files)} 个文件 · ${number(result.folders)} 个子目录 · 匹配 ${number(result.total)} 项${result.partial ? ' · 部分结果' : ''}`;
         const showSelection = this.updateFileSelection.bind(this);
         const refreshChecks = () => {
@@ -551,7 +662,18 @@ export class ResourcePanel {
                 element('small', date(item.modified)));
             if (selector.disabled && protection && !item.directory) data.append(element('small', protection, 'cla-resource-access-note'));
             data.append(feedback);
-            row.append(selector, data, actions);
+            const thumbnail = element('div', null, 'cla-resource-file-thumbnail');
+            thumbnail.append(icon(item.directory ? 'folder' : item.category));
+            if (character && item.native?.kind === 'character' && typeof this.options.scriptApi?.getThumbnailUrl === 'function') {
+                const image = element('img');
+                image.alt = '';
+                image.loading = 'lazy';
+                image.decoding = 'async';
+                image.src = this.options.scriptApi.getThumbnailUrl('avatar', item.native.name);
+                image.addEventListener('error', () => image.remove(), { once: true });
+                thumbnail.append(image);
+            }
+            row.append(selector, thumbnail, data, actions);
             fragment.append(row);
         }
         if (!result.rows.length) fragment.append(note('没有符合条件的文件或文件夹。'));
@@ -766,14 +888,16 @@ export class ResourcePanel {
         browser.append(button('读取浏览器缓存', inspect));
         server.append(toolbar(button('一键安全清理预览', () => this.scanCleanup({ mode: 'safe' }, server, null)),
             button('深度缓存清理预览', () => this.scanCleanup({ mode: 'deep' }, server, null))));
-        const browserSection = element('section');
-        const serverSection = element('section');
+        const browserSection = element('section', null, 'cla-resource-section');
+        const serverSection = element('section', null, 'cla-resource-section');
         browserSection.append(heading('浏览器缓存'), note('HTTP 磁盘缓存由浏览器管理。站点存储估计包含该站点的其他数据。'), browser);
         serverSection.append(heading('服务器缓存'), note('安全清理仅预览失效缩略图。深度清理可选择重建缓存。实际删除前都会显示候选项目。'), server);
         const review = element('details');
         review.append(element('summary', '残留与闲置文件'), note('按所选角色卡或世界书检查重复内容和绑定。未查到绑定的世界书标记为疑似闲置。'),
             toolbar(button('检查角色卡与关联聊天', () => this.browseCollection('characters')), button('检查世界书与引用', () => this.browseCollection('worlds'))));
-        this.main.append(cancel, browserSection, serverSection, review);
+        const sections = element('div', null, 'cla-resource-cache-grid');
+        sections.append(browserSection, serverSection);
+        this.main.append(toolbar(cancel), sections, review);
     }
 
     renderBrowserCache(target, data) {

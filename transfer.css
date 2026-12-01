@@ -244,3 +244,11 @@ dialog.cla-transfer-dialog .popup-body, dialog.cla-transfer-dialog .popup-conten
 }
 
 .cla-transfer-disclosure { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-height: 32px; }
+
+/* Only temporarily marked lower dialogs: the current native backdrop is kept. */
+dialog.cla-transfer-underlay[open]::backdrop {
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+.cla-transfer-reader [data-cla-transfer-action="reader-copy"] { white-space: nowrap; }
