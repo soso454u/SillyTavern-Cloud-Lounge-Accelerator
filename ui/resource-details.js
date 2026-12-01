@@ -402,14 +402,14 @@ export class ResourceDetails {
             matched += result.refs.length + (result.hiddenReferences || 0);
             unknown += result.unknown + Number(expectedTotal !== result.total);
             const done = result.next === null;
-            status.textContent = done ? matched ? '仍有引用，先在酒馆中解除引用并保存。'
-                : unknown ? '部分引用无法核实，可在删除预览中决定是否继续。' : '未发现原生绑定 · 疑似闲置。'
+            status.textContent = done ? matched ? '仍有引用。手动删除后，这些引用会失效。'
+                : unknown ? '部分引用无法核实。可在删除预览中确认所选文件。' : '未发现原生绑定 · 疑似闲置。'
                 : `已检查 ${Math.min(page * result.pageSize + result.examined, result.total)} / ${result.total} 个文件。\u0020`;
             refs.replaceChildren(note(`本批引用 ${result.refs.length} 项 · 累计引用 ${matched} 项 · 未知 ${unknown} 项`));
             for (const ref of result.refs) refs.append(note(`${ref.source} · ${ref.name || ref.path}${ref.path ? ' · ' + ref.path : ''}`));
             if (result.hiddenReferences) refs.append(note(`另有 ${result.hiddenReferences} 个设置引用超出本批显示上限。`));
             if (!done) refs.append(button('检查下一批引用', () => load(result.next)));
-            else if (!matched && item.native) refs.append(button('预览删除世界书', () => this.panel.confirmFiles([item], this.host, () => this.close())));
+            else if (item.native) refs.append(button('预览删除世界书', () => this.panel.confirmFiles([item], this.host, () => this.close())));
         });
         target.append(toolbar(button('核查引用', () => load(0)), button('检测重复世界书', () => this.duplicates(item, () => this.open(item)))), refs);
     }

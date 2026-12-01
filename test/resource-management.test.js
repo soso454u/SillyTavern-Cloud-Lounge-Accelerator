@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, writeFile, rm, symlink, link, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, symlink, link, stat, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -149,6 +149,26 @@ test('returns paginated, filtered directory metadata and cancels a scan for its 
     assert.equal(progress.totals.install.size, 4);
     assert.equal(progress.totals.data.size, 7);
     assert.doesNotMatch(JSON.stringify(progress), /other-users-secret|secrets\.json/);
+});
+
+test('sorts chat folders by contained bytes and applies decimal capacity filters', async t => {
+    const { list, put, directories } = await fixture(t);
+    const folder = 'chats/nested';
+    const small = path.join(directories.chats, 'z-small');
+    const large = path.join(directories.chats, 'a-large');
+    await mkdir(small);
+    await mkdir(path.join(large, 'sub'), { recursive: true });
+    await put(small, 'first.jsonl', 'abc');
+    const bigFile = await put(path.join(large, 'sub'), 'second.jsonl');
+    await truncate(bigFile, 10_000_001);
+    const normal = await list(folder);
+    assert.equal(Object.hasOwn(normal.rows[0], 'folderBytes'), false);
+    for (const [direction, expected] of [['asc', [3, 10_000_001]], ['desc', [10_000_001, 3]]]) {
+        const result = await list(folder, { input: { sort: 'size', direction } });
+        assert.deepEqual(result.rows.filter(row => row.directory).map(row => row.folderBytes), expected);
+    }
+    const filtered = await list(folder, { input: { min: '10MB' } });
+    assert.deepEqual(filtered.rows.map(row => row.name), ['a-large']);
 });
 
 test('cleans only registered cache files and rechecks one-use plans after replacement', async t => {

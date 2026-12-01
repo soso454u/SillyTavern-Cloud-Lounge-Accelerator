@@ -247,6 +247,7 @@ export class ResourcePanel {
         if (!access.available) throw new Error('服务器功能需要安装或更新服务端插件。浏览器缓存及内存诊断可继续使用。');
         this.roots = access.roots;
         this.relations = access.relations === true;
+        this.worldDeleteChoices = access.worldDeleteChoices === true;
         return access;
     }
 
@@ -475,15 +476,22 @@ export class ResourcePanel {
         query.value = state.q;
         const search = element('div', null, 'cla-resource-search');
         search.append(icon('search'), query);
-        const sort = select('排序', [['name', '名称'], ['size', '大小'], ['time', '修改时间']]);
+        const sort = select('排序依据', [['name', '按名称'], ['size', '按大小'], ['time', '按修改时间']]);
         sort.value = state.sort;
         const order = select('排序方向', [['asc', '升序'], ['desc', '降序']]);
         order.value = state.direction;
-        const minimum = select('文件大小筛选', [['', '全部大小'], ['10', '> 10 MiB'], ['100', '> 100 MiB'], ['1024', '> 1 GiB']]);
+        const minimum = select('容量筛选', [['', '全部大小'], ['10MB', '大于 10 MB'], ['100MB', '大于 100 MB'], ['1GB', '大于 1 GB']]);
         minimum.value = state.min;
         const category = select('文件类型', [['', '全部类型'], ...Object.entries(CATEGORIES)]);
         category.value = state.category;
         const reload = () => this.loadFiles(roots, { keepDetails: true });
+        const updateOrderLabels = () => {
+            const [asc, desc] = sort.value === 'size' ? ['从小到大', '从大到小']
+                : sort.value === 'time' ? ['从旧到新', '从新到旧'] : ['升序', '降序'];
+            order.options[0].text = asc;
+            order.options[1].text = desc;
+        };
+        updateOrderLabels();
         const change = (key, value) => {
             state[key] = value;
             state.page = 0;
@@ -520,7 +528,8 @@ export class ResourcePanel {
             }
         });
         this.tabController.signal.addEventListener('abort', () => clearTimeout(searchTimer), { once: true });
-        for (const [control, key] of [[sort, 'sort'], [order, 'direction'], [minimum, 'min'], [category, 'category']]) {
+        sort.addEventListener('change', () => { updateOrderLabels(); void change('sort', sort.value); });
+        for (const [control, key] of [[order, 'direction'], [minimum, 'min'], [category, 'category']]) {
             control.addEventListener('change', () => change(key, control.value));
         }
         roots.addEventListener('change', () => this.showFolder('', roots.value));
@@ -566,11 +575,11 @@ export class ResourcePanel {
 
         const filterMenu = element('details', null, 'cla-resource-filter-menu');
         const filterLabel = element('summary');
-        filterLabel.title = '排序与筛选';
+        filterLabel.title = '筛选文件';
         filterLabel.setAttribute('aria-label', filterLabel.title);
         filterLabel.append(icon('settings'));
         const filterFields = element('div');
-        for (const [label, control] of [['排序依据', sort], ['排序方向', order], ['文件大小', minimum], ['文件类型', category]]) {
+        for (const [label, control] of [['容量筛选', minimum], ['文件类型', category]]) {
             const field = element('label', label);
             field.append(selectField(control));
             filterFields.append(field);
@@ -578,7 +587,10 @@ export class ResourcePanel {
         filterMenu.append(filterLabel, filterFields);
         const searchBar = toolbar(search, filterMenu, iconButton('刷新目录', 'refresh', reload));
         searchBar.classList.add('cla-resource-searchbar');
-        heading.append(fileTools, searchBar, this.fileCrumbs);
+        const ordering = toolbar(selectField(sort), selectField(order));
+        ordering.classList.add('cla-resource-ordering');
+        ordering.append(this.fileCrumbs);
+        heading.append(fileTools, searchBar, ordering);
         files.append(heading, scroll, this.fileBatch);
 
         const panes = element('div', null, 'cla-resource-panes');
@@ -847,7 +859,7 @@ export class ResourcePanel {
         const preset = PRESET_TYPES.find(([, directory]) => directory === state.path);
         this.fileTitle.textContent = preset?.[2] ?? CATEGORIES[folder?.category]
             ?? (this.inCharacterFolder() ? '角色卡' : parts.at(-1) || '全部文件');
-        this.fileCount.textContent = `${number(result.total)} 项${result.partial ? ' · 部分结果' : ''}`;
+        this.fileCount.textContent = `${number(result.total)} 项${result.partial ? ' · 部分结果' : ''}${result.incompleteSizes ? ' · 部分目录容量未算完' : ''}`;
         this.fileCount.title = `${number(result.files)} 个文件，${number(result.folders)} 个目录`;
         const gridToggle = iconButton('封面网格', 'grid', () => this.changeFileView('grid'));
         const listToggle = iconButton('文件列表', 'list', () => this.changeFileView('list'));
@@ -924,6 +936,7 @@ export class ResourcePanel {
             const data = element('span', null, 'cla-resource-file-meta');
             data.append(element('strong', title));
             if (!item.directory) data.append(element('small', size(item.size)), element('time', date(item.modified)));
+            else if (Object.hasOwn(item, 'folderBytes')) data.append(element('small', item.folderBytes === null ? '容量未算完' : size(item.folderBytes)));
             name.append(thumb, data);
             row.append(checkbox, name);
             if (item.directory) {
@@ -1031,10 +1044,17 @@ export class ResourcePanel {
         return this.run(async (signal, current) => {
             if (feedback) { feedback.hidden = false; feedback.textContent = '正在核对文件和删除范围…'; }
             this.client.checkIdle();
+            const usesWorldChoices = entries.some(item => ['character', 'world'].includes(item.native?.kind));
+            const updateBackend = '请更新服务端插件并重启酒馆，再使用新版删除确认框';
+            if (usesWorldChoices && !this.worldDeleteChoices) throw new Error(updateBackend);
             const data = await this.client.request('/preview', {
-                body: { entries: entries.map(({ root, path, stamp }) => ({ root, path, stamp })), includeLinkedWorlds: true, reviewWorlds: true }, signal,
+                body: { entries: entries.map(({ root, path, stamp }) => ({ root, path, stamp })), includeLinkedWorlds: true, worldDeleteChoices: true }, signal,
             });
             if (!current()) return;
+            if (usesWorldChoices && data.worldDeleteChoices !== true) {
+                if (data.plan) void this.client.request('/preview/cancel', { body: { plan: data.plan }, keepalive: true }).catch(() => {});
+                throw new Error(updateBackend);
+            }
             if (feedback) feedback.hidden = true;
             this.showServerConfirmation(data, target, refresh, true, options);
         }, { replace: true, onError: error => {
@@ -1069,6 +1089,7 @@ export class ResourcePanel {
         const totals = note('');
         const selected = new Map();
         const caches = new Map();
+        const embedded = new Map();
         const verifyVector = check('确认清理后需要重建向量索引');
         const vectorLabel = element('label', ' 我确认需要重建所选向量索引，期间相关检索可能不可用');
         vectorLabel.prepend(verifyVector);
@@ -1086,6 +1107,13 @@ export class ResourcePanel {
             const row = element('div', null, 'cla-resource-confirm-row');
             row.append(label);
             if (item.impact) row.append(note(item.impact));
+            if (item.embeddedWorld) {
+                const discard = check(`随卡删除 ${item.name} 的内嵌世界书`);
+                const option = element('label', ` 随卡删除内嵌世界书 · ${item.embeddedWorld.count} 条`);
+                option.prepend(discard);
+                row.append(option, note('默认在世界书目录另存一份内嵌世界书。'));
+                embedded.set(entryKey(item), discard);
+            }
             if (item.cache) {
                 const cacheControl = check(`同时清理 ${item.name} 的失效头像缩略图`);
                 const cacheLabel = element('label', ` 同时清理失效头像缩略图 · ${size(item.cache.size)}`);
@@ -1120,9 +1148,10 @@ export class ResourcePanel {
                 // Check the card can be removed before deleting any selected history.
                 if (requiredCard && entries.length > 1) await prepareNative(requiredCard.native);
                 const linkedCacheKeys = new Set(entries.map(entryKey).filter(key => caches.get(key)?.control.checked));
+                const discardEmbeddedKeys = new Set(entries.map(entryKey).filter(key => embedded.get(key)?.checked));
                 if (this.overview) this.overview.stale = true;
                 const result = await this.client.deleteItems(data.plan, entries, {
-                    confirmUserData: true, confirmVectors: verifyVector.checked, linkedCacheKeys, signal, prepareNative,
+                    confirmUserData: true, confirmVectors: verifyVector.checked, linkedCacheKeys, discardEmbeddedKeys, signal, prepareNative,
                     checkDirect: item => {
                         if (item.risk === 'archived-chat' && item.name.slice(0, -9) === this.options.getChatId?.()) {
                             throw new Error('请先切换当前聊天');
@@ -1160,6 +1189,10 @@ export class ResourcePanel {
             const entries = files();
             const counted = [...entries];
             const chosen = new Set(entries.map(entryKey));
+            for (const [key, control] of embedded) {
+                control.disabled = !chosen.has(key);
+                if (control.disabled) control.checked = false;
+            }
             for (const [key, { cache, control }] of caches) {
                 control.disabled = !chosen.has(key);
                 if (control.checked && !control.disabled) counted.push(cache);
@@ -1210,6 +1243,7 @@ export class ResourcePanel {
         this.report(`删除成功 ${result.success} · 失败 ${result.failed} · 跳过 ${result.skipped} · ${browser ? '已知响应长度' : '已删除逻辑大小'} ${size(result.size)}${issue ? ' · ' + issue : ''}`);
         const panel = element('div', null, 'cla-resource-clean-results');
         if (result.allocated !== undefined) panel.append(note(`已删除文件的分配块 ${size(result.allocated)}。`));
+        for (const name of new Set(result.savedEmbeddedWorlds ?? [])) panel.append(note(`已在世界书目录另存「${name}」。`));
         for (const item of result.issues) panel.append(note(`${item.path} · ${item.reason}`));
         this.main.querySelector('.cla-resource-clean-results')?.remove();
         if (target === this.main && this.fileResult) this.fileResult.replaceChildren(panel);

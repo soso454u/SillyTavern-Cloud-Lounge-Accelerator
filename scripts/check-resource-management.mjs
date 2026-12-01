@@ -29,6 +29,7 @@ assert.ok(popupTemplate, 'native Popup template exists');
 nativeAssets.set('/RossAscends-mods.js', 'export const shouldSendOnEnter = () => true;');
 nativeAssets.set('/i18n.js', 'export const t = (strings, ...values) => String.raw({raw: strings}, ...values);');
 nativeAssets.set('/power-user.js', 'export const power_user = {}; export const toastPositionClasses = [];');
+nativeAssets.set('/world-info.js', "export const world_names = ['示例世界书']; export const selected_world_info = ['示例世界书']; export const worldInfoCache = new Map();");
 nativeAssets.set('/preset-manager.js', `export function getPresetManager(apiId) {
     return {
         select: window.jQuery('#fixture-native-preset'),
@@ -70,6 +71,7 @@ ${markdown ? '<script src="/fixture-showdown.js"></script>' : ''}<script>window.
 <button id="rm_button_characters" onclick="window.characterOpens=(window.characterOpens||0)+1">Character list</button>
 <div id="WorldInfo" class="closedDrawer"></div><button id="WIDrawerIcon" onclick="window.worldOpens=(window.worldOpens||0)+1;document.getElementById('WorldInfo').classList.remove('closedDrawer')">Native worlds</button>
 <select id="fixture-native-preset" hidden><option value="native-value">示例预设</option></select>
+<select id="world_editor_select" hidden><option value="">选择世界书</option><option value="0" selected>示例世界书</option></select>
 <div id="extensions_settings2"></div><div id="chat"><div class="mes" mesid="1">Fixture</div></div>
 <script type="module">
 import { SettingsPanel } from '/ui/panel.js';
@@ -138,7 +140,7 @@ const server = createServer(async (request, response) => {
             for await (const chunk of request) raw += chunk;
             data = JSON.parse(raw);
         }
-        if (endpoint === '/access') return json({ ok: true, admin: false, relations: true, collections: { characters: 'characters', worlds: 'worlds' }, roots: [{ id: 'user', label: '我的数据' }] });
+        if (endpoint === '/access') return json({ ok: true, admin: false, relations: true, worldDeleteChoices: true, collections: { characters: 'characters', worlds: 'worlds' }, roots: [{ id: 'user', label: '我的数据' }] });
         if (endpoint === '/list') {
             const selectedPath = url.searchParams.get('path');
             const wholeFolder = url.searchParams.get('wholeFolder') === '1';
@@ -153,7 +155,7 @@ const server = createServer(async (request, response) => {
         }
         if (endpoint === '/content') {
             const selected = url.searchParams.get('path');
-            if (selected === worlds[0].path) return json({ok:true,type:'world',item:worlds[0],name:'示例世界书',book:{rows:[{name:'示例条目',primary:[],secondary:[],conditions:{},content:'保留世界书完整正文',enabled:true}],total:1,enabled:1,page:0,pageSize:20}});
+            if (selected === worlds[0]?.path) return json({ok:true,type:'world',item:worlds[0],name:'示例世界书',book:{rows:[{name:'示例条目',primary:[],secondary:[],conditions:{},content:'保留世界书完整正文',enabled:true}],total:1,enabled:1,page:0,pageSize:20}});
             if (selected === chats[0].path) {
                 const filter = createChatTagFilter(Object.fromEntries(url.searchParams));
                 const text = url.searchParams.get('swipe') === '0' ? '<content>第一版正文</content>'
@@ -177,21 +179,28 @@ const server = createServer(async (request, response) => {
             preview = [...rows, ...characters, ...worlds].filter(item => data.entries.some(entry => entry.path === item.path));
             if (preview.some(item => item.name === '权限示例.png')) return json({ ok: false, error: '服务端拒绝删除示例角色卡' }, 403);
             const card = preview.find(item => item.name === '示范角色.png');
+            if (card) preview[preview.indexOf(card)] = { ...card, embeddedWorld: { count: 33 } };
             if (data.includeLinkedWorlds && card && !preview.includes(worlds[0])) {
                 preview.push({ ...worlds[0], linkedCards: [JSON.stringify([card.root, card.path])] });
             }
-            if (data.reviewWorlds) preview = preview.map(item => item.native?.kind === 'world' && !item.linkedCards
-                ? { ...item, worldReferences: 'unknown', impact: '部分引用无法核实。' } : item);
-            return json({ ok: true, plan: 'fixture-plan', entries: preview });
+            if (data.worldDeleteChoices) preview = preview.map(item => item.native?.kind === 'world' && !item.linkedCards
+                ? { ...item, standaloneWorld: true, impact: '旧关联在删除后会失效。' } : item);
+            return json({ ok: true, plan: 'fixture-plan', entries: preview, worldDeleteChoices: true });
         }
         if (endpoint === '/native/prepare') {
             assert.equal(data.confirmUserData, true);
+            const [, selectedPath] = JSON.parse(data.key);
+            if (selectedPath === worlds[0]?.path) assert.equal(data.confirmStandaloneWorld, true);
             return json({ ok: true, receipt: 'fixture-receipt' });
         }
         if (endpoint === '/native/execute') {
             assert.equal(data.receipt, 'fixture-receipt');
             assert.equal(data.confirmLinkedCache, false);
             const [, selectedPath] = JSON.parse(data.key);
+            if (selectedPath === worlds[0]?.path) {
+                worlds.shift();
+                return json({ ok: true });
+            }
             const index = characters.findIndex(item => item.path === selectedPath);
             assert.ok(index >= 0);
             characters.splice(index, 1);
@@ -534,12 +543,19 @@ async function appearanceSmoke(browser, url) {
         await page.getByRole('button', { name: '文件列表', exact: true }).click();
         assert.equal(await page.locator('.cla-resource-file-list.is-grid').count(), 0);
         await page.getByRole('button', { name: '封面网格', exact: true }).click();
-        await page.getByLabel('排序与筛选', { exact: true }).click();
+        const sort = page.getByRole('combobox', { name: '排序依据' });
+        const order = page.getByRole('combobox', { name: '排序方向' });
+        assert.ok(await hasCustomArrows(page.locator('.cla-resource-ordering').getByRole('combobox')));
+        await sort.selectOption({ label: '按大小' });
+        await order.selectOption({ label: '从大到小' });
+        await page.waitForFunction(() => document.querySelector('.cla-resource-status')?.textContent === '');
+        await page.getByLabel('筛选文件', { exact: true }).click();
         const filters = page.locator('.cla-resource-filter-menu').getByRole('combobox');
-        assert.equal(await filters.count(), 4);
+        assert.equal(await filters.count(), 2);
+        assert.ok(await page.getByRole('option', { name: '大于 10 MB' }).count());
         assert.ok(await hasCustomArrows(filters));
         await screenshot('filters');
-        await page.getByLabel('排序与筛选', { exact: true }).click();
+        await page.getByLabel('筛选文件', { exact: true }).click();
 
         const search = page.getByRole('searchbox', { name: '搜索角色名或文件名' });
         await search.fill('书库演示');
@@ -578,15 +594,20 @@ async function appearanceSmoke(browser, url) {
         await inspector.getByRole('button', { name: '删除角色卡' }).click();
         const confirmation = page.locator('.cla-resource-confirm');
         await confirmation.waitFor();
-        const card = confirmation.getByRole('checkbox', { name: '删除 示范角色.png' });
+        const card = confirmation.getByRole('checkbox', { name: '删除 示范角色.png', exact: true });
         const world = confirmation.getByRole('checkbox', { name: '同时删除主绑定世界书 示例世界书.json' });
         assert.ok(await card.isChecked());
         assert.equal(await world.isChecked(), false);
+        const embedded = confirmation.getByRole('checkbox', { name: '随卡删除 示范角色.png 的内嵌世界书' });
+        assert.equal(await embedded.isChecked(), false);
+        await embedded.check();
         await world.check();
         await confirmation.getByText(/选中 2 项 ·/).waitFor();
         await card.uncheck();
         assert.equal(await world.isChecked(), false);
         assert.ok(await world.isDisabled());
+        assert.equal(await embedded.isChecked(), false);
+        assert.ok(await embedded.isDisabled());
         assert.equal(await confirmation.getByRole('button', { name: '确认删除', exact: true }).isDisabled(), true);
         await confirmation.getByRole('button', { name: '取消' }).click();
 
@@ -629,12 +650,15 @@ async function appearanceSmoke(browser, url) {
         assert.ok(await fits(), label + ' world layout fits');
         await screenshot('world');
         await inspector.getByRole('button', { name: '删除文件' }).click();
-        const uncertain = confirmation.getByRole('checkbox', { name: '仍要删除 示例世界书.json' });
-        assert.equal(await uncertain.isChecked(), false);
-        assert.ok(await confirmation.getByRole('button', { name: '确认删除', exact: true }).isDisabled());
-        await uncertain.check();
-        assert.ok(await confirmation.getByRole('button', { name: '确认删除', exact: true }).isEnabled());
-        await confirmation.getByRole('button', { name: '取消' }).click();
+        assert.ok(await confirmation.getByRole('checkbox', { name: '删除 示例世界书.json' }).isChecked());
+        const confirmWorld = confirmation.getByRole('button', { name: '确认删除', exact: true });
+        assert.ok(await confirmWorld.isEnabled());
+        const [sampleWorld] = worlds;
+        await confirmWorld.click();
+        await page.getByText(/删除成功 1/).waitFor();
+        assert.equal(await page.locator('#world_editor_select').inputValue(), '');
+        assert.equal(worlds.length, 0);
+        worlds.push(sampleWorld);
 
         await nav('酒馆预设');
         await page.getByRole('button', { name: '示例预设.json', exact: true }).click();

@@ -3,9 +3,9 @@ export const number = value => value == null ? '当前环境不支持' : labels.
 export const date = value => value == null ? '—' : new Date(value).toLocaleString();
 export function size(value) {
     if (!Number.isFinite(value)) return '当前环境不支持';
-    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+    const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
     let unit = 0;
-    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+    while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit++; }
     return `${labels.format(unit ? Math.round(value * 100) / 100 : value)} ${units[unit]}`;
 }
 

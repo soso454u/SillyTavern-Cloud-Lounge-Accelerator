@@ -12,6 +12,7 @@ import {
 
 import { allowUserConfirmation, nativeAction } from './resource-rules.js';
 import { contentType, directoryPath, openContent, readCard, validateArchive } from './resource-content.js';
+import { preserveEmbeddedWorld } from './resource-embedded-world.js';
 import { compareResources, contentPreview, linkedAvatarCache, linkedWorldFile, primaryWorld, relatedChats, worldDeletionStatuses, worldReferences } from './resource-relations.js';
 
 const keyFor = item => JSON.stringify([item.root, item.path]);
@@ -216,7 +217,7 @@ export function createResourceRoutes(router, {
         });
     }
 
-    route('get', '/access', async scope => ({ roots: publicRoots(scope.roots), admin: scope.admin, relations: await supportsRelations(),
+    route('get', '/access', async scope => ({ roots: publicRoots(scope.roots), admin: scope.admin, relations: await supportsRelations(), worldDeleteChoices: true,
         collections: Object.fromEntries(['characters', 'worlds'].map(key => [key, directoryPath(scope.roots[0], key)])) }));
     for (const [name, handler] of [
         ['content', (root, input, signal) => contentPreview(root, input.path, input.stamp, input, signal)],
@@ -398,14 +399,17 @@ export function createResourceRoutes(router, {
                                 const key = keyFor(world);
                                 if (!entries.has(key)) {
                                     const linked = linkedWorlds.get(key) ?? { ...world, linkedCards: [],
-                                        impact: '删除角色卡后复核引用。仍有引用或无法核实时，保留这本世界书。' };
+                                        impact: '这本独立世界书默认保留。勾选后会复核其他角色和聊天的引用。' };
                                     linked.linkedCards.push(keyFor(next));
                                     linkedWorlds.set(key, linked);
                                 }
                             } else impact.push('独立世界书文件缺失或暂不可删除。');
                         }
                     }
-                    if (Array.isArray(card.character_book?.entries)) impact.push(`卡片内嵌的 ${card.character_book.entries.length} 个世界书条目随卡片删除。`);
+                    if (Array.isArray(card.character_book?.entries) && card.character_book.entries.length) {
+                        next.embeddedWorld = { count: card.character_book.entries.length };
+                        if (body.worldDeleteChoices !== true) impact.push('内嵌世界书会先另存为独立文件。');
+                    }
                     const name = card.name ?? raw.name;
                     if (typeof name === 'string' && name) next.displayName = name.slice(0, 180);
                     next.impact = impact.join(' ');
@@ -423,7 +427,12 @@ export function createResourceRoutes(router, {
                 }
             }
             const worlds = [...entries.values()].filter(item => item.native?.kind === 'world');
-            if (worlds.length) {
+            if (body.worldDeleteChoices === true) {
+                for (const item of worlds) {
+                    item.standaloneWorld = true;
+                    item.impact = '仍指向这本世界书的角色卡和聊天在删除后会失去关联。';
+                }
+            } else if (worlds.length) {
                 const statuses = await worldDeletionStatuses(getRoot(scope.roots, 'user'), worlds, work, removingCards);
                 for (const item of worlds) {
                     const status = statuses.get(item.native.name);
@@ -433,7 +442,7 @@ export function createResourceRoutes(router, {
                         ? '先删除所选角色卡，再复核世界书引用。' : '已核查磁盘上的角色、聊天和设置引用。');
                 }
             }
-            return savePlan(scope, [...entries.values(), ...linkedWorlds.values()], 'manual', scope.roots);
+            return { ...savePlan(scope, [...entries.values(), ...linkedWorlds.values()], 'manual', scope.roots), worldDeleteChoices: true };
         } finally { readers--; }
     });
 
@@ -458,18 +467,18 @@ export function createResourceRoutes(router, {
         if (body.confirmUserData !== true) throw new ResourceError(400, '请再次确认永久删除用户数据');
         const item = plan.entries.find(entry => keyFor(entry) === body.key);
         if (!item?.native || plan.nativeRuns.has(body.key)) throw new ResourceError(409, '原生删除项目无效或已执行');
+        if (item.standaloneWorld && body.confirmStandaloneWorld !== true) {
+            throw new ResourceError(400, '请在确认框确认删除所选世界书');
+        }
         const allowUnknownWorld = item.worldReferences === 'unknown' && body.confirmUnknownWorld === true;
         if (item.worldReferences === 'referenced' || item.worldReferences === 'unknown' && !allowUnknownWorld) {
             throw new ResourceError(409, WORLD_DELETE_MESSAGES[item.worldReferences]);
         }
         const receipt = randomUUID();
         plan.nativeRuns.set(body.key, { receipt, ready: false });
-        try {
-            await checkNative(scope, item);
-
-        }
+        try { await checkNative(scope, item); }
         catch (error) { plan.nativeRuns.delete(body.key); throw error; }
-        plan.nativeRuns.set(body.key, { receipt, ready: true, allowUnknownWorld });
+        plan.nativeRuns.set(body.key, { receipt, ready: true, allowUnknownWorld, discardEmbeddedWorld: body.discardEmbeddedWorld === true });
         plan.expires = Date.now() + PLAN_EXPIRY;
         return { receipt, action: item.native };
     });
@@ -487,7 +496,7 @@ export function createResourceRoutes(router, {
         try {
             const root = getRoot(scope.roots, item.root);
             await checkNative(scope, item);
-            if (item.native.kind === 'world') {
+            if (item.native.kind === 'world' && !item.standaloneWorld) {
                 if (item.linkedCards && !item.linkedCards.some(key => plan.nativeRuns.get(key)?.mutation)) {
                     throw new ResourceError(409, '关联角色卡尚未删除，已保留世界书');
                 }
@@ -499,11 +508,20 @@ export function createResourceRoutes(router, {
             }
             signal.throwIfAborted();
             if (plans.get(body.plan) !== plan) throw new ResourceError(409, '确认已取消，请重新检查');
+            if (item.embeddedWorld && !state.discardEmbeddedWorld) {
+                try { state.savedEmbeddedWorld = await readBounded(() => preserveEmbeddedWorld(root, item, signal)); }
+                catch (error) {
+                    if (signal.aborted || error instanceof ResourceError) throw error;
+                    throw new ResourceError(409, '无法另存内嵌世界书，角色卡已保留');
+                }
+                signal.throwIfAborted();
+                if (plans.get(body.plan) !== plan) throw new ResourceError(409, '确认已取消，请重新检查');
+            }
             const removed = deleteConfirmed(root, item, 'manual', item.native.kind);
             if (removed.skipped || removed.failed) throw new ResourceError(409, removed.skipped || removed.failed);
             state.mutation = removed;
             if (item.cache && body.confirmLinkedCache === true) state.cache = deleteConfirmed(root, item.cache, 'linked-cache');
-            return {};
+            return { savedEmbeddedWorld: state.savedEmbeddedWorld };
         } finally { writers.delete(scope.owner); }
     });
 
@@ -517,7 +535,7 @@ export function createResourceRoutes(router, {
         const scoped = hasScopedNativeDelete(item.native);
         const removed = scoped ? Boolean(state.mutation)
             : await resolveEntry(root, item.path).then(() => false, error => error.code === 'ENOENT');
-        return { removed, size: removed ? item.size : 0, allocated: removed ? item.allocated : 0, cache: state.cache };
+        return { removed, size: removed ? item.size : 0, allocated: removed ? item.allocated : 0, cache: state.cache, savedEmbeddedWorld: state.savedEmbeddedWorld };
     });
 
     route('post', '/delete', async (scope, body, signal) => {

@@ -47,9 +47,9 @@ export class ResourceClient {
         if (this.isBusy()) throw new Error('酒馆正在生成、更新聊天或滚动中，请稍后重试。');
     }
 
-    async deleteItems(plan, entries, { confirmUserData, confirmVectors, linkedCacheKeys, signal, prepareNative, checkDirect }) {
+    async deleteItems(plan, entries, { confirmUserData, confirmVectors, linkedCacheKeys, discardEmbeddedKeys, signal, prepareNative, checkDirect }) {
         const direct = entries.filter(item => !item.native), native = entries.filter(item => item.native);
-        const result = { success: 0, failed: 0, skipped: 0, size: 0, allocated: 0, issues: [], removed: [] };
+        const result = { success: 0, failed: 0, skipped: 0, size: 0, allocated: 0, issues: [], removed: [], savedEmbeddedWorlds: [] };
         const add = next => {
             for (const key of ['success', 'failed', 'skipped', 'size']) result[key] += next[key];
             result.allocated = result.allocated === null || next.allocated === null ? null : result.allocated + next.allocated;
@@ -66,9 +66,10 @@ export class ResourceClient {
             const key = entryKey(item);
             try {
                 const deletingCharacter = characters.some(card => card.native.name === item.native.avatar);
-                const perform = await prepareNative(item.native, { deletingCharacter });
+                const perform = await prepareNative(item.native, { deletingCharacter, standaloneWorld: item.standaloneWorld === true });
                 const { receipt } = await this.request('/native/prepare', {
-                    body: { plan, key, confirmUserData, confirmUnknownWorld: item.worldReferences === 'unknown' }, signal,
+                    body: { plan, key, confirmUserData, confirmUnknownWorld: item.worldReferences === 'unknown',
+                        confirmStandaloneWorld: item.standaloneWorld === true, discardEmbeddedWorld: discardEmbeddedKeys?.has(key) === true }, signal,
                 });
                 let nativeError;
                 try {
@@ -82,6 +83,7 @@ export class ResourceClient {
                 const stat = await this.request('/native/result', { body: { plan, key, receipt }, signal });
                 const success = stat.removed;
                 if (success) result.removed.push(key);
+                if (stat.savedEmbeddedWorld) result.savedEmbeddedWorlds.push(stat.savedEmbeddedWorld);
                 add({ success: Number(success), failed: Number(!success), skipped: 0, size: stat.size, allocated: stat.allocated,
                     issues: !success || nativeError ? [{ path: item.path, reason: success ? '文件已删除，酒馆列表刷新未确认' : nativeError?.message ?? '文件仍存在' }] : [] });
                 if (stat.cache) {

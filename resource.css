@@ -138,6 +138,8 @@ dialog.popup.cla-resource-popup > .popup-body { min-height: 0; height: 100%; max
 .cla-resource-dialog .cla-resource-browser-title > h3 { margin: 0; font-size: clamp(1.08rem, 4.2cqi, 1.55rem); font-weight: 700; overflow-wrap: anywhere; }
 .cla-resource-dialog .cla-resource-browser-title .cla-resource-note { margin: 0.12rem 0; }
 .cla-resource-dialog .cla-resource-searchbar { margin-block-start: 0.65rem; flex-wrap: nowrap; }
+.cla-resource-dialog .cla-resource-ordering { margin-block-start: 0.45rem; }
+.cla-resource-dialog .cla-resource-ordering > .cla-resource-crumbs { margin-block-start: 0; min-width: 0; }
 .cla-resource-dialog .cla-resource-search { position: relative; display: flex; flex: 1; min-width: 0; align-items: center; color: var(--cla-resource-muted); }
 .cla-resource-dialog .cla-resource-search > .cla-ui-icon { position: absolute; inset-inline-start: 0.58rem; pointer-events: none; }
 .cla-resource-dialog .cla-resource-search > input {

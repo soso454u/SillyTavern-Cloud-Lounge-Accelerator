@@ -86,11 +86,11 @@ async function fixture(t, version = '1.18.0') {
         const now = Date.now() + 120000;
         t.mock.method(Date, 'now', () => now);
     };
-    const prepare = async item => {
+    const prepare = async (item, options = {}) => {
         const { plan } = await call('/preview', { entries: [item] }, 'post');
         assert.ok(plan);
         const key = entryKey(item);
-        const { receipt } = await call('/native/prepare', { plan, key, confirmUserData: true }, 'post');
+        const { receipt } = await call('/native/prepare', { plan, key, confirmUserData: true, ...options }, 'post');
         assert.ok(receipt);
         return { plan, key, receipt };
     };
@@ -225,6 +225,37 @@ test('reviews unknown and confirmed world references separately and requires an 
     assert.ok(await get('worlds/late.json'));
 });
 
+test('manually selected worlds delete with one confirmation even when old references exist', async t => {
+    const { put, call, all, freeze, get } = await fixture(t);
+    await put('characters/A.png', png(baseCard));
+    await put('worlds/shared.json', book);
+    await put('chats/A/broken.jsonl', '{unreadable');
+    await put('chats/A/referenced.jsonl', chat('shared'));
+    freeze();
+    const [world] = await all('worlds');
+    const { plan, entries, worldDeleteChoices } = await call('/preview', { entries: [world], worldDeleteChoices: true }, 'post');
+    assert.equal(worldDeleteChoices, true);
+    assert.equal(entries[0].standaloneWorld, true);
+    assert.equal((await call('/native/prepare', { plan, key: entryKey(world), confirmUserData: true }, 'post')).code, 400);
+    const client = new ResourceClient({ isBusy: () => false });
+    client.request = async (endpoint, { body }) => {
+        const result = await call(endpoint, body, 'post');
+        if (!result.ok) throw new Error(result.error);
+        return result;
+    };
+    const result = await client.deleteItems(plan, entries, {
+        confirmUserData: true, signal: new AbortController().signal,
+        prepareNative: async (_action, options) => {
+            assert.equal(options.standaloneWorld, true);
+            return execute => execute();
+        },
+    });
+    assert.equal(result.success, 1);
+    await assert.rejects(get(world.path), { code: 'ENOENT' });
+    assert.ok(await get('characters/A.png'));
+    assert.equal(await get('chats/A/referenced.jsonl').then(String), chat('shared'));
+});
+
 test('scoped card removal keeps independent data and only deletes the opted-in thumbnail', async t => {
     const { put, call, all, get, prepare, freeze } = await fixture(t);
     for (const mode of ['keep', 'clean']) {
@@ -236,12 +267,15 @@ test('scoped card removal keeps independent data and only deletes the opted-in t
     await put('worlds/shared.json', book);
     freeze();
     const cards = await all('characters');
+    const copies = [];
     for (const item of cards) {
         const clean = item.name === 'clean.png';
         const args = await prepare(item);
         assert.equal((await call('/native/execute', { ...args, confirmLinkedCache: clean }, 'post')).ok, true);
         const result = await call('/native/result', args, 'post');
         assert.equal(result.removed, true);
+        assert.ok(result.savedEmbeddedWorld);
+        copies.push(result.savedEmbeddedWorld);
         if (clean) {
             assert.ok(result.cache.size);
             await assert.rejects(get('thumbnails/avatar/' + item.name), { code: 'ENOENT' });
@@ -261,7 +295,27 @@ test('scoped card removal keeps independent data and only deletes the opted-in t
     assert.equal(deleted.success, 1);
     assert.ok(await get(regular.path));
     assert.ok(await get('worlds/shared.json'));
+    assert.equal(copies[0], copies[1], 'the identical embedded book is saved only once');
+    const saved = JSON.parse(await get(`worlds/${copies[0]}.json`));
+    assert.equal(saved.entries[0].content, 'embedded');
+    assert.equal(saved.originalData.entries[0].content, 'embedded');
     await assert.rejects(get(archive.path), { code: 'ENOENT' });
+});
+
+test('discards the embedded book only when chosen, and preserves the card if the backup fails', async t => {
+    const { put, call, all, get, freeze, prepare, user } = await fixture(t);
+    await put('characters/keep.png', png(baseCard));
+    await put('characters/discard.png', png(baseCard));
+    freeze();
+    const [discard, keep] = await all('characters');
+    const optedIn = await prepare(discard, { discardEmbeddedWorld: true });
+    assert.equal((await call('/native/execute', optedIn, 'post')).ok, true);
+    assert.deepEqual(await all('worlds'), []);
+
+    const normal = await prepare(keep);
+    await rm(path.join(user, 'worlds'), { recursive: true });
+    assert.match((await call('/native/execute', normal, 'post')).error, /无法另存内嵌世界书/);
+    assert.ok(await get(keep.path));
 });
 
 test('combined delete skips the card if any selected history fails', async () => {

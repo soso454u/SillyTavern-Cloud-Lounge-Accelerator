@@ -11,6 +11,8 @@ function forgetWorld(worldApi, name) {
     worldApi.worldInfoCache.delete(name);
     const index = worldApi.world_names.indexOf(name);
     if (index < 0) return;
+    const editor = document.getElementById('world_editor_select');
+    const wasEditing = editor?.value === String(index);
     for (const id of ['world_info', 'world_editor_select']) {
         const select = document.getElementById(id);
         for (const option of Array.from(select?.options ?? [])) {
@@ -21,6 +23,19 @@ function forgetWorld(worldApi, name) {
         }
     }
     worldApi.world_names.splice(index, 1);
+    if (wasEditing) {
+        editor.value = '';
+        editor.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+}
+
+function rememberWorld(worldApi, name) {
+    const names = worldApi.world_names;
+    if (!Array.isArray(names) || names.includes(name)) return;
+    const index = names.push(name) - 1;
+    for (const id of ['world_info', 'world_editor_select']) {
+        document.getElementById(id)?.append(new Option(name, String(index)));
+    }
 }
 
 async function openNativeGroup(name) {
@@ -109,7 +124,7 @@ export async function prepareNativeEdit(action, { scriptApi, checkIdle }) {
     throw new Error('酒馆未提供此项目的编辑入口');
 }
 
-export async function prepareNativeDelete(action, { scriptApi, checkIdle, getRequestHeaders, deletingCharacter }) {
+export async function prepareNativeDelete(action, { scriptApi, checkIdle, getRequestHeaders, deletingCharacter, standaloneWorld }) {
     checkIdle();
     const { kind, name } = action;
     if (kind === 'chat' || kind === 'group-chat') {
@@ -171,7 +186,10 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
             requireInactive();
             // Preserve the rest of the native list and active chat. A full
             // /characters/all would allocate every card again after one unlink.
-            await execute();
+            const result = await execute();
+            if (result?.savedEmbeddedWorld) {
+                void import('../../../../world-info.js').then(api => rememberWorld(api, result.savedEmbeddedWorld)).catch(() => {});
+            }
             const id = scriptApi.characters.findIndex(item => item.avatar === name);
             if (id < 0) return true;
             const active = Number(scriptApi.this_chid);
@@ -184,9 +202,10 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
     }
     if (kind === 'world') {
         const worldApi = await import('../../../../world-info.js');
-        const { power_user } = await import('../../../../power-user.js');
+        const power_user = standaloneWorld ? null : (await import('../../../../power-user.js')).power_user;
         const checkLiveReferences = () => {
             checkIdle();
+            if (standaloneWorld) return;
             if (worldApi.selected_world_info?.includes(name) || scriptApi.chat_metadata?.world_info === name
                 || worldApi.world_info?.charLore?.some(row => row.extraBooks?.includes(name))
                 || scriptApi.characters?.some(character => character.data?.extensions?.world === name)

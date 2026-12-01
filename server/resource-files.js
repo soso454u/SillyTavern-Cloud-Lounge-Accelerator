@@ -177,6 +177,31 @@ export async function describe(root, relative, stat) {
     };
 }
 
+async function directoryBytes(root, full, depth, budget, signal, seen = new Set()) {
+    let total = 0;
+    const dir = await opendir(full).catch(() => null);
+    if (!dir) return null;
+    for await (const entry of dir) {
+        signal.throwIfAborted();
+        if (--budget.remaining < 0 || Date.now() >= budget.deadline) return null;
+        if (!visibleName(entry.name) || entry.isSymbolicLink()) continue;
+        const target = path.join(full, entry.name);
+        if (root.excludes?.some(excluded => isWithin(excluded, target))) continue;
+        const child = await resolveChild(target).catch(() => null);
+        if (!child) return null;
+        const key = identity(child.stat, child.full);
+        if (seen.has(key)) continue;
+        if (child.stat.isDirectory() || child.stat.nlink > 1n) seen.add(key);
+        if (child.stat.isDirectory()) {
+            if (depth >= MAX_DEPTH) return null;
+            const bytes = await directoryBytes(root, child.full, depth + 1, budget, signal, seen);
+            if (bytes === null) return null;
+            total += bytes;
+        } else total += Number(child.stat.size);
+    }
+    return total;
+}
+
 export async function listFiles(root, options, signal) {
     const relative = options.path ?? '';
     const wholeFolder = options.wholeFolder === '1';
@@ -188,7 +213,11 @@ export async function listFiles(root, options, signal) {
     let visited = 0, files = 0, folders = 0, skipped = 0;
     const rows = [];
     const query = String(options.q || '').slice(0, 150).toLocaleLowerCase().trim();
-    const minSize = [10, 100, 1024].includes(Number(options.min)) ? Number(options.min) * 1048576 : 0;
+    const decimalSizes = { '10MB': 10_000_000, '100MB': 100_000_000, '1GB': 1_000_000_000 };
+    const minSize = Object.hasOwn(decimalSizes, options.min) ? decimalSizes[options.min]
+        : [10, 100, 1024].includes(Number(options.min)) ? Number(options.min) * 1048576 : 0;
+    const sort = options.sort;
+    const measureDirectories = !wholeFolder && (sort === 'size' || minSize > 0);
     const deadline = Date.now() + 4000;
     for await (const entry of dir) {
         signal.throwIfAborted();
@@ -204,27 +233,44 @@ export async function listFiles(root, options, signal) {
             if (directory) continue;
         } else {
             if (query && !entry.name.toLocaleLowerCase().includes(query)) continue;
-            if (minSize && (directory || Number(result.stat.size) <= minSize)) continue;
+            if (minSize && !directory && Number(result.stat.size) <= minSize) continue;
             if (options.category && options.category !== categoryFor(root, child, directory)) continue;
         }
-        rows.push({ child, stat: result.stat, name: entry.name, directory });
+        rows.push({ child, full: result.full, stat: result.stat, name: entry.name, directory, bytes: directory ? null : Number(result.stat.size) });
     }
+    let incompleteSizes = false;
+    if (measureDirectories) {
+        const budget = { remaining: SCAN_LIMIT, deadline };
+        for (const row of rows) {
+            if (!row.directory) continue;
+            if (budget.remaining > 0 && Date.now() < deadline) {
+                row.bytes = await directoryBytes(root, row.full, depth + 1, budget, signal).catch(() => {
+                    signal.throwIfAborted();
+                    return null;
+                });
+            }
+            if (row.bytes === null) incompleteSizes = true;
+        }
+    }
+    const matches = minSize && !wholeFolder ? rows.filter(row => row.bytes !== null && row.bytes > minSize) : rows;
     const order = options.direction === 'desc' ? -1 : 1;
-    const sort = options.sort;
     const collator = new Intl.Collator('zh', { numeric: true });
-    rows.sort((a, b) => Number(b.directory) - Number(a.directory) || order * (
-        (sort === 'size' ? Number(a.stat.size - b.stat.size) : sort === 'time' ? Number(a.stat.mtimeMs - b.stat.mtimeMs) : 0)
+    matches.sort((a, b) => Number(b.directory) - Number(a.directory)
+        || (sort === 'size' ? Number(a.bytes === null) - Number(b.bytes === null) : 0) || order * (
+        (sort === 'size' ? (a.bytes ?? 0) - (b.bytes ?? 0) : sort === 'time' ? Number(a.stat.mtimeMs - b.stat.mtimeMs) : 0)
         || collator.compare(a.name, b.name)
     ));
-    const page = wholeFolder ? 0 : Math.min(Math.max(0, Math.trunc(Number(options.page)) || 0), Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
+    const page = wholeFolder ? 0 : Math.min(Math.max(0, Math.trunc(Number(options.page)) || 0), Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1));
     const pageRows = [];
     const partial = () => visited > MAX_DIRECTORY_ITEMS || Date.now() >= deadline;
-    for (const { child, stat } of wholeFolder ? rows : rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
+    for (const { child, stat, directory, bytes } of wholeFolder ? matches : matches.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
         signal.throwIfAborted();
         if (wholeFolder && partial()) break;
-        pageRows.push(await describe(root, child, stat));
+        const item = await describe(root, child, stat);
+        if (directory && measureDirectories) item.folderBytes = bytes;
+        pageRows.push(item);
     }
-    return { rows: pageRows, page, pageSize: PAGE_SIZE, total: rows.length, files, folders, skipped, partial: partial(), wholeFolder };
+    return { rows: pageRows, page, pageSize: PAGE_SIZE, total: matches.length, files, folders, skipped, partial: partial(), incompleteSizes, wholeFolder };
 }
 
 function confirmOrphan(root, rule, allowRecent = false) {
