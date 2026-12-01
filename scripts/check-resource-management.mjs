@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createChatTagFilter } from '../utils/chat-tag-filter.js';
 
 const require = createRequire(import.meta.url);
 const { chromium, webkit } = require('playwright');
@@ -93,12 +94,13 @@ window.settingsPanel = new SettingsPanel({
         closeTransfer: () => {},
         cacheController, performanceDiagnostics, scriptApi, isBusy: () => false, chat: [{ mes: 'Fixture' }],
         getChatId: () => 'fixture', getRequestHeaders: () => ({ 'X-CSRF-Token': '${token}' }),
+        getChatTags: () => settings.chatTags, saveChatTags: value => { settings.chatTags = value; },
     },
 });
 window.settingsPanel.mount();
 </script>`;
 
-const rows = Array.from({ length: 40 }, (_, i) => ({
+const rows = Array.from({ length: 60 }, (_, i) => ({
     root: 'user', path: 'vault/文件-' + String(i).padStart(2, '0') + '.png',
     name: '文件-' + String(i).padStart(2, '0') + '.png', directory: false, category: 'images',
     risk: 'user-image', size: 512, allocated: 4096, modified: Date.now(), stamp: 'fixture-' + i,
@@ -139,9 +141,12 @@ const server = createServer(async (request, response) => {
         if (endpoint === '/access') return json({ ok: true, admin: false, relations: true, collections: { characters: 'characters', worlds: 'worlds' }, roots: [{ id: 'user', label: '我的数据' }] });
         if (endpoint === '/list') {
             const selectedPath = url.searchParams.get('path');
+            const wholeFolder = url.searchParams.get('wholeFolder') === '1';
             const matching = (selectedPath === 'characters' ? characters : selectedPath === 'worlds' ? worlds : selectedPath === 'chats' ? chats : selectedPath === 'OpenAI Settings' ? presets : selectedPath ? rows : folders)
-                .filter(item => item.name.includes(url.searchParams.get('q') || ''));
-            return json({ ok: true, rows: matching, page: 0, pageSize: 50, total: matching.length, files: matching.length, folders: 1 });
+                .filter(item => wholeFolder ? !item.directory : item.name.includes(url.searchParams.get('q') || ''));
+            const page = wholeFolder ? 0 : Math.min(Number(url.searchParams.get('page')) || 0, Math.max(0, Math.ceil(matching.length / 50) - 1));
+            return json({ ok: true, rows: wholeFolder ? matching : matching.slice(page * 50, (page + 1) * 50),
+                page, pageSize: 50, total: matching.length, files: matching.length, folders: 1, wholeFolder });
         }
         if (endpoint === '/image' || endpoint === '/avatar') {
             return response.writeHead(200, { 'Content-Type': 'image/png' }).end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=', 'base64'));
@@ -149,13 +154,17 @@ const server = createServer(async (request, response) => {
         if (endpoint === '/content') {
             const selected = url.searchParams.get('path');
             if (selected === worlds[0].path) return json({ok:true,type:'world',item:worlds[0],name:'示例世界书',book:{rows:[{name:'示例条目',primary:[],secondary:[],conditions:{},content:'保留世界书完整正文',enabled:true}],total:1,enabled:1,page:0,pageSize:20}});
-            if (selected === chats[0].path) return json({
-                ok: true, type: 'chat', item: chats[0], character: '示范角色',
-                rows: [{ role: 'user', name: '读者', date: '2026-11-30T04:20:00.000Z', text: '保留聊天记录正文' },
-                    { role: 'character', name: '示范角色', date: '2026-11-30T04:22:00.000Z', text: url.searchParams.get('swipe') === '0'
-                        ? '第一版正文' : '她把**信**放在窗边。\n\n风吹动了信纸，远处传来了敲门声。\n\n<img src="/reader-image-must-not-load"> ', swipes: 2 }],
-                next: { offset: 50 }, more: !url.searchParams.has('offset'),
-            });
+            if (selected === chats[0].path) {
+                const filter = createChatTagFilter(Object.fromEntries(url.searchParams));
+                const text = url.searchParams.get('swipe') === '0' ? '<content>第一版正文</content>'
+                    : '<prewrite>准备文字</prewrite><content>她把**信**放在窗边。\n\n风吹动了信纸，远处传来了敲门声。\n\n<img src="/reader-image-must-not-load"> </content>';
+                return json({
+                    ok: true, type: 'chat', item: chats[0], character: '示范角色',
+                    rows: [{ role: 'user', name: '读者', date: '2026-11-30T04:20:00.000Z', text: '保留聊天记录正文' },
+                        { role: 'character', name: '示范角色', date: '2026-11-30T04:22:00.000Z', text: filter(text), swipes: 2 }],
+                    next: { offset: 50 }, more: !url.searchParams.has('offset'),
+                });
+            }
             const item = characters.find(character => character.path === selected);
             if (item?.name === '权限示例.png') return json({ ok: false, error: '当前会话无法读取示例角色卡' }, 403);
             if (item) return json({
@@ -171,6 +180,8 @@ const server = createServer(async (request, response) => {
             if (data.includeLinkedWorlds && card && !preview.includes(worlds[0])) {
                 preview.push({ ...worlds[0], linkedCards: [JSON.stringify([card.root, card.path])] });
             }
+            if (data.reviewWorlds) preview = preview.map(item => item.native?.kind === 'world' && !item.linkedCards
+                ? { ...item, worldReferences: 'unknown', impact: '部分引用无法核实。' } : item);
             return json({ ok: true, plan: 'fixture-plan', entries: preview });
         }
         if (endpoint === '/native/prepare') {
@@ -194,12 +205,15 @@ const server = createServer(async (request, response) => {
             const selected = rows.filter(item => data.entries.includes(JSON.stringify([item.root, item.path])));
             for (const item of selected) rows.splice(rows.indexOf(item), 1);
             deletes += selected.length;
-            return json({ ok: true, success: selected.length, failed: 0, skipped: 0, size: 512, allocated: 4096, issues: [] });
+            return json({ ok: true, success: selected.length, failed: 0, skipped: 0, size: 512, allocated: 4096,
+                issues: [], removed: selected.map(item => JSON.stringify([item.root, item.path])) });
         }
         if (endpoint === '/scan/start') return json({ ok: true, id: 'fixture-scan' });
         if (endpoint === '/scan/step') {
             scanCount++;
-            return json({ ok: true, progress: { done: false, visited: 100, partial: false, at: Date.now(), totals:{user:{size:123456789,allocated:123460000}},safe:{files:0,size:0},categories:{images:{size:20000000},chats:{size:44000000},characters:{size:35000000},worlds:{size:20000000}},files:[],directories:[],skipped:0 } });
+            return json({ ok: true, progress: { done: process.env.CLA_RESOURCE_SMOKE === '1', visited: 100, partial: false, at: Date.now(),
+                totals:{user:{size:123456789,allocated:123460000}},safe:{files:0,size:0},categories:{images:{size:20000000},chats:{size:44000000},characters:{size:35000000},worlds:{size:20000000}},
+                files: [rows.at(-1)], directories: [{ ...folder, size: 123456789 }], skipped: 0 } });
         }
         if (endpoint === '/scan/cancel') { cancelled++; return json({ ok: true }); }
         if (endpoint === '/preview/cancel') return json({ ok: true });
@@ -299,8 +313,7 @@ try {
     await desktop.getByRole('button', {name:'删除文件',exact:true}).click();
     const confirm = desktop.getByRole('button', { name: '确认删除', exact: true });
     await confirm.waitFor();
-    assert.equal(await confirm.isEnabled(), false);
-    await desktop.getByRole('checkbox', { name: '确认永久删除所选用户数据' }).check();
+    assert.ok(await confirm.isEnabled());
     await confirm.click();
     await desktop.getByText(/删除成功 1/).waitFor();
     assert.equal(deletes, 1);
@@ -372,8 +385,7 @@ try {
         await details.getByRole('button', { name: '删除角色卡' }).click();
         const confirmCard = page.getByRole('button', { name: '确认删除', exact: true });
         await confirmCard.waitFor();
-        assert.equal(await confirmCard.isEnabled(), false);
-        await page.getByRole('checkbox', { name: '确认永久删除所选用户数据' }).check();
+        assert.ok(await confirmCard.isEnabled());
         await confirmCard.click();
         await page.getByText(/删除成功 1/).waitFor();
         assert.equal(await target.count(), 0);
@@ -593,9 +605,19 @@ async function appearanceSmoke(browser, url) {
         await inspector.getByText('第一版正文', { exact: true }).waitFor();
         await inspector.getByRole('button', { name: '下一页' }).click();
         await inspector.getByText('第 2 页', { exact: true }).waitFor();
+        await inspector.getByText('标签筛选', { exact: true }).click();
+        await inspector.getByLabel('只读标签').fill('<content>');
+        await inspector.getByLabel('排除标签').fill('<prewrite>');
+        await inspector.getByRole('button', { name: '应用标签筛选' }).click();
+        await inspector.getByText('第 1 页', { exact: true }).waitFor();
+        assert.equal(await inspector.getByText(/准备文字/).count(), 0);
         await screenshot('chat');
         await inspector.getByRole('button', { name: '返回关联详情' }).click();
         await inspector.getByRole('heading', { name: '关联世界书' }).waitFor();
+        await inspector.getByRole('button', { name: '阅读聊天' }).click();
+        assert.equal(await inspector.getByLabel('只读标签').inputValue(), 'content');
+        assert.equal(await inspector.getByLabel('排除标签').inputValue(), 'prewrite');
+        await inspector.getByRole('button', { name: '返回关联详情' }).click();
 
         await nav('世界书');
         await page.getByRole('button', { name: '示例世界书.json', exact: true }).click();
@@ -606,6 +628,13 @@ async function appearanceSmoke(browser, url) {
         assert.ok(await inspector.getByText('保留世界书完整正文', { exact: true }).isVisible());
         assert.ok(await fits(), label + ' world layout fits');
         await screenshot('world');
+        await inspector.getByRole('button', { name: '删除文件' }).click();
+        const uncertain = confirmation.getByRole('checkbox', { name: '仍要删除 示例世界书.json' });
+        assert.equal(await uncertain.isChecked(), false);
+        assert.ok(await confirmation.getByRole('button', { name: '确认删除', exact: true }).isDisabled());
+        await uncertain.check();
+        assert.ok(await confirmation.getByRole('button', { name: '确认删除', exact: true }).isEnabled());
+        await confirmation.getByRole('button', { name: '取消' }).click();
 
         await nav('酒馆预设');
         await page.getByRole('button', { name: '示例预设.json', exact: true }).click();
@@ -625,10 +654,43 @@ async function appearanceSmoke(browser, url) {
         await confirmation.waitFor();
         assert.equal(await confirmation.locator('.cla-resource-confirm-row').count(), 2);
         await confirmation.getByRole('button', { name: '取消' }).click();
+        const fileCount = rows.length;
+        await page.getByRole('button', { name: '全选当前文件夹' }).click();
+        await page.getByText(`已选 ${fileCount} 项`, { exact: true }).waitFor();
+        await page.getByRole('button', { name: '下一页' }).click();
+        await page.getByText('2 / 2', { exact: true }).waitFor();
+        assert.ok(await page.getByRole('checkbox', { name: '选择 ' + rows.at(-1).name }).isChecked());
+
+        const overview = page.getByRole('button', { name: '存储概览', exact: true });
+        await overview.click();
+        await page.getByRole('button', { name: '扫描存储', exact: true }).first().click();
+        await page.getByText(/扫描结束 · 已检查/).waitFor();
+        const rankings = page.locator('.cla-resource-rankings');
+        await rankings.getByText('大文件', { exact: true }).click();
+        await rankings.getByText('大目录', { exact: true }).click();
+        assert.equal(await rankings.locator('details[open]').count(), 2);
+        await screenshot('rankings');
+        const rankedName = rows.at(-1).name;
+        await rankings.getByRole('button', { name: new RegExp(rankedName) }).click();
+        const rankedFile = page.getByRole('button', { name: rankedName, exact: true });
+        await rankedFile.waitFor();
+        if (label === 'desktop-light') {
+            await rankedFile.click();
+            await inspector.getByRole('button', { name: '删除文件' }).click();
+            await confirmation.getByRole('button', { name: '确认删除', exact: true }).click();
+            await page.getByText(/删除成功 1/).waitFor();
+        }
+        await overview.click();
+        assert.equal(await rankings.locator('details[open]').count(), 2);
+        assert.equal(requests.filter(url => url.endsWith('/resources/scan/start')).length, 1);
+        if (label === 'desktop-light') {
+            assert.equal(await rankings.getByRole('button', { name: new RegExp(rankedName) }).count(), 0);
+            assert.ok(await page.getByText('文件可能已变更，容量仍为上次扫描的数据。').isVisible());
+        }
         await page.getByRole('button', { name: '关闭', exact: true }).click();
         await page.getByRole('dialog').waitFor({ state: 'detached' });
         assert.deepEqual(errors, []);
         await page.close();
     }
-    console.log('Resource workbench passed desktop light/dark and mobile checks for lazy covers, search, resizing, greeting shortcuts, reading, presets, images and deletion confirmation.');
+    console.log('Resource workbench passed desktop light/dark and mobile checks for reader tags, folder selection, deletion and returning to stored rankings.');
 }

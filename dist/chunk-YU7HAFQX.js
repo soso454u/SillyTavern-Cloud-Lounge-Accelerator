@@ -1,0 +1,2 @@
+/* Cloud Lounge Accelerator 2.3.16 | AGPL-3.0-only | Source: ../index.js */
+var n=String.raw`[\p{L}_][\p{L}\p{M}\p{N}_.:-]{0,63}`,a=new RegExp(`^(?:</?(${n})\\s*/?>|(${n}))$`,"u"),l=new RegExp(String.raw`<(\/?)(${n})(?=[\s/>])(?:[^"<>'/]|\/(?!>)|"[^"<]*"|'[^'<]*')*(\/?)>`,"gu");function r(t){let s=o=>{let c=new Set;for(let i of(typeof o=="string"?o.slice(0,400):"").split(/[\s,，、;；]+/u)){let e=a.exec(i);e&&c.add((e[1]??e[2]).toLowerCase())}return[...c].join(" ")};return{includeTags:s(t?.includeTags),excludeTags:s(t?.excludeTags)}}export{r as a};

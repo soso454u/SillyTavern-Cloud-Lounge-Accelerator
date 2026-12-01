@@ -171,6 +171,60 @@ test('blocks referenced or unreadable world info and rechecks on execution', asy
     assert.ok(await get('worlds/changed.json'));
 });
 
+test('reads and filters long chat messages before searching or splitting visible text', async t => {
+    const { put, call, all } = await fixture(t);
+    const text = 'a'.repeat(16000) + '剩余正文';
+    const source = [
+        { chat_metadata: {} },
+        { mes: `前言<PREWRITE>${'x'.repeat(530000)}隐藏词</PREWRITE><CONTENT note=">">${text}<think>过滤</think></CONTENT><choices>选项</choices>`,
+            swipes: ['<content>其他版本<THINK>隐藏版本</think></content>'] },
+        { mes: 'z'.repeat(9 * 1024 * 1024) },
+        { mes: '<content>后续消息</content>' },
+    ].map(value => JSON.stringify(value)).join('\n');
+    await put('chats/A/long.jsonl', source);
+    await put('chats/A/long.jsonl.gz', gzipSync(source));
+    const filter = { includeTags: '<content> choices', excludeTags: '<prewrite>，think' };
+    for (const item of await all('chats/A')) {
+        const read = options => call('/content', { ...item, ...filter, ...options });
+        const page = await read({});
+        assert.equal(page.ok, true, JSON.stringify(page.error));
+        assert.equal(page.rows[0].text, 'a'.repeat(16000));
+        assert.equal(page.rows[1].omitted, true);
+        assert.equal(page.rows[2].text, '后续消息');
+        assert.equal((await read({ message: '0', textOffset: page.rows[0].textNext })).rows[0].text, '剩余正文\n\n选项');
+        assert.equal((await read({ message: '0', swipe: '0' })).rows[0].text, '其他版本');
+        assert.deepEqual((await read({ q: '隐藏词' })).rows, []);
+        assert.equal((await read({ q: '剩余正文' })).rows.length, 1);
+        const excludeOnly = await read({ includeTags: '', q: '前言' });
+        assert.match(excludeOnly.rows[0].text, /^前言<CONTENT/u);
+    }
+});
+
+test('reviews unknown and confirmed world references separately and requires an explicit choice for uncertainty', async t => {
+    const { put, call, all, freeze, get } = await fixture(t);
+    for (const name of ['old', 'kept', 'late']) await put(`worlds/${name}.json`, book);
+    await put('chats/A/broken.jsonl', '{unreadable');
+    await put('chats/A/referenced.jsonl', chat('kept'));
+    freeze();
+    const worlds = await all('worlds');
+    const preview = await call('/preview', { entries: worlds, reviewWorlds: true }, 'post');
+    assert.equal(preview.ok, true);
+    const statuses = Object.fromEntries(preview.entries.map(item => [item.native.name, item.worldReferences]));
+    assert.deepEqual(statuses, { old: 'unknown', kept: 'referenced', late: 'unknown' });
+    const args = name => ({ plan: preview.plan, key: entryKey(worlds.find(item => item.native.name === name)), confirmUserData: true });
+    const prepare = (name, confirmUnknownWorld) => call('/native/prepare', { ...args(name), confirmUnknownWorld }, 'post');
+    assert.equal((await prepare('old', false)).code, 409);
+    assert.equal((await prepare('kept', true)).code, 409);
+    const late = await prepare('late', true);
+    await put('chats/A/new-reference.jsonl', chat('late'));
+    assert.equal((await call('/native/execute', { ...args('late'), receipt: late.receipt }, 'post')).code, 409);
+    const old = await prepare('old', true);
+    assert.equal((await call('/native/execute', { ...args('old'), receipt: old.receipt }, 'post')).ok, true);
+    await assert.rejects(get('worlds/old.json'), { code: 'ENOENT' });
+    assert.ok(await get('worlds/kept.json'));
+    assert.ok(await get('worlds/late.json'));
+});
+
 test('scoped card removal keeps independent data and only deletes the opted-in thumbnail', async t => {
     const { put, call, all, get, prepare, freeze } = await fixture(t);
     for (const mode of ['keep', 'clean']) {
@@ -178,7 +232,7 @@ test('scoped card removal keeps independent data and only deletes the opted-in t
         await put('thumbnails/avatar/' + mode + '.png', png(baseCard));
         await put('chats/' + mode + '/same.jsonl', chat('shared'));
     }
-    await put('chats/clean/same.jsonl.gz', gzipSync(chat('shared')));
+    await put('chats/clean/same.jsonl.gz', gzipSync(chat('shared') + JSON.stringify({ mes: 'large'.repeat(2 * 1024 * 1024) })));
     await put('worlds/shared.json', book);
     freeze();
     const cards = await all('characters');
@@ -197,7 +251,7 @@ test('scoped card removal keeps independent data and only deletes the opted-in t
     const [regular, archive] = await all('chats/clean');
     assert.equal(archive.risk, 'archived-chat');
     const broken = gzipSync(chat('shared'));
-    broken[broken.length - 8] ^= 1;
+    broken[0] ^= 1;
     await put('chats/clean/broken.jsonl.gz', broken);
     const corrupted = (await all('chats/clean')).find(item => item.name === 'broken.jsonl.gz');
     assert.equal((await call('/preview', { entries: [corrupted] }, 'post')).code, 422);

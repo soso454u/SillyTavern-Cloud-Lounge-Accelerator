@@ -11,7 +11,8 @@ import { ResourceError, resolveEntry, stamp, visibleName } from './resource-file
 const MiB = 1024 * 1024;
 const MAX_CARD = 24 * MiB;
 const MAX_JSON = 8 * MiB;
-const MAX_LINE = 512 * 1024;
+const MAX_CHAT_HEADER = 512 * 1024;
+const MAX_CHAT_LINE = 8 * MiB;
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const IMAGE_CHUNKS = new Set(['IHDR', 'PLTE', 'IDAT', 'tRNS', 'gAMA', 'cHRM', 'iCCP', 'sRGB', 'acTL', 'fcTL', 'fdAT']);
 export const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -132,11 +133,12 @@ export async function readWorld(root, relative, expected, budget) {
 
 // The original request compressor uses HTTP gzip. On-disk gzip, when present,
 // is a separate JSONL archive. Its header follows the same format as plain JSONL.
-export async function readChat(root, relative, expected, signal, visitor, { headerOnly = false, offset = 0, budget } = {}) {
+export async function readChat(root, relative, expected, signal, visitor, { headerOnly = false, offset = 0, budget, skipLongLines = false } = {}) {
     const { file, stat } = await openContent(root, relative, expected);
     const gzip = relative.endsWith('.gz');
-    const limit = headerOnly ? MAX_LINE + 1 : 64 * MiB;
-    const stream = file.createReadStream({ start: gzip ? 0 : offset, end: gzip ? (headerOnly ? MiB : 64 * MiB) - 1 : offset + limit, highWaterMark: 32 * 1024, autoClose: false });
+    const maxLine = headerOnly ? MAX_CHAT_HEADER : MAX_CHAT_LINE;
+    const limit = headerOnly ? maxLine + 1 : 64 * MiB;
+    const stream = file.createReadStream({ start: gzip ? 0 : offset, end: gzip ? (headerOnly ? MiB : 64 * MiB) - 1 : offset + limit - 1, highWaterMark: 32 * 1024, autoClose: false });
     const output = gzip ? new PassThrough() : stream;
     const controller = new AbortController();
     const workSignal = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(headerOnly ? 2200 : 5000)]);
@@ -152,10 +154,21 @@ export async function readChat(root, relative, expected, signal, visitor, { head
     const pumped = gzip ? pipeline(stream, bound, createGunzip({ chunkSize: 32 * 1024 }), output, { signal: workSignal }).catch(error => error) : null;
     const abort = () => output.destroy(new ResourceError(408, '聊天读取已取消或超过时间上限'));
     workSignal.addEventListener('abort', abort, { once: true });
-    let pending = Buffer.alloc(0), decoded = 0, position = offset, stopped = false;
-    const line = bytes => {
-        position += bytes.length + 1;
-        if (bytes.length > MAX_LINE) throw new ResourceError(413, '聊天单行超过 512 KiB 安全读取上限');
+    let pending = [], length = 0, decoded = 0, position = offset, stopped = false, continuation;
+    const append = bytes => {
+        if (!bytes.length) return;
+        length += bytes.length;
+        if (length <= maxLine) pending.push(bytes);
+        else if (skipLongLines) pending = [];
+        else throw new ResourceError(413, `聊天单行超过 ${headerOnly ? '512 KiB' : '8 MiB'} 安全读取上限`);
+    };
+    const line = newline => {
+        const oversized = length > maxLine;
+        const bytes = oversized ? null : pending.length === 1 ? pending[0] : Buffer.concat(pending, length);
+        position += length + Number(newline);
+        pending = [];
+        length = 0;
+        if (oversized) return visitor(null, position);
         if (!bytes.length || bytes.length === 1 && bytes[0] === 13) return false;
         const item = parseJson(bytes);
         if (!isRecord(item)) throw new ResourceError(422, '聊天记录格式无法识别');
@@ -167,22 +180,27 @@ export async function readChat(root, relative, expected, signal, visitor, { head
             budget?.consume(chunk.length);
             decoded += chunk.length;
             if (decoded > limit + 32768) throw new ResourceError(413, '聊天解压或读取量超过安全上限');
-            const data = pending.length ? Buffer.concat([pending, chunk]) : chunk;
             let start = 0;
-            for (let end = data.indexOf(10); end >= 0; end = data.indexOf(10, start)) {
-                if (line(data.subarray(start, end))) { stopped = true; break outer; }
+            for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, start)) {
+                append(chunk.subarray(start, end));
+                if (line(true)) { stopped = true; break outer; }
                 if (position - offset > limit) throw new ResourceError(413, '聊天解压或读取量超过安全上限');
                 start = end + 1;
             }
-            pending = data.subarray(start);
-            if (pending.length > MAX_LINE) throw new ResourceError(413, '聊天单行超过 512 KiB 安全读取上限');
+            append(chunk.subarray(start));
         }
-        if (!stopped && pending.length) line(pending);
-        if (!stopped && !gzip && Number(stat.size) - offset > limit) throw new ResourceError(413, '聊天读取量超过安全上限');
-        if (!stopped && await pumped) throw new ResourceError(422, '压缩聊天不完整或无法解压');
+        if (!stopped && !gzip && Number(stat.size) - offset > limit) {
+            if (!skipLongLines || position === offset) throw new ResourceError(413, '聊天读取量超过安全上限');
+            continuation = position;
+            stopped = true;
+        }
+        if (!stopped) {
+            if (await pumped) throw new ResourceError(422, '压缩聊天不完整或无法解压');
+            if (length) stopped = line(false);
+        }
         if (stamp(await file.stat({ bigint: true })) !== stamp(stat)) throw new ResourceError(409, '文件已变化，请刷新');
         budget?.track?.(relative, stat);
-        return stopped;
+        return { more: stopped, continuation };
     } catch (error) {
         if (error instanceof ResourceError) throw error;
         if (workSignal.aborted) throw new ResourceError(408, '聊天读取已取消或超过时间上限');
@@ -209,18 +227,17 @@ export async function readChatHeader(root, relative, expected, signal, budget) {
     throw new ResourceError(422, '聊天元数据无法确认');
 }
 
-export async function validateArchive(root, relative, expected, signal) {
-    let first = true;
-    await readChat(root, relative, expected, signal, item => {
-        if (first) {
-            if (!chatHeader(item) || Object.hasOwn(item, 'chat_metadata') && !isRecord(item.chat_metadata)) {
-                throw new ResourceError(422, '压缩文件的聊天元数据无法确认');
-            }
-            first = false;
-        } else if (typeof item.mes !== 'string') throw new ResourceError(422, '压缩文件包含不支持的聊天记录');
-        return false;
-    });
-    if (first) throw new ResourceError(422, '压缩聊天没有可确认的内容');
+export async function validateArchive(root, relative, expected) {
+    // Deletion targets the confirmed file itself. A damaged or oversized
+    // payload shouldn't require decompression just to remove that file.
+    const { file, stat } = await openContent(root, relative, expected);
+    try {
+        if (stat.size < 10n) throw new ResourceError(422, '压缩聊天文件头无法识别');
+        const header = await readBytes(file, 0, 10);
+        if (header[0] !== 0x1f || header[1] !== 0x8b || header[2] !== 8 || (header[3] & 0xe0)) {
+            throw new ResourceError(422, '压缩聊天文件头无法识别');
+        }
+    } finally { await file.close(); }
 }
 
 export function worldEntries(book, page) {

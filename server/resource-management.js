@@ -6,16 +6,20 @@ import { pipeline } from 'node:stream/promises';
 import { access, lstat, open, readFile } from 'node:fs/promises';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import {
-    ResourceError, StorageScan, MAX_SELECTION, describe, deleteConfirmed, filesystemStats,
+    ResourceError, StorageScan, MAX_DIRECTORY_ITEMS, describe, deleteConfirmed, filesystemStats,
     isOrphanedCharacterChat, isWithin, listFiles, openRoot, resolveEntry, rootToken, stamp, visibleName,
 } from './resource-files.js';
 
 import { allowUserConfirmation, nativeAction } from './resource-rules.js';
-import { contentType, directoryPath, openContent, readCard, readChatHeader, validateArchive } from './resource-content.js';
-import { assertWorldUnreferenced, compareResources, contentPreview, linkedAvatarCache, linkedWorldFile, primaryWorld, relatedChats, worldReferences } from './resource-relations.js';
+import { contentType, directoryPath, openContent, readCard, validateArchive } from './resource-content.js';
+import { compareResources, contentPreview, linkedAvatarCache, linkedWorldFile, primaryWorld, relatedChats, worldDeletionStatuses, worldReferences } from './resource-relations.js';
 
 const keyFor = item => JSON.stringify([item.root, item.path]);
 const hasScopedNativeDelete = action => ['character', 'world'].includes(action?.kind) || action?.kind === 'chat' && action.orphan === true;
+const WORLD_DELETE_MESSAGES = {
+    referenced: '世界书仍有引用，请在酒馆中先解除引用',
+    unknown: '部分引用无法核实。删除后，仍依赖这本世界书的旧记录可能失去关联。',
+};
 const PREFIX = '/resources';
 const JOB_IDLE = 15_000;
 const PLAN_EXPIRY = 120_000;
@@ -357,7 +361,7 @@ export function createResourceRoutes(router, {
     });
 
     route('post', '/preview', async (scope, body, signal) => {
-        if (!Array.isArray(body.entries) || !body.entries.length || body.entries.length > MAX_SELECTION) throw new ResourceError(400, '所选文件数量无效');
+        if (!Array.isArray(body.entries) || !body.entries.length || body.entries.length > MAX_DIRECTORY_ITEMS) throw new ResourceError(400, '所选文件数量无效');
         if (readers >= MAX_JOBS) throw new ResourceError(429, '目录读取繁忙，请稍后重试');
         readers++;
         const work = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
@@ -407,21 +411,26 @@ export function createResourceRoutes(router, {
                     next.impact = impact.join(' ');
                 }
                 if (['chat', 'group-chat'].includes(next.native?.kind)) {
-                    await readChatHeader(root, next.path, next.stamp, work);
                     next.impact = '只处理所选聊天文件。当前聊天需要先切换后才能删除。';
                     if (isOrphanedCharacterChat(root, next.native)) {
                         next.native.orphan = true;
                         next.impact = '对应角色卡已不存在。只删除选中的聊天文件，当前聊天受保护。';
                     }
                 }
-                if (next.native?.kind === 'world') {
-                    await assertWorldUnreferenced(root, next, work, removingCards);
-                    next.impact = removingCards.size ? '将先删除所选角色卡。若世界书随后仍有引用，将保留世界书。'
-                        : '已核查磁盘上的角色、聊天和设置引用。';
-                }
                 if (next.risk === 'archived-chat') {
-                    await validateArchive(root, next.path, next.stamp, work);
+                    await validateArchive(root, next.path, next.stamp);
                     next.impact = '仅删除这个 gzip 存档。保留同名普通聊天以及其余文件。';
+                }
+            }
+            const worlds = [...entries.values()].filter(item => item.native?.kind === 'world');
+            if (worlds.length) {
+                const statuses = await worldDeletionStatuses(getRoot(scope.roots, 'user'), worlds, work, removingCards);
+                for (const item of worlds) {
+                    const status = statuses.get(item.native.name);
+                    if (status !== 'clear' && body.reviewWorlds !== true) throw new ResourceError(409, WORLD_DELETE_MESSAGES[status]);
+                    item.worldReferences = status;
+                    item.impact = WORLD_DELETE_MESSAGES[status] ?? (removingCards.size
+                        ? '先删除所选角色卡，再复核世界书引用。' : '已核查磁盘上的角色、聊天和设置引用。');
                 }
             }
             return savePlan(scope, [...entries.values(), ...linkedWorlds.values()], 'manual', scope.roots);
@@ -435,7 +444,7 @@ export function createResourceRoutes(router, {
 
     route('get', '/backup', async (scope, query, signal, response) => {
         const plan = readPlan(scope, query.plan);
-        if (typeof query.item !== 'string' || !/^\d{1,3}$/.test(query.item)) throw new ResourceError(400, '备份项目无效');
+        if (typeof query.item !== 'string' || !/^\d{1,4}$/.test(query.item)) throw new ResourceError(400, '备份项目无效');
         const item = plan.entries[Number(query.item)];
         if (!item) throw new ResourceError(400, '备份项目无效');
         if (item.native) await checkNative(scope, item);
@@ -449,6 +458,10 @@ export function createResourceRoutes(router, {
         if (body.confirmUserData !== true) throw new ResourceError(400, '请再次确认永久删除用户数据');
         const item = plan.entries.find(entry => keyFor(entry) === body.key);
         if (!item?.native || plan.nativeRuns.has(body.key)) throw new ResourceError(409, '原生删除项目无效或已执行');
+        const allowUnknownWorld = item.worldReferences === 'unknown' && body.confirmUnknownWorld === true;
+        if (item.worldReferences === 'referenced' || item.worldReferences === 'unknown' && !allowUnknownWorld) {
+            throw new ResourceError(409, WORLD_DELETE_MESSAGES[item.worldReferences]);
+        }
         const receipt = randomUUID();
         plan.nativeRuns.set(body.key, { receipt, ready: false });
         try {
@@ -456,7 +469,8 @@ export function createResourceRoutes(router, {
 
         }
         catch (error) { plan.nativeRuns.delete(body.key); throw error; }
-        plan.nativeRuns.set(body.key, { receipt, ready: true });
+        plan.nativeRuns.set(body.key, { receipt, ready: true, allowUnknownWorld });
+        plan.expires = Date.now() + PLAN_EXPIRY;
         return { receipt, action: item.native };
     });
 
@@ -477,7 +491,11 @@ export function createResourceRoutes(router, {
                 if (item.linkedCards && !item.linkedCards.some(key => plan.nativeRuns.get(key)?.mutation)) {
                     throw new ResourceError(409, '关联角色卡尚未删除，已保留世界书');
                 }
-                await readBounded(() => assertWorldUnreferenced(root, item, signal));
+                const statuses = await readBounded(() => worldDeletionStatuses(root, [item], signal));
+                const status = statuses.get(item.native.name);
+                if (status === 'referenced' || status === 'unknown' && !state.allowUnknownWorld) {
+                    throw new ResourceError(409, WORLD_DELETE_MESSAGES[status]);
+                }
             }
             signal.throwIfAborted();
             if (plans.get(body.plan) !== plan) throw new ResourceError(409, '确认已取消，请重新检查');
@@ -505,7 +523,7 @@ export function createResourceRoutes(router, {
     route('post', '/delete', async (scope, body, signal) => {
         const plan = readPlan(scope, body.plan);
         if (writers.size) throw new ResourceError(429, '已有清理任务正在执行');
-        if (!Array.isArray(body.entries) || !body.entries.length || body.entries.length > MAX_SELECTION) throw new ResourceError(400, '请选择要清理的项目');
+        if (!Array.isArray(body.entries) || !body.entries.length || body.entries.length > MAX_DIRECTORY_ITEMS) throw new ResourceError(400, '请选择要清理的项目');
         const requested = new Set(body.entries);
         const entries = plan.entries.filter(item => requested.has(JSON.stringify([item.root, item.path])));
         if (entries.length !== requested.size || entries.some(item => item.native || !allowAction(item, plan.mode))) throw new ResourceError(400, '清理项目与预览不一致');
@@ -518,7 +536,7 @@ export function createResourceRoutes(router, {
             plan.entries = plan.entries.filter(item => !requested.has(keyFor(item)));
         } else plans.delete(body.plan);
         writers.add(scope.owner);
-        const results = { success: 0, failed: 0, skipped: 0, size: 0, allocated: 0, issues: [] };
+        const results = { success: 0, failed: 0, skipped: 0, size: 0, allocated: 0, issues: [], removed: [] };
         try {
             for (const item of entries) {
                 if (signal.aborted) break;
@@ -529,6 +547,7 @@ export function createResourceRoutes(router, {
                     results.issues.push({ root: item.root, path: item.path, reason: result.skipped || result.failed });
                 } else {
                     results.success++;
+                    results.removed.push(keyFor(item));
                     results.size += result.size;
                     results.allocated = results.allocated === null || result.allocated === null ? null : results.allocated + result.allocated;
                 }

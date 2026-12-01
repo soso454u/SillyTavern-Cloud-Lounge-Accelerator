@@ -1,4 +1,5 @@
 import { CHAT_PAGE_SIZE, CLIENT_VERSION, normalizeChatPageSize } from './client-core.js';
+import { normalizeChatTags } from './utils/chat-tag-filter.js';
 
 export const DEFAULT_SETTINGS = Object.freeze({
     pageAcceleration: true,
@@ -17,6 +18,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     secretKeyBatch: true,
     chatHistoryBatch: true,
     chatPageSize: CHAT_PAGE_SIZE,
+    resourceChatTags: Object.freeze(normalizeChatTags()),
     settingsVersion: CLIENT_VERSION,
 });
 
@@ -39,6 +41,7 @@ export function normalizeSettings(value) {
         secretKeyBatch: source.secretKeyBatch !== false,
         chatHistoryBatch: source.chatHistoryBatch !== false,
         chatPageSize: normalizeChatPageSize(source.chatPageSize),
+        resourceChatTags: normalizeChatTags(source.resourceChatTags),
         settingsVersion: CLIENT_VERSION,
     };
 }

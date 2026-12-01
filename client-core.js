@@ -1,4 +1,4 @@
-export const CLIENT_VERSION = '2.3.15';
+export const CLIENT_VERSION = '2.3.16';
 export const CHAT_PAGE_SIZE = 5;
 export const CHAT_PAGE_SIZE_MIN = 1;
 export const CHAT_PAGE_SIZE_MAX = 50;

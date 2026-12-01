@@ -284,7 +284,14 @@ function mountPanel() {
             : restartModules().then(() => ({ warmed: 0 })),
         onCopyDiagnostics: () => getRuntime().copyDiagnostics(settings),
         performanceDiagnostics: getRuntime().performanceDiagnostics,
-        resourceOptions: getRuntime().getResourceOptions(),
+        resourceOptions: {
+            ...getRuntime().getResourceOptions(),
+            getChatTags: () => settings.resourceChatTags,
+            saveChatTags: value => {
+                settings.resourceChatTags = value;
+                requestSettingsSave();
+            },
+        },
         getStatus: () => getRuntime().getPanelStatus(settings, runtimeStatus),
     });
     return panel.mount();

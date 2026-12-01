@@ -271,6 +271,17 @@ dialog.popup.cla-resource-popup > .popup-body { min-height: 0; height: 100%; max
 .cla-resource-dialog .cla-resource-reader { max-width: 42rem; margin-inline: auto; }
 .cla-resource-dialog .cla-resource-reader > h3 { font-size: clamp(1.15rem, 4.4cqi, 1.9rem); font-weight: 650; line-height: 1.25; scroll-margin-block-start: 4rem; }
 .cla-resource-dialog .cla-resource-reader > .cla-resource-toolbar { margin-block: 0.6rem; }
+.cla-resource-dialog .cla-resource-chat-tags {
+    padding: 0.5rem 0.65rem; border: 1px solid var(--cla-resource-border); border-radius: 9px; font-size: 0.78rem;
+}
+.cla-resource-dialog .cla-resource-chat-tags > summary { cursor: pointer; }
+.cla-resource-dialog .cla-resource-chat-tag-fields {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 0.5rem; margin-top: 0.5rem;
+}
+.cla-resource-dialog .cla-resource-chat-tag-fields label { display: grid; min-width: 0; gap: 0.2rem; }
+.cla-resource-dialog .cla-resource-chat-tag-fields .cla-resource-input { width: 100%; }
+.cla-resource-dialog .cla-resource-chat-tag-fields button { align-self: end; justify-self: start; }
+.cla-resource-dialog .cla-resource-reader-turn > .cla-resource-toolbar:not([hidden]) { margin-top: 0.55rem; }
 .cla-resource-dialog .cla-resource-reader-turn { margin: 0; padding: 1.15rem 0 1.4rem; border-bottom: 1px solid var(--cla-resource-border); }
 .cla-resource-dialog .cla-resource-reader-speaker { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin-bottom: 0.55rem; font-size: 0.76rem; color: var(--cla-resource-muted); }
 .cla-resource-dialog .cla-resource-reader-speaker time { font-size: 0.67rem; font-variant-numeric: tabular-nums; }
@@ -317,8 +328,29 @@ dialog.popup.cla-resource-popup > .popup-body { min-height: 0; height: 100%; max
 .cla-resource-dialog .cla-resource-metric > strong { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
 .cla-resource-dialog .cla-resource-distribution { display: flex; block-size: 0.4rem; gap: 2px; overflow: hidden; border-radius: 0.3rem; background: var(--cla-resource-tint); }
 .cla-resource-dialog progress { width: 100%; accent-color: var(--cla-resource-accent); }
-.cla-resource-dialog .cla-resource-rank { display: grid; justify-items: start; gap: 0.35rem; margin-block: 0.5rem; overflow-wrap: anywhere; }
-.cla-resource-dialog .cla-resource-rank button { text-align: start; }
+.cla-resource-dialog .cla-resource-rankings { align-items: start; margin-block: 0.8rem; }
+.cla-resource-dialog .cla-resource-ranking {
+    min-width: 0; border: 1px solid var(--cla-resource-border); border-radius: 12px;
+}
+.cla-resource-dialog .cla-resource-ranking > summary {
+    display: flex; align-items: center; gap: 0.55rem; padding: 0.7rem 0.8rem;
+    border-radius: 12px; list-style: none; cursor: pointer; font-size: 0.82rem;
+}
+.cla-resource-dialog .cla-resource-ranking > summary::-webkit-details-marker { display: none; }
+.cla-resource-dialog .cla-resource-ranking[open] > summary { border-radius: 12px 12px 0 0; }
+.cla-resource-dialog .cla-resource-ranking > summary:hover { background: var(--cla-resource-tint); }
+.cla-resource-dialog .cla-resource-ranking > summary > .cla-ui-icon:first-child { color: var(--cla-resource-accent); }
+.cla-resource-dialog .cla-resource-ranking > summary > .cla-ui-icon:last-child { margin-inline-start: auto; color: var(--cla-resource-muted); }
+.cla-resource-dialog .cla-resource-ranking[open] > summary > .cla-ui-icon:last-child { transform: rotate(180deg); }
+.cla-resource-dialog .cla-resource-rank { display: grid; gap: 0.25rem; padding: 0.45rem; border-top: 1px solid var(--cla-resource-border); }
+.cla-resource-dialog .cla-resource-rank > .cla-resource-note { margin-inline: 0.4rem; }
+.cla-resource-dialog .cla-resource-rank > button {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; justify-items: stretch;
+    padding: 0.42rem; text-align: start; --cla-control-bg: transparent;
+}
+.cla-resource-dialog .cla-resource-rank-name { display: grid; min-width: 0; gap: 0.18rem; overflow-wrap: anywhere; }
+.cla-resource-dialog .cla-resource-rank-name small { color: var(--cla-resource-muted); }
+.cla-resource-dialog .cla-resource-rank-size { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cla-resource-dialog .cla-resource-chart { display: flex; align-items: stretch; gap: 0.35rem; height: 5rem; }
 .cla-resource-dialog .cla-resource-chart > div { flex: 1; display: flex; align-items: end; background: var(--cla-resource-tint); }
 .cla-resource-dialog .cla-resource-chart span { width: 100%; background: var(--cla-resource-accent); }

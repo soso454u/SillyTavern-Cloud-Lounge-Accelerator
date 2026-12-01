@@ -49,11 +49,12 @@ export class ResourceClient {
 
     async deleteItems(plan, entries, { confirmUserData, confirmVectors, linkedCacheKeys, signal, prepareNative, checkDirect }) {
         const direct = entries.filter(item => !item.native), native = entries.filter(item => item.native);
-        const result = { success: 0, failed: 0, skipped: 0, size: 0, allocated: 0, issues: [] };
+        const result = { success: 0, failed: 0, skipped: 0, size: 0, allocated: 0, issues: [], removed: [] };
         const add = next => {
             for (const key of ['success', 'failed', 'skipped', 'size']) result[key] += next[key];
             result.allocated = result.allocated === null || next.allocated === null ? null : result.allocated + next.allocated;
             result.issues.push(...next.issues);
+            if (next.removed) result.removed.push(...next.removed);
         };
         // Remove selected chats before their card, and recheck worlds after cards.
         const characters = native.filter(item => item.native.kind === 'character');
@@ -66,7 +67,9 @@ export class ResourceClient {
             try {
                 const deletingCharacter = characters.some(card => card.native.name === item.native.avatar);
                 const perform = await prepareNative(item.native, { deletingCharacter });
-                const { receipt } = await this.request('/native/prepare', { body: { plan, key, confirmUserData }, signal });
+                const { receipt } = await this.request('/native/prepare', {
+                    body: { plan, key, confirmUserData, confirmUnknownWorld: item.worldReferences === 'unknown' }, signal,
+                });
                 let nativeError;
                 try {
                     signal.throwIfAborted();
@@ -78,10 +81,12 @@ export class ResourceClient {
                 } catch (error) { nativeError = error; }
                 const stat = await this.request('/native/result', { body: { plan, key, receipt }, signal });
                 const success = stat.removed;
+                if (success) result.removed.push(key);
                 add({ success: Number(success), failed: Number(!success), skipped: 0, size: stat.size, allocated: stat.allocated,
                     issues: !success || nativeError ? [{ path: item.path, reason: success ? '文件已删除，酒馆列表刷新未确认' : nativeError?.message ?? '文件仍存在' }] : [] });
                 if (stat.cache) {
                     const { skipped, failed, size, allocated } = stat.cache;
+                    if (!failed && !skipped) result.removed.push(entryKey(item.cache));
                     add({ success: Number(!failed && !skipped), failed: Number(Boolean(failed)), skipped: Number(Boolean(skipped)), size: size ?? 0,
                         allocated: allocated === undefined ? 0 : allocated, issues: failed || skipped ? [{ path: item.cache.path, reason: failed || skipped }] : [] });
                 }

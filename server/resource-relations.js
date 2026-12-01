@@ -2,6 +2,7 @@ import path from 'node:path';
 import { lstat, opendir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { ResourceError, describe, resolveEntry, stamp, visibleName } from './resource-files.js';
+import { createChatTagFilter } from '../utils/chat-tag-filter.js';
 import {
     chatHeader, chatId, contentType, directoryPath, isChat, isRecord, limitedText,
     readCard, readChat, readChatHeader, readJson, readWorld, worldEntries,
@@ -268,32 +269,50 @@ export async function contentPreview(root, relative, expected, query, signal) {
     const rows = [];
     const offset = Number(query.offset) || 0;
     const skip = Number(query.skip) || 0;
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(skip) || skip < 0 || skip > 250000 || offset && relative.endsWith('.gz')) {
+    const textOffset = Number(query.textOffset) || 0;
+    const gzip = relative.endsWith('.gz');
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(skip) || skip < 0 || skip > 250000 || offset && gzip
+        || !Number.isSafeInteger(textOffset) || textOffset < 0 || textOffset > 8 * 1024 * 1024) {
         throw new ResourceError(400, '聊天分页位置无效');
     }
     let header = {}, first = offset === 0, seen = 0, after = offset;
     const q = limitedText(query.q, 150).toLocaleLowerCase();
+    const filterText = createChatTagFilter(query);
+    const messageIndex = Number(query.message), swipeIndex = Number(query.swipe);
     const pageSize = [25, 50].includes(Number(query.limit)) ? Number(query.limit) : 10;
-    const more = await readChat(root, relative, item.stamp, signal, (message, next) => {
+    const { more, continuation } = await readChat(root, relative, item.stamp, signal, (message, next) => {
+        if (!gzip && after - offset >= 24 * 1024 * 1024) return true;
         if (first) {
             first = false;
-            if (chatHeader(message)) { header = message; return false; }
+            if (message && chatHeader(message)) { header = message; after = next; return false; }
         }
-        if (typeof message.mes !== 'string' || q && !message.mes.toLocaleLowerCase().includes(q)) return false;
-        if (seen++ < skip) return false;
+        const omitted = message === null;
+        const text = typeof message?.mes === 'string' ? filterText(message.mes) : null;
+        if ((!omitted && text === null) || q && !text?.toLocaleLowerCase().includes(q) || seen++ < skip) {
+            after = next;
+            return false;
+        }
         if (rows.length >= pageSize) return true;
-        const swipeIndex = Number(query.swipe);
-        const selected = Number(query.message) === rows.length && Array.isArray(message.swipes) && Number.isInteger(swipeIndex);
+        after = next;
+        if (omitted) {
+            rows.push({ role: 'system', text: '', omitted: true });
+            return false;
+        }
+        const selected = messageIndex === rows.length;
+        const swipe = selected && Number.isInteger(swipeIndex) && Array.isArray(message.swipes) ? message.swipes[swipeIndex] : null;
+        const body = typeof swipe === 'string' ? filterText(swipe) : text;
+        const start = selected ? textOffset : 0;
+        let end = Math.min(start + 16000, body.length);
+        if (end < body.length && /[\uD800-\uDBFF]/u.test(body[end - 1])) end--;
         rows.push({
             name: limitedText(message.name, 120), role: message.is_user ? 'user' : message.is_system ? 'system' : 'character',
             date: limitedText(message.send_date, 100) || (typeof message.send_date === 'number' ? message.send_date : ''),
-            text: limitedText(selected ? message.swipes[swipeIndex] ?? message.mes : message.mes, 16000),
+            text: body.slice(start, end), textNext: end < body.length ? end : null,
             swipes: Array.isArray(message.swipes) ? message.swipes.length : 0,
         });
-        after = next;
         return false;
-    }, { offset });
-    return { item, type, rows, more, next: relative.endsWith('.gz') ? { skip: skip + rows.length } : { offset: after },
+    }, { offset, skipLongLines: true });
+    return { item, type, rows, more, next: gzip ? { skip: skip + rows.length } : { offset: continuation ?? after },
         world: limitedText(header.chat_metadata?.world_info, 180), character: limitedText(header.character_name, 180) };
 }
 
@@ -308,51 +327,82 @@ function globalReferences(configured, name) {
     return refs;
 }
 
+async function worldReferenceAt(root, candidate, signal, budget, removingCards) {
+    if (contentType(root, candidate) === 'character') {
+        const card = await readCard(root, candidate, removingCards?.get(candidate), signal, { budget });
+        const world = primaryWorld(card);
+        return world && !removingCards?.has(candidate) ? { world, source: '角色绑定', name: limitedText(card.card.name || card.raw.name, 180), path: candidate } : null;
+    }
+    const header = await readChatHeader(root, candidate, undefined, signal, budget);
+    const world = header.chat_metadata?.world_info;
+    if (world != null && typeof world !== 'string') throw new ResourceError(422, '聊天的世界书引用无法核实');
+    return world ? { world, source: '聊天绑定', name: path.posix.basename(candidate), path: candidate } : null;
+}
+
 export async function worldReferences(root, relative, expected, options, signal) {
     const { item, type } = await itemAt(root, relative, expected);
     if (type !== 'world') throw new ResourceError(400, '请选择独立世界书');
-    const complete = options.complete === true;
-    const budget = scanBudget(signal, { verify: complete });
+    const budget = scanBudget(signal);
     await readWorld(root, relative, item.stamp, budget);
     const name = item.name.slice(0, -5);
     const configured = await settings(root, budget).catch(() => null);
     const refs = configured ? globalReferences(configured, name) : [];
     let unknown = configured ? 0 : 1;
-    if (complete && (unknown || refs.length)) return { refs, unknown };
     const candidates = await collectPaths((async function* () {
         yield* candidatePaths(root, 'character', signal, budget);
         yield* historyPaths(root, signal, budget);
     })());
     const page = pageNumber(options.page);
     const start = page * PAGE;
-    const batch = complete ? candidates : candidates.slice(start, start + PAGE);
+    const batch = candidates.slice(start, start + PAGE);
     for (const candidate of batch) {
         budget.consume();
         try {
-            if (contentType(root, candidate) === 'character') {
-                const card = await readCard(root, candidate, options.removingCards?.get(candidate), signal, { budget });
-                if (primaryWorld(card) === name && !options.removingCards?.has(candidate)) {
-                    refs.push({ source: '角色绑定', name: briefCard(card).name, path: candidate });
-                }
-            } else {
-                const header = await readChatHeader(root, candidate, undefined, signal, budget);
-                const world = header.chat_metadata?.world_info;
-                if (world === name) refs.push({ source: '聊天绑定', name: path.posix.basename(candidate), path: candidate });
-                else if (world != null && typeof world !== 'string') unknown++;
-            }
+            const ref = await worldReferenceAt(root, candidate, signal, budget);
+            if (ref?.world === name) refs.push(ref);
         } catch { unknown++; }
-        if (complete && (refs.length || unknown)) break;
     }
-    if (complete && !refs.length && !unknown) await budget.recheck(root);
     const visible = page ? refs.filter(ref => ref.path) : refs;
     return { refs: visible.slice(0, 200),
-        unknown, hiddenReferences: Math.max(0, visible.length - 200), examined: batch.length, pageSize: PAGE, total: candidates.length, next: !complete && start + PAGE < candidates.length ? page + 1 : null };
+        unknown, hiddenReferences: Math.max(0, visible.length - 200), examined: batch.length, pageSize: PAGE, total: candidates.length, next: start + PAGE < candidates.length ? page + 1 : null };
 }
 
-export async function assertWorldUnreferenced(root, item, signal, removingCards) {
-    const { refs, unknown } = await worldReferences(root, item.path, item.stamp, { complete: true, removingCards }, signal);
-    if (refs.length) throw new ResourceError(409, '世界书仍有引用，请在酒馆中先解除引用');
-    if (unknown) throw new ResourceError(409, '存在无法核实的世界书引用，已停止删除');
+export async function worldDeletionStatuses(root, items, signal, removingCards) {
+    const budget = scanBudget(signal, { verify: true });
+    const names = new Set(items.map(item => item.native.name));
+    const unreferenced = new Set(names);
+    const configured = await settings(root, budget).catch(() => null);
+    let unknown = !configured;
+    if (configured) {
+        for (const name of names) {
+            if (globalReferences(configured, name).length) unreferenced.delete(name);
+        }
+    }
+    let count = 0;
+    for (const paths of [candidatePaths(root, 'character', signal, budget), historyPaths(root, signal, budget)]) {
+        if (!unreferenced.size) break;
+        try {
+            for await (const candidate of paths) {
+                budget.consume();
+                if (++count > MAX_FILES) throw new ResourceError(413, '关联检查超过项目上限');
+                try {
+                    const ref = await worldReferenceAt(root, candidate, signal, budget, removingCards);
+                    if (ref) unreferenced.delete(ref.world);
+                } catch { unknown = true; }
+                if (!unreferenced.size) break;
+            }
+        } catch { unknown = true; }
+    }
+    signal.throwIfAborted();
+    if (unreferenced.size) {
+        try { await budget.recheck(root); }
+        catch (error) {
+            if (error.status !== 413) throw error;
+            unknown = true;
+        }
+    }
+    const withoutMatch = unknown ? 'unknown' : 'clear';
+    return new Map([...names].map(name => [name, unreferenced.has(name) ? withoutMatch : 'referenced']));
 }
 
 function canonical(value, depth = 0) {

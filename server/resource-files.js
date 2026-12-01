@@ -6,6 +6,7 @@ import { archivedChat, hasVectorHeader, isVectorIndex, nativeAction, nativeIdent
 
 export const PAGE_SIZE = 50;
 export const MAX_SELECTION = 200;
+export const MAX_DIRECTORY_ITEMS = 4000;
 export const SCAN_LIMIT = 40_000;
 const MAX_DEPTH = 24;
 const BIG_SCAN_TIME = 90_000;
@@ -178,19 +179,20 @@ export async function describe(root, relative, stat) {
 
 export async function listFiles(root, options, signal) {
     const relative = options.path ?? '';
+    const wholeFolder = options.wholeFolder === '1';
     const depth = parts(relative).length;
     const { full, stat } = await resolveEntry(root, relative);
     if (!stat.isDirectory()) throw new ResourceError(400, '请选择文件夹');
-    if (depth >= MAX_DEPTH) return { rows: [], page: 0, pageSize: PAGE_SIZE, total: 0, files: 0, folders: 0, skipped: 0, partial: true };
+    if (depth >= MAX_DEPTH) return { rows: [], page: 0, pageSize: PAGE_SIZE, total: 0, files: 0, folders: 0, skipped: 0, partial: true, wholeFolder };
     const dir = await opendir(full);
     let visited = 0, files = 0, folders = 0, skipped = 0;
     const rows = [];
     const query = String(options.q || '').slice(0, 150).toLocaleLowerCase().trim();
     const minSize = [10, 100, 1024].includes(Number(options.min)) ? Number(options.min) * 1048576 : 0;
-    const limit = 4000, deadline = Date.now() + 4000;
+    const deadline = Date.now() + 4000;
     for await (const entry of dir) {
         signal.throwIfAborted();
-        if (++visited > limit || Date.now() >= deadline) break;
+        if (++visited > MAX_DIRECTORY_ITEMS || Date.now() >= deadline) break;
         if (!visibleName(entry.name)) continue;
         const child = relative ? relative + '/' + entry.name : entry.name;
         if (root.excludes?.some(excluded => isWithin(excluded, path.join(full, entry.name)))) continue;
@@ -198,10 +200,13 @@ export async function listFiles(root, options, signal) {
         if (!result) { skipped++; continue; }
         const directory = result.stat.isDirectory();
         if (directory) folders++; else files++;
-        if (query && !entry.name.toLocaleLowerCase().includes(query)) continue;
-        if (minSize && (directory || Number(result.stat.size) <= minSize)) continue;
-        const category = categoryFor(root, child, directory);
-        if (options.category && options.category !== category) continue;
+        if (wholeFolder) {
+            if (directory) continue;
+        } else {
+            if (query && !entry.name.toLocaleLowerCase().includes(query)) continue;
+            if (minSize && (directory || Number(result.stat.size) <= minSize)) continue;
+            if (options.category && options.category !== categoryFor(root, child, directory)) continue;
+        }
         rows.push({ child, stat: result.stat, name: entry.name, directory });
     }
     const order = options.direction === 'desc' ? -1 : 1;
@@ -211,13 +216,15 @@ export async function listFiles(root, options, signal) {
         (sort === 'size' ? Number(a.stat.size - b.stat.size) : sort === 'time' ? Number(a.stat.mtimeMs - b.stat.mtimeMs) : 0)
         || collator.compare(a.name, b.name)
     ));
-    const page = Math.min(Math.max(0, Math.trunc(Number(options.page)) || 0), Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
+    const page = wholeFolder ? 0 : Math.min(Math.max(0, Math.trunc(Number(options.page)) || 0), Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
     const pageRows = [];
-    for (const { child, stat } of rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
+    const partial = () => visited > MAX_DIRECTORY_ITEMS || Date.now() >= deadline;
+    for (const { child, stat } of wholeFolder ? rows : rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
         signal.throwIfAborted();
+        if (wholeFolder && partial()) break;
         pageRows.push(await describe(root, child, stat));
     }
-    return { rows: pageRows, page, pageSize: PAGE_SIZE, total: rows.length, files, folders, skipped, partial: visited > limit || Date.now() >= deadline };
+    return { rows: pageRows, page, pageSize: PAGE_SIZE, total: rows.length, files, folders, skipped, partial: partial(), wholeFolder };
 }
 
 function confirmOrphan(root, rule, allowRecent = false) {

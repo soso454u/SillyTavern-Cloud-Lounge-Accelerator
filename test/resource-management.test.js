@@ -103,6 +103,30 @@ test('uses native user scope, limits admin operations, and rejects unsafe paths'
     assert.equal((await call('post', '/preview', { trusted: false })).code, 403);
 });
 
+test('lists a whole folder across pages and previews a selection of more than 200 files', async t => {
+    const { list, call, directories, put } = await fixture(t);
+    const files = await Promise.all(Array.from({ length: 205 }, (_, index) =>
+        put(directories.userImages, `page-${index}.png`)));
+    const nested = path.join(directories.userImages, 'nested');
+    await mkdir(nested);
+    const keep = await put(nested, 'keep.png');
+    const now = Date.now() + 120000;
+    t.mock.method(Date, 'now', () => now);
+    const folder = 'user/images';
+    assert.equal((await list(folder)).rows.length, 50);
+    const snapshot = await list(folder, { input: { wholeFolder: '1', q: 'example' } });
+    assert.equal(snapshot.wholeFolder, true);
+    assert.equal(snapshot.partial, false);
+    assert.equal(snapshot.rows.length, 206);
+    assert.ok(snapshot.rows.every(item => !item.directory && item.risk === 'user-image'));
+    const preview = await call('post', '/preview', { input: { entries: snapshot.rows } });
+    assert.equal(preview.entries.length, 206);
+    const result = await call('post', '/delete', { input: { plan: preview.plan, entries: preview.entries.map(entryKey), confirmUserData: true } });
+    assert.equal(result.success, 206);
+    await assert.rejects(stat(files.at(-1)), { code: 'ENOENT' });
+    assert.ok(await stat(keep));
+});
+
 test('returns paginated, filtered directory metadata and cancels a scan for its owner', async t => {
     const { call, list, scan, put, directories, admin, bob } = await fixture(t);
     await Promise.all(Array.from({ length: 57 }, (_, index) => put(directories.chats, 'test-' + index + '.jsonl')));
