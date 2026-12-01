@@ -1,5 +1,22 @@
 # 更新记录
 
+## 2.3.11 — 原生资源弹窗与按需管理入口
+
+- 资源管理内容改为挂载到酒馆原生 Popup；仅为此窗口设置居中适宽（88vw、上限 1200px）和固定 84dvh 高度，四个标签共用同一外框。手机端保留少量边距，列表在内容区滚动。移除插件自己的 dialog 遮罩和模糊样式，沿用原生主题与背景交互管理。
+- 小功能新增按需创建的「角色卡与世界书」「条目转移」折叠分组；角色卡、世界书入口分别可启停，通过现有原生按钮打开管理界面。保留条目转移原有启用设置，新增默认关闭的独立魔法棒快捷入口。
+- 隐藏魔法棒入口不关闭转移窗口；窗口关闭后释放转移样式和临时资源。资源诊断记录及原生编辑期间的临时状态放在设置分组内，不再另建悬浮弹窗；关闭分组或停用插件时终止并清理。
+- 保留资源扫描、删除确认、缓存清理、内存采样与原生编辑逻辑，不改变角色卡、世界书及其他用户数据格式。
+
+本轮实际修改：
+- 界面与挂载：`ui/resource-panel.js`、`resource.css`、`ui/panel.js`、`style.css`。
+- 入口与设置：`modules/transfer-menu.js`、`modules/mini-features.js`、`modules/deferred-runtime.js`、`settings.js`。
+- 验证：`scripts/check-resource-management.mjs`、`scripts/check-transfer-tools.mjs`、`scripts/check-client-bundle.mjs`、`test/client-core.test.js`、`test/mini-features.test.js`。
+- 版本、说明与发布产物：`package.json`、`package-lock.json`、`manifest.json`、`client-core.js`、`server/worker-template.js`、`README.md`、本更新记录及重建的 `dist/`。
+
+最小验证：构建及产物一致性检查通过；设置、生命周期、资源与转移相关 88 项 Node 检查通过。Chromium 桌面与触屏夹具通过固定尺寸、居中、手机无横向溢出、深浅/自定义主题、其他 Popup 尺寸不受影响、按需入口、扫描取消、删除确认、原生编辑、缓存清理、内存检测及关闭清理检查。资源夹具使用 SillyTavern 1.19.0 的原始 Popup 模块、模板与 CSS，其他服务及数据为模拟；转移入口完成桌面/触屏最小检查（隐藏快捷入口、从设置路径打开、去重、释放样式）。`check-client-bundle.mjs` 的入口预期同步更新，本轮未运行其整套浏览器流程；未连接真实酒馆、未跑 Safari/完整回归。
+
+复现资源 UI 检查需设置 `CLA_NATIVE_PUBLIC` 指向 SillyTavern 源码的 `public/`；浏览器使用已有 Playwright，必要时设置 `CLA_BROWSER_EXECUTABLE`。转移最小检查使用 `CLA_TRANSFER_SMOKE=1 node scripts/check-transfer-tools.mjs`。
+
 ## 2.3.10 — 角色卡操作诊断与编辑器去重
 
 - 从资源管理「在酒馆编辑」打开角色时，使用原生编辑器事件确认选择流程是否已经填充界面，避免再次写入大字段、触发编辑器扩展及请求延后保存。临时监听先于会等待的扩展读取边界，其余监听的相对顺序保持；成功和异常均移除。未知接口或未收到目标角色事件时保留原有回退。

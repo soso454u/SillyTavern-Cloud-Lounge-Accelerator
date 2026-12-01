@@ -48,6 +48,7 @@ export function createDeferredRuntime({
         eventSource, eventTypes, scheduler,
         getLifecycleDiagnostics,
     });
+    const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
     const miniFeatures = new MiniFeatures({ regexUiAdapter, regions: new MiniFeatureRegions(), factories: {
         presetEntryActions: async () => {
             const { PresetEntryActions } = await import('./preset-entry-actions.js');
@@ -68,7 +69,7 @@ export function createDeferredRuntime({
             const { SecretKeyBatchActions } = await import('./secret-key-batch.js');
             return new SecretKeyBatchActions();
         },
-        transferTools: () => new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() }),
+        transferTools: () => transferMenu,
         autoConnect: async () => {
             const { AutoConnectController } = await import('./auto-connect.js');
             return new AutoConnectController({ scriptApi, isGenerating, isSecretBusy: () => miniFeatures.modules.secretKeyBatch?.busy });
@@ -94,6 +95,8 @@ export function createDeferredRuntime({
         performanceDiagnostics,
         getResourceOptions() {
             return {
+                openTransfer: () => transferMenu.open(),
+                closeTransfer: () => transferMenu.close(),
                 setPresetDebug: enabled => miniFeatures.modules.presetEntryActions?.setDebug(enabled),
                 chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
                 cacheController: this.cacheController, performanceDiagnostics, scriptApi,

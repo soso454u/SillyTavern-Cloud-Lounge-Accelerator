@@ -77,8 +77,8 @@
 
 .cla-tabs .cla-tab.active,
 .cla-regex-organizer-toggle.active {
-    border-color: color-mix(in srgb, #39c777 58%, var(--SmartThemeBorderColor, currentColor));
-    background: color-mix(in srgb, #39c777 14%, transparent);
+    border-color: var(--SmartThemeQuoteColor, var(--SmartThemeBorderColor, currentColor));
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 14%, transparent);
 }
 
 .cla-page {
@@ -1361,3 +1361,15 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 }
 
 .cla-resource-entry .menu_button { justify-self: start; width: auto; }
+
+.cla-panel .cla-management-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding-block: 0.35rem;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, currentColor);
+}
+.cla-panel .cla-management-row > .cla-switch { flex: 1 1 14rem; }
+.cla-panel .cla-management-row > .menu_button { width: auto; margin: 0; }
+.cla-panel .cla-advanced-body > .menu_button { justify-self: start; margin: 0; }

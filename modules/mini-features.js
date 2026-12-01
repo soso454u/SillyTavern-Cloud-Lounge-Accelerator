@@ -37,6 +37,7 @@ export class MiniFeatures {
                         if (!current() || !enabled(key)) return;
                         this.modules[key] = module;
                     }
+                    module.configure?.(desired);
                     await module.start();
                     if (!current() && (this.stopped || this.desired[key] === false || this.regions?.allows(key) === false)) module.stop();
                 });

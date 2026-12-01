@@ -39,14 +39,18 @@ export class ResourcePanel {
         this.anchors = new Map();
     }
 
-    open(opener) {
-        if (this.dialog) return;
-        if (typeof HTMLDialogElement === 'undefined' || !HTMLDialogElement.prototype.showModal) throw new Error('当前浏览器不支持资源管理弹窗');
+    async open(opener) {
+        if (this.dialog) { await this.setCompact(false); return; }
+        const revision = this.openRevision = (this.openRevision ?? 0) + 1;
+        const api = await (this.options.loadPopup?.() ?? import('../../../../popup.js'));
+        if (revision !== this.openRevision) return;
+        this.popupApi = api;
         this.opener = opener;
+        this.compactHost = this.options.compactHost ?? opener?.parentElement;
         this.styles = element('style', styles);
         document.head.append(this.styles);
-        const dialog = this.dialog = element('dialog', null, 'cla-resource-dialog');
-        dialog.setAttribute('aria-label', '存储与资源管理');
+        // Popup owns the only modal dialog and backdrop; this is its content.
+        const view = this.dialog = element('section', null, 'cla-resource-dialog');
         const top = element('header', null, 'cla-resource-header');
         this.restore = button('打开面板', () => this.setCompact(false));
         this.restore.hidden = true;
@@ -58,10 +62,9 @@ export class ResourcePanel {
         this.status = element('p', '', 'cla-resource-status');
         this.status.setAttribute('role', 'status');
         this.main = element('section', null, 'cla-resource-content');
-        dialog.append(top, nav, this.status, this.main);
-        dialog.addEventListener('close', () => { if (this.dialog === dialog && !dialog.open) this.close(); });
-        document.body.append(dialog);
-        dialog.showModal();
+        view.append(top, nav, this.status, this.main);
+        try { this.showPopup(); }
+        catch (error) { this.close(); throw error; }
         const interrupt = () => {
             if (!this.work) return;
             this.work.abort();
@@ -75,33 +78,74 @@ export class ResourcePanel {
         this.choose('overview');
     }
 
-    setCompact(active) {
-        const dialog = this.dialog;
-        if (!dialog || dialog.classList.contains('cla-resource-compact') === active) return;
-        dialog.close();
-        dialog.classList.toggle('cla-resource-compact', active);
-        this.restore.hidden = !active;
-        if (active) dialog.show();
-        else dialog.showModal();
+    showPopup() {
+        const { Popup, POPUP_TYPE } = this.popupApi;
+        const popup = new Popup(this.dialog, POPUP_TYPE.TEXT, '', {
+            wider: true, leftAlign: true, okButton: false, cancelButton: false,
+            onClosing: () => { if (this.popup === popup) this.release(); return true; },
+            onClose: () => { if (this.popup === popup) this.release(); },
+        });
+        popup.dlg.classList.add('cla-resource-popup');
+        popup.dlg.setAttribute('aria-label', '存储与资源管理');
+        this.popup = popup;
+        this.popupClosed = popup.show();
+    }
+
+    async setCompact(active) {
+        // During recording/native editing, use an inline status in the settings
+        // entry instead of a second floating dialog or plugin-owned overlay.
+        await this.transition;
+        const view = this.dialog;
+        if (!view || view.classList.contains('cla-resource-compact') === active) return;
+        if (active) {
+            const popup = this.popup;
+            this.popup = null;
+            const closed = this.popupClosed;
+            this.transition = (async () => {
+                await popup?.complete(0);
+                await closed;
+                if (this.dialog !== view) return;
+                view.classList.add('cla-resource-compact');
+                this.restore.hidden = false;
+                if (this.compactHost?.isConnected) this.compactHost.append(view);
+                else this.close();
+            })();
+            try { await this.transition; } finally { this.transition = null; }
+        } else {
+            view.classList.remove('cla-resource-compact');
+            this.restore.hidden = true;
+            this.showPopup();
+        }
     }
 
     close() {
-        const dialog = this.dialog;
-        if (!dialog) return;
-        this.dialog = null;
+        this.openRevision = (this.openRevision ?? 0) + 1;
+        const popup = this.popup;
+        const closed = this.popupClosed;
+        this.release();
+        if (popup) { void popup.complete(0); return closed; }
+        return this.transition;
+    }
+
+    release() {
+        const view = this.dialog;
+        if (!view) return;
+        const styles = this.styles, closed = this.popupClosed;
+        this.dialog = this.popup = this.popupClosed = null;
         this.removeGenerationListener?.();
         this.removeGenerationListener = null;
         this.stopTab();
-        dialog.close();
-        dialog.remove();
-        this.styles?.remove();
-        this.styles = null;
+        this.tabController = null;
+        view.remove();
+        if (closed) void closed.then(() => styles?.remove(), () => styles?.remove());
+        else styles?.remove();
+        this.styles = this.popupApi = this.compactHost = null;
         this.opener?.focus({ preventScroll: true });
         this.opener = this.main = this.status = this.tabs = this.restore = this.fileControls = null;
         this.renderedFolder = this.pendingAnchor = null;
         this.selection.clear();
         this.anchors.clear();
-        this.overview = this.system = null;
+        this.overview = this.system = this.roots = null;
     }
 
     stopTab() {
@@ -213,7 +257,9 @@ export class ResourcePanel {
         output.replaceChildren();
         const result = this.overview;
         if (result) {
-            output.append(heading('目录占用'),
+            const summary = element('div', null, 'cla-resource-overview-grid');
+            const storage = element('section'), breakdown = element('section');
+            storage.append(heading('目录占用'),
                 note(`扫描时间 ${date(result.at)}${result.partial || !result.done ? ' · 部分结果' : ''} · 跳过 ${number(result.skipped)} 项。容量按普通文件统计。`),
                 pairs(Object.entries(result.totals).map(([id, value]) => [this.rootName(id), `${size(value.size)} 逻辑大小 · ${size(value.allocated)} 分配块`])),
                 pairs([['可安全清理估计', `${number(result.safe.files)} 项 · ${size(result.safe.size)} 逻辑大小`]]));
@@ -229,8 +275,10 @@ export class ResourcePanel {
                 part.title = `${CATEGORIES[key]} · ${size(value.size)}`;
                 distribution.append(part);
             });
-            output.append(heading('分类占用'), distribution,
+            breakdown.append(heading('分类占用'), distribution,
                 pairs(categories.map(([key, value]) => [CATEGORIES[key], `${size(value.size)} · 分配块 ${size(value.allocated)}`])));
+            summary.append(storage, breakdown);
+            output.append(summary);
             for (const [title, entries, directories] of [['大文件', result.files, false], ['大目录', result.directories, true]]) {
                 const details = element('details', null, 'cla-advanced');
                 details.append(element('summary', title));
@@ -409,12 +457,13 @@ export class ResourcePanel {
                 scriptApi: this.options.scriptApi, checkIdle: () => this.client.checkIdle(),
             });
             signal.throwIfAborted();
-            this.setCompact(true);
+            await this.setCompact(true);
+            signal.throwIfAborted();
             try {
                 await perform();
                 if (current()) this.close();
             } catch (error) {
-                if (current()) this.setCompact(false);
+                if (current()) await this.setCompact(false);
                 throw error;
             }
         }, { replace: true, onError: error => {

@@ -1,23 +1,41 @@
-dialog.cla-resource-dialog {
-    --cla-resource-border: color-mix(in srgb, var(--SmartThemeBodyColor, currentColor) 17%, transparent);
-    --cla-resource-tint: color-mix(in srgb, var(--SmartThemeBodyColor, currentColor) 6%, transparent);
-    color: var(--SmartThemeBodyColor, inherit);
-    background-color: var(--SmartThemeBlurTintColor, Canvas);
-    border: 1px solid var(--SmartThemeBorderColor, currentColor);
-    border-radius: 0.8rem;
+/* Only this native Popup gets a size override. Its theme and backdrop remain native. */
+dialog.popup.cla-resource-popup {
     box-sizing: border-box;
-    font-family: inherit;
-    width: min(980px, calc(100% - 24px));
-    max-width: none;
-    height: calc(100dvh - 32px);
-    max-height: 880px;
-    padding: clamp(0.55rem, 2vw, 1.15rem);
+    width: clamp(20rem, 88vw, 1200px);
+    max-width: calc(100vw - 1rem);
+    height: 84vh;
+    height: 84dvh;
+    min-height: 0;
+    max-height: 84vh;
+    max-height: 84dvh;
+    margin: auto;
+}
+.cla-resource-popup > .popup-body {
+    min-height: 0;
+    height: 100%;
+    max-height: none;
+}
+.cla-resource-popup > .popup-body > .popup-content {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    margin-top: 0;
+    padding: 0;
     overflow: hidden;
 }
-dialog.cla-resource-dialog[open] { display: flex; flex-direction: column; gap: 0.55rem; }
-dialog.cla-resource-dialog::backdrop {
-    background: color-mix(in srgb, var(--SmartThemeBlurTintColor, Canvas) 72%, transparent);
-    backdrop-filter: blur(4px);
+.cla-resource-popup > .popup-body > .popup-controls { display: none; }
+.cla-resource-dialog {
+    --cla-resource-border: var(--SmartThemeBorderColor, currentColor);
+    --cla-resource-tint: color-mix(in srgb, var(--SmartThemeBodyColor, currentColor) 6%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    padding-block: 0.5rem;
+    box-sizing: border-box;
 }
 .cla-resource-dialog [hidden] { display: none !important; }
 .cla-resource-header, .cla-resource-toolbar {
@@ -36,8 +54,9 @@ dialog.cla-resource-dialog::backdrop {
     border-color: var(--SmartThemeQuoteColor, currentColor);
     background: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 14%, transparent);
 }
-.cla-resource-status { min-block-size: 1.4em; margin: 0; font-size: 0.88em; }
-.cla-resource-content { min-height: 0; overflow: auto; overscroll-behavior: contain; flex: 1; }
+.cla-resource-status { margin: 0; font-size: 0.88em; }
+.cla-resource-status:empty { display: none; }
+.cla-resource-content { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; flex: 1; }
 .cla-resource-content h3 { font-size: 1em; margin: 0.85rem 0 0.45rem; }
 .cla-resource-note { font-size: 0.88em; opacity: 0.82; margin: 0.4rem 0; overflow-wrap: anywhere; }
 .cla-resource-toolbar .text_pole { margin: 0; width: auto; min-width: 0; max-width: 100%; }
@@ -53,7 +72,7 @@ dialog.cla-resource-dialog::backdrop {
     border-bottom: 1px solid var(--cla-resource-border);
 }
 .cla-resource-file:last-child { border-bottom: 0; }
-.cla-resource-file-meta { display: grid; gap: 0.2rem; justify-items: start; overflow-wrap: anywhere; }
+.cla-resource-file-meta { min-width: 0; display: grid; gap: 0.2rem; justify-items: start; overflow-wrap: anywhere; }
 .cla-resource-file-meta small { opacity: 0.78; }
 .cla-resource-file-list + .cla-resource-toolbar { padding-block: 0.5rem; }
 .cla-resource-confirm {
@@ -63,7 +82,7 @@ dialog.cla-resource-dialog::backdrop {
     padding: 0.55rem;
     margin-block: 0.55rem;
 }
-.cla-resource-confirm-list { max-height: 38dvh; overflow: auto; overscroll-behavior: contain; }
+/* The tab content is the single scroll owner, including confirmations. */
 .cla-resource-confirm-list label { display: flex; align-items: start; gap: 0.5rem; padding: 0.38rem 0.2rem; overflow-wrap: anywhere; }
 .cla-resource-values {
     display: grid;
@@ -83,21 +102,16 @@ dialog.cla-resource-dialog::backdrop {
 .cla-resource-chart > div { flex: 1; display: flex; align-items: end; background: var(--cla-resource-tint); }
 .cla-resource-chart span { width: 100%; background: var(--SmartThemeQuoteColor, currentColor); }
 
-dialog.cla-resource-compact[open] {
-    position: fixed;
-    inset: auto max(0.5rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) auto;
-    z-index: 9999;
-    margin: 0;
-    width: min(28rem, calc(100% - 1rem));
-    height: auto;
-}
+.cla-resource-compact { border-block: 1px solid var(--cla-resource-border); }
 .cla-resource-compact :is(.cla-resource-tabs, .cla-resource-content) { display: none; }
 @media (max-width: 600px) {
-    dialog.cla-resource-dialog:not(.cla-resource-compact) {
-        width: calc(100% - 10px);
-        height: calc(100dvh - 10px);
-        max-height: none;
-        padding-bottom: max(0.55rem, env(safe-area-inset-bottom));
+    dialog.popup.cla-resource-popup {
+        width: calc(100vw - 0.75rem);
+        max-width: calc(100vw - 0.75rem);
+        height: calc(100vh - 1rem);
+        height: calc(100dvh - 1rem);
+        max-height: calc(100vh - 1rem);
+        max-height: calc(100dvh - 1rem);
     }
     .cla-resource-dialog .cla-resource-tabs { gap: 0.22rem; }
     .cla-resource-dialog .cla-resource-tabs button { padding-inline: 0.18rem; }
@@ -136,3 +150,13 @@ dialog.cla-resource-compact[open] {
     flex: none;
 }
 .cla-resource-dialog input[type="checkbox"]:disabled { opacity: 0.46; cursor: default; }
+
+.cla-resource-overview-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+.cla-resource-overview-grid > section { min-width: 0; }
+@media (max-width: 700px) {
+    .cla-resource-overview-grid, .cla-resource-compare { grid-template-columns: minmax(0, 1fr); }
+}

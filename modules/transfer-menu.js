@@ -27,8 +27,14 @@ export class TransferMenu {
         };
     }
 
+    configure(settings) {
+        this.shortcut = settings.transferWandShortcut === true;
+        if (!this.shortcut) this.removeShortcut();
+    }
+
     start() {
-        if (this.observer) return;
+        this.started = true;
+        if (!this.shortcut || this.observer) return;
         this.observer = new MutationObserver(() => {
             if (!this.menu?.isConnected) this.mount();
         });
@@ -38,7 +44,7 @@ export class TransferMenu {
 
     mount() {
         const menu = document.getElementById('extensionsMenu');
-        if (!menu || this.menu?.isConnected) return;
+        if (!menu || this.menu?.isConnected || document.getElementById('cla-transfer-menu')) return;
         this.menu?.removeEventListener('click', this.onClick);
         this.menu?.removeEventListener('keydown', this.onKey);
         const item = document.createElement('div');
@@ -58,7 +64,7 @@ export class TransferMenu {
     }
 
     async open() {
-        if (!this.observer || this.opening) return;
+        if (!this.started || this.opening) return;
         const open = this.opening = {};
         try {
             const { TransferTools, transferStyles } = await import('./transfer-tools.js');
@@ -69,26 +75,40 @@ export class TransferMenu {
         } catch (error) {
             if (this.opening === open) globalThis.toastr?.error?.(error.message || '转移工具暂时不可用', '云酒馆加速器');
         } finally {
-            if (this.opening === open) this.opening = this.tools = null;
+            if (this.opening === open) {
+                this.opening = this.tools = null;
+                this.releaseStyles();
+            }
         }
     }
 
-    stop() {
+    removeShortcut() {
         this.observer?.disconnect();
         this.observer = null;
         this.menu?.removeEventListener('click', this.onClick);
         this.menu?.removeEventListener('keydown', this.onKey);
         this.menu?.remove();
         this.menu = null;
+    }
+
+    releaseStyles() {
+        if (styleOwner !== this || this.tools) return;
+        styleNode?.remove();
+        styleNode = styleOwner = null;
+    }
+
+    close() {
         this.opening = null;
-        const closing = this.tools?.stop();
+        const tools = this.tools;
         this.tools = null;
-        const releaseStyles = () => {
-            if (styleOwner !== this || this.observer) return;
-            styleNode?.remove();
-            styleNode = styleOwner = null;
-        };
-        if (closing) void closing.then(releaseStyles);
-        else releaseStyles();
+        const closing = tools?.stop();
+        if (closing) return closing.then(() => this.releaseStyles());
+        this.releaseStyles();
+    }
+
+    stop() {
+        this.started = false;
+        this.removeShortcut();
+        return this.close();
     }
 }

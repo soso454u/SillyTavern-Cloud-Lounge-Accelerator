@@ -56,7 +56,7 @@ const html=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="
 import{TransferMenu}from'/modules/transfer-menu.js';import{AutoConnectController}from'/modules/auto-connect.js';import*as secrets from'/secrets.js';import*as worlds from'/world-info.js';
 window.events=new Map();window.scriptApi={main_api:'openai',online_status:'no_connection',this_chid:0,characters:[{avatar:'A.png',name:'角色 A',data:{extensions:{regex_scripts:[]}}},{avatar:'B.png',name:'角色 B',data:{extensions:{regex_scripts:[]}}}],getRequestHeaders:()=>({'Content-Type':'application/json','X-CSRF-Token':'fixture'}),saveSettingsDebounced(){},event_types:{SECRET_ROTATED:'rotate',SECRET_WRITTEN:'write',SECRET_DELETED:'delete',GENERATION_ENDED:'end',GENERATION_STOPPED:'stop'},eventSource:{on:(e,f)=>events.set(e,f),removeListener:e=>events.delete(e)}};
 window.notices=[];window.confirmations=0;window.connects=0;window.toastr=Object.fromEntries(['success','warning','error'].map(level=>[level,message=>notices.push({level,message})]));
-window.transferMenu=new TransferMenu({scriptApi,onRegexSaved:()=>window.regexDirty=(window.regexDirty||0)+1});transferMenu.start();
+window.transferMenu=new TransferMenu({scriptApi,onRegexSaved:()=>window.regexDirty=(window.regexDirty||0)+1});transferMenu.configure({transferWandShortcut:true});transferMenu.start();
 Object.defineProperty(window,'tools',{get:()=>transferMenu.tools});
 window.auto=new AutoConnectController({scriptApi,delay:40});document.querySelector('#api_button_openai').onclick=()=>{connects++;scriptApi.online_status='online'};
 window.rotate=id=>{secrets.rotate(id);scriptApi.online_status='no_connection';events.get('rotate')?.('custom')};
@@ -150,6 +150,27 @@ try{
   assert.equal(transferRequests.length,0,'the wand entry does not download the transfer implementation');
   await press(page.locator('#cla-transfer-menu'));await selected('0').waitFor();
   assert.equal(transferRequests.length,1,'the first click loads the transfer implementation once');assert.equal(await page.locator('.cla-transfer-item img').count(),0);
+  if(process.env.CLA_TRANSFER_SMOKE === '1') {
+    await page.evaluate(()=>transferMenu.configure({transferWandShortcut:false}));
+    assert.equal(await page.locator('#cla-transfer-menu').count(),0);
+    assert.equal(await page.locator('.cla-transfer-tool').count(),1,'hiding shortcut leaves the window open');
+    await page.locator('dialog.fixture-popup #fixture-close').click();
+    await page.locator('.cla-transfer-tool').waitFor({state:'detached'});
+    await page.locator('#cla-transfer-styles').waitFor({state:'detached'});
+    await page.evaluate(()=>{void transferMenu.open()});
+    await selected('0').waitFor();
+    assert.equal(await page.locator('#cla-transfer-menu').count(),0,'settings path works without a shortcut');
+    await page.evaluate(()=>{transferMenu.configure({transferWandShortcut:true});transferMenu.start();transferMenu.start()});
+    assert.equal(await page.locator('#cla-transfer-menu').count(),1);
+    await page.evaluate(()=>transferMenu.stop());
+    await page.locator('dialog').waitFor({state:'detached'});
+    await page.locator('#cla-transfer-styles').waitFor({state:'detached'});
+    assert.deepEqual(errors,[]);
+    console.log('Transfer entry smoke passed: '+(mobile?'touch':'desktop'));
+    await page.close();
+    continue;
+  }
+
   if(worldFixture){
     await page.waitForFunction(()=>!tools.loading&&!tools.targetLoading);
     const allIds=Object.keys(worldFixture.entries), first=allIds[0], last=allIds.at(-1);

@@ -126,7 +126,7 @@ try {
         await page.waitForFunction(() => document.querySelector('.cla-regex-reorder-toggle'));
         assert.equal(requests.filter(url => url.includes('/dist/') && url.endsWith('.js')).length, 4);
         assert.equal(await page.evaluate(() => window.settingsSaves || 0), 0);
-        assert.equal(await page.locator('#cla-transfer-menu').count(),1);
+        assert.equal(await page.locator('#cla-transfer-menu').count(),0);
         assert.equal(await page.locator('[data-cla-setting="autoConnect"]').isChecked(),true);
         assert.equal(requests.some(url=>/world-info|preset-manager/.test(url)),false,'transfer repositories stay lazy');
         await page.waitForFunction(()=>window.apiConnections===1);
@@ -297,9 +297,12 @@ try {
         assert.match(await page.locator('[data-cla-secret-action="delete"]').textContent(), /1/);
         await page.getByRole('tab',{name:'小功能',exact:true}).click();
         const mini=page.locator('[data-cla-page="mini-features"]');
-        assert.equal(await mini.locator('input[type="checkbox"]').count(),7);
+        assert.equal(await mini.locator('input[type="checkbox"]').count(),8);
         await page.screenshot({path:'/private/tmp/cla-mini-features-'+(options.isMobile?'touch':'desktop')+'.png'});
         assert.ok(await mini.locator('input[type="checkbox"]').evaluateAll(inputs=>inputs.every(input=>input.checked)),'every mini feature defaults on');
+        await mini.locator('summary').filter({hasText:/^条目转移$/}).click();
+        await mini.locator('[data-cla-setting="transferWandShortcut"]').check();
+        await page.locator('#cla-transfer-menu').waitFor();
         await mini.locator('[data-cla-setting="transferTools"]').uncheck();
         await page.waitForFunction(()=>!document.querySelector('#cla-transfer-menu'));
         assert.ok(await page.locator('.cla-regex-group-handle').count()>0,'turning transfer off leaves regex classification on');

@@ -83,3 +83,24 @@ test('closed regions skip imports and stop immediately; repeated openings reuse 
     }
     assert.equal(imports, 1);
 });
+
+
+test('new entry preferences preserve old switches and keep the wand opt-in', () => {
+    const settings = normalizeSettings({ transferTools: false, characterManagement: false });
+    assert.equal(settings.transferTools, false);
+    assert.equal(settings.characterManagement, false);
+    assert.equal(settings.worldBookManagement, true);
+    assert.equal(settings.transferWandShortcut, false);
+    assert.equal(normalizeSettings({ transferWandShortcut: true }).transferWandShortcut, true);
+});
+
+test('changing an entry preference configures the existing module without restarting it', async () => {
+    const f = fixture(), configurations = [];
+    f.modules.transferTools.configure = settings => configurations.push(settings.transferWandShortcut);
+    const settings = normalizeSettings({});
+    await f.features.apply(settings);
+    await f.features.apply({ ...settings, transferWandShortcut: true });
+    await f.features.apply(settings);
+    assert.deepEqual(configurations, [false, true, false]);
+    assert.equal(f.events.filter(event => event === 'transferTools:start').length, 1);
+});

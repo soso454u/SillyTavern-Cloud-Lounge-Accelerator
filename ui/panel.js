@@ -84,28 +84,91 @@ function createTabs(pages, onActivate) {
     return tabs;
 }
 
-function createResourceEntry(options) {
+function createLazyGroup(title, build, onClose = () => {}) {
     const element = document.createElement('details');
-    element.className = 'cla-advanced cla-resource-entry';
+    element.className = 'cla-advanced';
     const summary = document.createElement('summary');
-    summary.textContent = '存储与资源管理';
-    const body = document.createElement('div');
-    body.className = 'cla-advanced-body';
-    const note = document.createElement('small');
-    note.textContent = '查看酒馆缓存、文件大小、存储占用与内存状态，支持多选删除及一键安全清理。';
+    summary.textContent = title;
+    element.append(summary);
+    let body;
+    element.addEventListener('toggle', () => {
+        if (!element.open) { onClose(); return; }
+        if (body) return;
+        body = document.createElement('div');
+        body.className = 'cla-advanced-body';
+        build(body);
+        element.append(body);
+    });
+    return { element, close: onClose };
+}
+
+function createResourceEntry(options) {
     let panel, generation = 0;
     const close = () => { generation++; panel?.close(); };
-    const open = createButton('打开资源管理', 'fa-solid fa-hard-drive', async () => {
-        const current = ++generation;
-        const { ResourcePanel } = await import('./resource-panel.js');
-        if (current !== generation || !element.isConnected || !element.open) return;
-        panel ??= new ResourcePanel(options);
-        panel.open(open);
+    const group = createLazyGroup('存储与资源管理', body => {
+        const note = document.createElement('small');
+        note.textContent = '查看酒馆缓存、文件大小、存储占用与内存状态，支持多选删除及一键安全清理。';
+        const open = createButton('打开资源管理', 'fa-solid fa-hard-drive', async () => {
+            const current = ++generation;
+            const { ResourcePanel } = await import('./resource-panel.js');
+            if (current !== generation || !group.element.isConnected || !group.element.open) return;
+            panel ??= new ResourcePanel({ ...options, compactHost: body });
+            await panel.open(open);
+        });
+        body.append(note, open);
+    }, close);
+    group.element.classList.add('cla-resource-entry');
+    return group;
+}
+
+// These IDs and drawer states are native index.html/script.js entry points.
+// Click through the existing handlers; do not load or replace their managers.
+function openNativeManagement(kind) {
+    const character = kind === 'characters';
+    const drawer = document.getElementById(character ? 'right-nav-panel' : 'WorldInfo');
+    const icon = document.getElementById(character ? 'rightNavDrawerIcon' : 'WIDrawerIcon');
+    const list = character ? document.getElementById('rm_button_characters') : null;
+    if (!drawer || !icon || character && !list) throw new Error('当前酒馆未找到原生管理入口');
+    if (drawer.classList.contains('closedDrawer')) icon.click();
+    if (character) list.click();
+}
+
+function createNativeManagementEntry(settings, onSettingChange) {
+    return createLazyGroup('角色卡与世界书', body => {
+        for (const [key, kind, title, icon] of [
+            ['characterManagement', 'characters', '角色卡管理', 'fa-solid fa-address-card'],
+            ['worldBookManagement', 'worlds', '世界书管理', 'fa-solid fa-book-atlas'],
+        ]) {
+            const open = createButton(`打开${title}`, icon, () => openNativeManagement(kind));
+            open.disabled = settings[key] === false;
+            const row = document.createElement('div');
+            row.className = 'cla-management-row';
+            row.append(createSwitch(key, title, '启用此管理入口，使用酒馆原生管理界面', settings[key] !== false, async (name, value) => {
+                await onSettingChange(name, value);
+                settings[name] = value;
+                open.disabled = !value;
+            }), open);
+            body.append(row);
+        }
     });
-    element.addEventListener('toggle', () => { if (!element.open) close(); });
-    body.append(note, open);
-    element.append(summary, body);
-    return { element, close };
+}
+
+function createTransferEntry(settings, onSettingChange, options) {
+    const close = () => { options.closeTransfer?.(); };
+    const group = createLazyGroup('条目转移', body => {
+        const open = createButton('打开转移窗口', 'fa-solid fa-right-left', async () => {
+            if (settings.transferTools === false || !group.element.open) return;
+            await options.openTransfer?.();
+        });
+        open.disabled = settings.transferTools === false;
+        body.append(createSwitch('transferTools', '启用条目转移', '保留世界书、正则和预设的双栏复制与移动', settings.transferTools !== false, async (key, value) => {
+            await onSettingChange(key, value);
+            settings[key] = value;
+            open.disabled = !value;
+            if (!value) close();
+        }), open, createSwitch('transferWandShortcut', '魔法棒快捷入口', '可独立关闭，仍能从这里打开转移窗口', settings.transferWandShortcut === true, onSettingChange));
+    }, close);
+    return group;
 }
 
 function createPageSizeRow(title, description, control) {
@@ -248,7 +311,7 @@ export class SettingsPanel {
     mount() {
         if (this.root?.isConnected) return true;
         if (this.root) this.performanceDiagnostics?.stop();
-        this.resourceEntry?.close();
+        this.closeEntries();
         const host = document.querySelector('#extensions_settings2');
         if (!host) return false;
         document.getElementById(ROOT_ID)?.remove();
@@ -264,7 +327,7 @@ export class SettingsPanel {
         // SillyTavern toggles the icon in its delegated document click handler.
         title.addEventListener('click', () => {
             if (this.drawerIcon?.classList.contains('down')) void this.refresh({ opening: true });
-            else this.resourceEntry?.close();
+            else this.closeEntries();
         });
         const body = document.createElement('div');
         body.className = 'inline-drawer-content';
@@ -323,7 +386,6 @@ export class SettingsPanel {
         miniPage.className = 'cla-page'; miniPage.dataset.claPage = 'mini-features';
         for (const [key, title, description] of [
             ['regexCollections', '正则分类与多选', '直接在合集里勾选、按住名称划选和拖动归组'],
-            ['transferTools', '世界书 / 正则 / 预设转移', '双栏复制与移动，可连续阅读世界书和已启用的预设条目'],
             ['presetEntryActions', '预设条目分类与操作', '多层文件夹、长按多选与原始顺序，以及行内新建与复制'],
             ['presetTokenPreview', '预设实时 token', '编辑条目时即时统计原文 token'],
             ['secretKeyBatch', '密钥批量删除', '在密钥管理弹窗里多选删除'],
@@ -333,13 +395,17 @@ export class SettingsPanel {
             ['modelListPreview', '可用模型快速回显', '按端点和密钥分别短暂缓存最近列表；后台仍用原生连接刷新，首次访问需等待接口'],
         ]) miniPage.append(createSwitch(key, title, description, this.settings[key], this.onSettingChange));
         this.resourceEntry = this.resourceOptions ? createResourceEntry(this.resourceOptions) : null;
+        this.nativeEntry = createNativeManagementEntry(this.settings, this.onSettingChange);
+        this.transferEntry = this.resourceOptions ? createTransferEntry(this.settings, this.onSettingChange, this.resourceOptions) : null;
+        miniPage.append(this.nativeEntry.element);
         if (this.resourceEntry) miniPage.append(this.resourceEntry.element);
+        if (this.transferEntry) miniPage.append(this.transferEntry.element);
         const pages = [
             { key: 'main', label: '常用', page: mainPage },
             { key: 'chat-display', label: '聊天显示', page: chatDisplayPage },
             { key: 'mini-features', label: '小功能', page: miniPage },
         ];
-        const tabs = createTabs(pages, key => { if (key !== 'mini-features') this.resourceEntry?.close(); });
+        const tabs = createTabs(pages, key => { if (key !== 'mini-features') this.closeEntries(); });
         content.append(status, tabs, mainPage, chatDisplayPage, miniPage);
         body.append(content);
         header.append(title, body);
@@ -373,9 +439,14 @@ export class SettingsPanel {
         if (label) label.textContent = status.overall || (problem ? '部分功能需要修复' : '运行正常');
     }
 
-    remove() {
+    closeEntries() {
         this.resourceEntry?.close();
-        this.resourceEntry = null;
+        this.transferEntry?.close();
+    }
+
+    remove() {
+        this.closeEntries();
+        this.resourceEntry = this.nativeEntry = this.transferEntry = null;
         this.performanceDiagnostics?.stop();
         this.worldInfoControl?.dispose();
         this.worldInfoControl = null;

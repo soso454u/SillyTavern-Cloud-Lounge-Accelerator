@@ -10,14 +10,39 @@ const root = new URL('../', import.meta.url);
 const { version } = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'));
 const css = await readFile(new URL('resource.css', root), 'utf8');
 const token = 'fixture-csrf';
+// Point at an unmodified SillyTavern public/ checkout: use its real Popup,
+// template and CSS, while unrelated application services remain fixture stubs.
+if (!process.env.CLA_NATIVE_PUBLIC) throw new Error('Set CLA_NATIVE_PUBLIC to a SillyTavern public/ directory');
+const nativeRoot = process.env.CLA_NATIVE_PUBLIC;
+const nativeAssets = new Map(await Promise.all([
+    ['/popup.js', 'scripts/popup.js'], ['/css/popup.css', 'css/popup.css'],
+    ['/css/popup-safari-fix.css', 'css/popup-safari-fix.css'],
+    ['/lib/dialog-polyfill.css', 'lib/dialog-polyfill.css'],
+    ['/lib/dialog-polyfill.esm.js', 'lib/dialog-polyfill.esm.js'],
+    ['/lib/jquery.js', 'lib/jquery-3.5.1.min.js'],
+].map(async ([url, file]) => [url, await readFile(path.join(nativeRoot, file), 'utf8')])));
+const nativeIndex = await readFile(path.join(nativeRoot, 'index.html'), 'utf8');
+const popupTemplate = nativeIndex.match(/<template id="popup_template"[\s\S]*?<\/template>/u)?.[0];
+assert.ok(popupTemplate, 'native Popup template exists');
+nativeAssets.set('/RossAscends-mods.js', 'export const shouldSendOnEnter = () => true;');
+nativeAssets.set('/i18n.js', 'export const t = (strings, ...values) => String.raw({raw: strings}, ...values);');
+nativeAssets.set('/power-user.js', 'export const power_user = {}; export const toastPositionClasses = [];');
+nativeAssets.set('/utils.js', `export const uuidv4 = () => crypto.randomUUID();
+export const clamp = (x, min, max) => Math.min(max, Math.max(min, x));
+export function removeFromArray(array, item) { const index = array.indexOf(item); if(index >= 0) array.splice(index, 1); }
+export function runAfterAnimation(element, callback) { setTimeout(callback, 10); }`);
 const html = `<!doctype html><html lang="zh"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css">
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/popup.css"><link rel="stylesheet" href="/style.css">
 <style>
-:root{--SmartThemeBodyColor:#ddd9e5;--SmartThemeBlurTintColor:#24202d;--SmartThemeBorderColor:#766789;--SmartThemeQuoteColor:#b4a6ea}
+:root{--SmartThemeBodyColor:#ddd9e5;--SmartThemeBlurTintColor:#24202d;--SmartThemeBorderColor:#766789;--SmartThemeQuoteColor:#b4a6ea;--black30a:#0005;--SmartThemeBlurStrength:2px}
 .light{--SmartThemeBodyColor:#28202e;--SmartThemeBlurTintColor:#f6f1fb;--SmartThemeBorderColor:#9d8bad;--SmartThemeQuoteColor:#76529b}
 body{color:var(--SmartThemeBodyColor);background:var(--SmartThemeBlurTintColor);font:16px system-ui,sans-serif}
 .menu_button,.text_pole{padding:.42rem;color:inherit;background:var(--SmartThemeBlurTintColor);border:1px solid var(--SmartThemeBorderColor);border-radius:.3rem}
 </style>
+${popupTemplate}<script src="/lib/jquery.js"></script><script>window.toastr={options:{},error:message=>{throw new Error(message)}};</script>
+<div id="right-nav-panel" class="closedDrawer"></div><button id="rightNavDrawerIcon" onclick="document.getElementById('right-nav-panel').classList.remove('closedDrawer')">Native characters</button>
+<button id="rm_button_characters" onclick="window.characterOpens=(window.characterOpens||0)+1">Character list</button>
+<div id="WorldInfo" class="closedDrawer"></div><button id="WIDrawerIcon" onclick="window.worldOpens=(window.worldOpens||0)+1;document.getElementById('WorldInfo').classList.remove('closedDrawer')">Native worlds</button>
 <div id="extensions_settings2"></div><div id="chat"><div class="mes" mesid="1">Fixture</div></div>
 <script type="module">
 import { SettingsPanel } from '/ui/panel.js';
@@ -31,14 +56,18 @@ const scriptApi = {
     async printCharacters() {}, setCharacterId(index) { this.this_chid = index; },
 };
 const cacheController = { findRegistration: async () => null, isOurs: () => false, cancelWarmup() {} };
-new SettingsPanel({
-    settings: {}, getStatus: async () => ({}),
+const settings = {};
+window.settingsPanel = new SettingsPanel({
+    settings, onSettingChange: async (key, value) => { settings[key] = value; }, getStatus: async () => ({}),
     worldInfoPageSize: { read: async () => 25, set: async () => {} },
     resourceOptions: {
+        openTransfer: async () => { window.transferOpens = (window.transferOpens ?? 0) + 1; },
+        closeTransfer: () => {},
         cacheController, performanceDiagnostics, scriptApi, isBusy: () => false, chat: [{ mes: 'Fixture' }],
         getChatId: () => 'fixture', getRequestHeaders: () => ({ 'X-CSRF-Token': '${token}' }),
     },
-}).mount();
+});
+window.settingsPanel.mount();
 </script>`;
 
 const rows = Array.from({ length: 40 }, (_, i) => ({
@@ -62,6 +91,7 @@ const server = createServer(async (request, response) => {
         if (url.searchParams.has('missing')) noServer.add(request.headers['user-agent']);
         return response.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
     }
+    if (nativeAssets.has(url.pathname)) return response.writeHead(200, { 'Content-Type': url.pathname.endsWith('.css') ? 'text/css' : 'application/javascript' }).end(nativeAssets.get(url.pathname));
     if (url.pathname.startsWith('/api/plugins/cloud-lounge-accelerator/resources/')) {
         if (noServer.has(request.headers['user-agent'])) return json({ ok: false }, 404);
         const endpoint = url.pathname.split('/resources')[1];
@@ -154,11 +184,37 @@ try {
     await desktop.goto(url);
     await desktop.getByRole('tab', { name: '小功能' }).waitFor();
     assert.ok(!requested.some(url => url.includes('/resource-panel.js') || url.includes('/resources/')));
+    await desktop.getByRole('tab', { name: '小功能' }).click();
+    assert.equal(await desktop.locator('.cla-resource-entry .cla-advanced-body').count(), 0);
+    await desktop.getByText('角色卡与世界书', { exact: true }).click();
+    const characterOpen = desktop.getByRole('button', { name: '打开角色卡管理' });
+    await characterOpen.click();
+    await desktop.getByRole('button', { name: '打开世界书管理' }).click();
+    assert.deepEqual(await desktop.evaluate(() => [window.characterOpens, window.worldOpens]), [1, 1]);
+    await desktop.locator('[data-cla-setting="characterManagement"]').uncheck();
+    assert.equal(await characterOpen.isDisabled(), true);
+    await desktop.locator('[data-cla-setting="characterManagement"]').check();
+    await desktop.getByText('条目转移', { exact: true }).click();
+    assert.equal(await desktop.locator('[data-cla-setting="transferWandShortcut"]').isChecked(), false);
+    await desktop.getByRole('button', { name: '打开转移窗口' }).click();
+    assert.equal(await desktop.evaluate(() => window.transferOpens), 1);
+    await desktop.locator('[data-cla-setting="transferTools"]').uncheck();
+    assert.equal(await desktop.getByRole('button', { name: '打开转移窗口' }).isDisabled(), true);
+    await desktop.locator('[data-cla-setting="transferTools"]').check();
     await open(desktop);
+    const bounds = () => desktop.getByRole('dialog').evaluate(dialog => {
+        const rect = dialog.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    });
+    const frame = await bounds();
+    assert.ok(Math.abs(frame.height - 840 * .84) < 2 && Math.abs(frame.width - 1280 * .88) < 2, JSON.stringify(frame));
+    assert.ok(Math.abs(frame.x - (1280 - frame.width) / 2) < 2 && Math.abs(frame.y - (840 - frame.height) / 2) < 2);
+    assert.equal(await desktop.locator('dialog.popup > .popup-body > .popup-content > .cla-resource-dialog').count(), 1);
     assert.ok(!requested.some(url => url.includes('/resources/')));
     await desktop.getByRole('button', { name: '扫描存储' }).click();
     await desktop.getByText('扫描中 · 已检查 100 项').waitFor();
     await desktop.getByRole('button', { name: '文件管理' }).click();
+    assert.deepEqual(await bounds(), frame, 'tab switches keep the same frame');
     await desktop.getByRole('button', { name: '图片文件夹' }).click();
     await desktop.getByRole('checkbox', { name: '选择 文件-20.png' }).check();
     await desktop.getByRole('button', { name: '预览删除所选' }).click();
@@ -179,10 +235,34 @@ try {
     await desktop.getByText('浏览器页面快照').waitFor();
     await desktop.getByRole('button', { name: '记录 30 秒' }).click();
     await desktop.getByRole('button', { name: '打开面板' }).waitFor();
+    assert.equal(await desktop.getByRole('dialog').count(), 0, 'recording creates no second dialog');
+    assert.equal(await desktop.locator('.cla-resource-entry .cla-resource-compact').count(), 1);
     assert.equal(await desktop.evaluate(() => window.performanceDiagnostics.active), true);
     await desktop.getByRole('button', { name: '关闭', exact: true }).click();
     assert.equal(await desktop.evaluate(() => window.performanceDiagnostics.active), false);
     assert.equal(await desktop.getByRole('dialog').count(), 0);
+    assert.equal(await desktop.evaluate(async () => (await import('/popup.js')).Popup.util.popups.length), 0);
+    assert.equal(await desktop.locator('style').evaluateAll(nodes => nodes.filter(node => node.textContent.includes('cla-resource-popup')).length), 0);
+    // Escape and plugin removal must go through native completion and clean up.
+    await desktop.getByRole('button', { name: '打开资源管理' }).click();
+    await desktop.getByRole('dialog').waitFor();
+    await desktop.keyboard.press('Escape');
+    await desktop.getByRole('dialog').waitFor({ state: 'detached' });
+    await desktop.getByRole('button', { name: '打开资源管理' }).click();
+    await desktop.getByRole('dialog').waitFor();
+    await desktop.evaluate(() => window.settingsPanel.remove());
+    await desktop.getByRole('dialog').waitFor({ state: 'detached' });
+    assert.equal(await desktop.evaluate(async () => (await import('/popup.js')).Popup.util.popups.length), 0);
+    await desktop.evaluate(async () => {
+        const { ResourcePanel } = await import('/ui/resource-panel.js');
+        let finish;
+        const panel = new ResourcePanel({ loadPopup: () => new Promise(resolve => { finish = resolve; }) });
+        const opening = panel.open();
+        panel.close();
+        finish(await import('/popup.js'));
+        await opening;
+    });
+    assert.equal(await desktop.getByRole('dialog').count(), 0, 'late Popup import cannot reopen a closed panel');
     assert.deepEqual(errors, []);
 
     for (const touch of [false, true]) {
@@ -261,8 +341,37 @@ try {
         overflow: dialog.querySelector('.cla-resource-content').scrollWidth > dialog.querySelector('.cla-resource-content').clientWidth,
     }));
     assert.ok(dimensions.width <= dimensions.inner && !dimensions.overflow, JSON.stringify(dimensions));
+    await mobile.getByRole('button', { name: '关闭', exact: true }).click();
+    await mobile.getByRole('dialog').waitFor({ state: 'detached' });
+    const custom = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    await custom.goto(url);
+    await custom.evaluate(() => {
+        document.documentElement.style.setProperty('--SmartThemeBodyColor', 'rgb(234, 220, 150)');
+        document.documentElement.style.setProperty('--SmartThemeBlurTintColor', 'rgb(38, 54, 69)');
+        document.documentElement.style.setProperty('--SmartThemeBorderColor', 'rgb(156, 129, 55)');
+    });
+    await open(custom);
+    assert.deepEqual(await custom.getByRole('dialog').evaluate(dialog => ({
+        color: getComputedStyle(dialog).color, background: getComputedStyle(dialog).backgroundColor,
+        width: dialog.getBoundingClientRect().width,
+    })), { color: 'rgb(234, 220, 150)', background: 'rgb(38, 54, 69)', width: 1200 });
+    await custom.getByRole('button', { name: '关闭', exact: true }).click();
+    await custom.getByRole('dialog').waitFor({ state: 'detached' });
+    await custom.evaluate(async () => {
+        const { Popup, POPUP_TYPE } = await import('/popup.js');
+        const popup = new Popup(document.createElement('p'), POPUP_TYPE.TEXT);
+        window.otherPopup = popup;
+        void popup.show();
+    });
+    assert.equal(await custom.getByRole('dialog').evaluate(dialog => dialog.getBoundingClientRect().width), 530, 'other popups keep native sizing');
+    await custom.evaluate(() => window.otherPopup.complete(0));
+    await custom.close();
+    // Reopen the mobile cache tab for a visual artifact after cleanup checks.
+    await mobile.getByRole('button', { name: '打开资源管理' }).click();
+    await mobile.getByRole('dialog').waitFor();
+    await mobile.getByRole('button', { name: '缓存清理', exact: true }).click();
     if (process.env.CLA_SCREENSHOT_DIR) await mobile.screenshot({ path: path.join(process.env.CLA_SCREENSHOT_DIR, 'resource-mobile.png') });
-    console.log('Resource management desktop/touch selection, inline preview, native edit, permissions, deletion, diagnostics and UI-only checks passed.');
+    console.log('Native Popup sizing, lazy entries, Escape/removal cleanup; resource management desktop/touch selection, inline preview, native edit, permissions, deletion, diagnostics and UI-only checks passed.');
 } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
