@@ -811,7 +811,7 @@ body .cla-preset-entry-menu button.menu_button[data-cla-preset-action] {
 }
 
 .cla-preset-folder-tools { margin: 4px 0; }
-.cla-preset-show-markers, .cla-preset-auto-subgroups { width: fit-content; }
+.cla-preset-show-markers, .cla-preset-auto-subgroups, .cla-preset-display-option { width: fit-content; }
 .cla-preset-group-feedback { color: var(--SmartThemeQuoteColor, #f99); }
 
 body .cla-preset-folder-menu button.menu_button[data-cla-preset-action] {
@@ -960,14 +960,14 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     align-items: center;
     gap: 8px;
     padding: 4px 8px !important;
-    margin: 8px 0 5px !important;
+    margin: 18px 0 10px !important;
     min-width: 0;
     border: 0 !important;
     background: none !important;
     box-shadow: none !important;
     font-size: 0.8em;
     color: var(--SmartThemeBodyColor, inherit);
-    opacity: 0.6;
+    opacity: 0.72;
     white-space: nowrap;
     pointer-events: none;
 }

@@ -18,13 +18,14 @@ test('one-preset layout cache detects in-place names/order/metadata, while repla
     meta.manual.push({ start:'a',end:'c',name:'manual' }); const manual = cache.get(entries,meta,'A'); assert.notEqual(manual,reordered);
     meta.manual[0].name = 'changed'; const name = cache.get(entries,meta,'A'); assert.notEqual(name,manual);
     meta.showMarkers=true; assert.equal(cache.get(entries,meta,'A'),name, 'marker visibility does not recompute section boundaries');
+    meta.fitNames=true; assert.equal(cache.get(entries,meta,'A'),name, 'font size is not part of section recognition');
     meta.automaticSubgroups=true; assert.notEqual(cache.get(entries,meta,'A'),name);
     const old=cache.layout;assert.notEqual(cache.get(entries,meta,'B'),old);
     cache.clear();assert.equal(cache.layout,null);assert.equal(cache.key,null);
 });
 
 test('layout cache tracks body presence and native marker flags without retaining body text', () => {
-    const cache = new PresetLayoutCache(), meta = { manual: [], names: {}, hidden: [] };
+    const cache = new PresetLayoutCache(), meta = { manual: [], names: {}, hidden: [], autoContinue: true };
     const entries = [{ identifier: 'a', name: '↓A↓' }, { identifier: 'b', name: 'body', content: 'body' }, { identifier: 'c', name: '↑A↑' }, { identifier: 'd', name: 'trailing', content: 'first text' }];
     const first = cache.get(entries, meta, 'A');
     assert.deepEqual(first[0].attachedIds, ['d']);

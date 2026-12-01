@@ -10,7 +10,7 @@ export class PresetLayoutCache {
     get(entries, meta, scope) {
         const names = entries.map(({ identifier, name, content, marker }) => ({ identifier, name,
             hasContent: typeof content === 'string' && !!content.trim(), marker: marker === true }));
-        const key = JSON.stringify([scope, names, meta.manual, meta.names, meta.hidden, meta.automaticSubgroups]);
+        const key = JSON.stringify([scope, names, meta.manual, meta.names, meta.hidden, meta.automaticSubgroups, meta.autoContinue === true]);
         if (key === this.key) return this.layout;
         this.key = key;
         this.layout = folderLayout(names, meta.manual, meta.names, meta.hidden, meta);
@@ -45,7 +45,7 @@ export function resolveSections(entries, manual = []) {
     return removeCrossed(auto);
 }
 
-export function folderLayout(entries, manual = [], names = {}, hidden = [], { automaticSubgroups = false } = {}) {
+export function folderLayout(entries, manual = [], names = {}, hidden = [], { automaticSubgroups = false, autoContinue = false } = {}) {
     const skip = new Set(hidden);
     const roots = [];
     const open = [];
@@ -104,18 +104,23 @@ export function folderLayout(entries, manual = [], names = {}, hidden = [], { au
     // Derive display ownership only. Keep root rows in their native position,
     // and keep the formal range ID unchanged for explicit moveEntries calls.
     let previous = null;
+    let standalone = null;
     for (const node of roots) {
-        if (node.children) { previous = node; continue; }
+        if (node.children) { previous = node; standalone = null; continue; }
         const entry = node.entry;
         const hasContent = entry.hasContent ?? (typeof entry.content === 'string' && !!entry.content.trim());
-        if (hasContent && !entry.marker && !node.marker && !isPresetBoundary(entry.name)) {
+        const ordinary = hasContent && !entry.marker && !node.marker && !isPresetBoundary(entry.name);
+        if (ordinary) {
             node.unassigned = true;
-            if (previous) {
+            if (previous && autoContinue) {
                 node.attachedTo = previous.id;
                 previous.attachedIds.push(entry.identifier);
                 previous.total++;
             }
         }
+        // Independent separators describe the whole ungrouped gap, including
+        // empty/native marker rows. These rows still never auto-attach.
+        if ((!autoContinue && !node.marker) || (ordinary && !previous)) node.unassignedSection = standalone ??= entry.identifier;
     }
     return roots;
 }

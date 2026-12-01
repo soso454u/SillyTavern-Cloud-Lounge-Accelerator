@@ -66,7 +66,7 @@ test('ordinary ungrouped prompts visually continue the preceding section without
     prompts[5].content = ' \n\t'; prompts[8].marker = true;
     const manual = [{ start: '9', end: '10', name: '我的规则' }];
     const before = JSON.stringify([prompts, manual]);
-    const layout = new PresetLayoutCache().get(prompts, { manual, names: {}, hidden: [] }, 'A');
+    const layout = new PresetLayoutCache().get(prompts, { manual, names: {}, hidden: [], autoContinue: true }, 'A');
     assert.equal(layout[0].attachedTo, undefined, 'no previous section');
     const folders = layout.filter(node => node.children);
     assert.deepEqual(folders.map(node => node.name), ['A', '我的规则']);
@@ -79,6 +79,40 @@ test('ordinary ungrouped prompts visually continue the preceding section without
     assert.deepEqual(flatten(layout).map(p => p.identifier), prompts.map(p => p.identifier));
     assert.ok(flatten(layout).every(p => !('content' in p)), 'cache contains no prompt body');
     assert.equal(JSON.stringify([prompts, manual]), before);
+});
+
+test('continuation is opt-in and standalone segments keep their native positions between every pair of groups', () => {
+    const prompts = entries('开头', '↓A↓', '甲', '↑A↑', '散项1', '空白', '散项2', '↓B↓', '乙', '↑B↑', '散项3');
+    for (const prompt of prompts) prompt.content = '正文';
+    prompts[5].content = '  ';
+    const before = JSON.stringify(prompts), cache = new PresetLayoutCache();
+    const meta = { names: {}, manual: [], hidden: [] };
+    const layout = cache.get(prompts, meta, 'A');
+    const folders = layout.filter(node => node.children);
+    assert.deepEqual(folders.map(node => node.attachedIds), [[], []]);
+    assert.deepEqual(folders.map(node => node.ids), [['1', '2', '3'], ['7', '8', '9']]);
+    assert.deepEqual(layout.filter(node => node.unassigned).map(node => [node.entry.identifier, node.unassignedSection]), [['0', '0'], ['4', '4'], ['6', '4'], ['10', '10']]);
+    assert.equal(layout.find(node => node.entry?.identifier === '5').unassignedSection, '4', 'blank rows receive a gap separator but never join the previous group');
+    assert.ok(layout.every(node => node.attachedTo === undefined));
+    assert.deepEqual(flatten(layout).map(node => node.identifier), prompts.map(node => node.identifier));
+    meta.autoContinue = true;
+    const continued = cache.get(prompts, meta, 'A');
+    assert.notEqual(continued, layout);
+    assert.deepEqual(continued.filter(node => node.children).map(node => node.attachedIds), [['4', '6'], ['10']]);
+    meta.autoContinue = false;
+    assert.deepEqual(cache.get(prompts, meta, 'A'), layout);
+    assert.equal(JSON.stringify(prompts), before);
+});
+
+test('continuation and name fitting are independent, preset-scoped display preferences', () => {
+    const groups = new PresetEntryGroups({ extensionSettings: {} });
+    const a = { key: 'a', presetName: 'A' }, b = { key: 'b', presetName: 'B' };
+    assert.equal(groups.meta(a).autoContinue, false); assert.equal(groups.meta(a).fitNames, false);
+    groups.saveMeta(a, { ...groups.meta(a), autoContinue: true, fitNames: true });
+    groups.saveMeta(a, { ...groups.meta(a), autoContinue: false });
+    assert.equal(groups.meta(a).autoContinue, false); assert.equal(groups.meta(a).fitNames, true);
+    assert.equal(groups.meta(b).autoContinue, false); assert.equal(groups.meta(b).fitNames, false);
+    assert.equal(groups.extensionSettings[PRESET_GROUPS_KEY].schema, 5);
 });
 
 test('automatic child recognition remains optional and flat, and never divides a saved manual range', () => {
@@ -213,7 +247,7 @@ test('clearing a preset view releases toolbar children and their captured preset
     groups.clearDisplay = () => {};
     let removed = 0;
     groups.root = { remove() { removed++; } };
-    const fields = ['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'groupViewButton', 'rawViewButton'];
+    const fields = ['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'autoContinue', 'fitNames', 'groupViewButton', 'rawViewButton'];
     const oldContext = { prompts: [{ content: 'old preset' }] };
     for (const field of fields) groups[field] = { listener: () => oldContext };
     groups.clear();
