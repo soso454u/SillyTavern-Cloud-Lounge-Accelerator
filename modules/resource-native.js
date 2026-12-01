@@ -94,21 +94,22 @@ export async function prepareNativeEdit(action, { scriptApi, checkIdle }) {
         const { getPresetManager } = await import('../../../../preset-manager.js');
         const manager = getPresetManager(action.apiId);
         if (typeof manager?.selectPreset !== 'function' || manager.findPreset?.(name) == null) throw new Error('酒馆预设选择器中未找到此文件');
-        return () => {
+        return async () => {
             checkIdle();
             const value = manager.findPreset(name);
             if (value == null) throw new Error('酒馆预设列表已变化');
-            manager.selectPreset(value);
-            const drawer = manager.select?.closest?.('.drawer-content');
+            await manager.selectPreset(value);
+            const select = manager.select?.matches?.('select') ? manager.select : manager.select?.[0];
+            const drawer = select?.closest('.drawer-content');
             if (drawer && !drawer.classList.contains('openDrawer')) drawer.parentElement?.querySelector('.drawer-icon')?.click();
-            manager.select?.scrollIntoView({ block: 'nearest' });
-            manager.select?.focus({ preventScroll: true });
+            select?.scrollIntoView({ block: 'nearest' });
+            select?.focus({ preventScroll: true });
         };
     }
     throw new Error('酒馆未提供此项目的编辑入口');
 }
 
-export async function prepareNativeDelete(action, { scriptApi, checkIdle, getRequestHeaders, deletingCharacter }) {
+export async function prepareNativeDelete(action, { scriptApi, checkIdle, getRequestHeaders, deletingCharacter, removingAvatar }) {
     checkIdle();
     const { kind, name } = action;
     if (kind === 'chat' || kind === 'group-chat') {
@@ -171,11 +172,11 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
     if (kind === 'world') {
         const worldApi = await import('../../../../world-info.js');
         const { power_user } = await import('../../../../power-user.js');
-        const checkLiveReferences = () => {
+        const checkLiveReferences = (excludedAvatar) => {
             checkIdle();
             if (worldApi.selected_world_info?.includes(name) || scriptApi.chat_metadata?.world_info === name
                 || worldApi.world_info?.charLore?.some(row => row.extraBooks?.includes(name))
-                || scriptApi.characters?.some(character => character.data?.extensions?.world === name)
+                || scriptApi.characters?.some(character => character.data?.extensions?.world === name && (!excludedAvatar || character.avatar !== excludedAvatar))
                 || document.getElementById('character_world')?.value === name
                 || power_user?.persona_description_lorebook === name
                 || Object.values(power_user?.persona_descriptions ?? {}).some(persona => persona?.lorebook === name)) {
@@ -187,7 +188,7 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
             }
             return true;
         };
-        checkLiveReferences();
+        checkLiveReferences(removingAvatar);
         return async execute => {
             checkLiveReferences();
             await execute();

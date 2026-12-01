@@ -16,11 +16,20 @@ export function element(tag, content, className) {
     return node;
 }
 export function button(label, action) {
-    const node = element('button', label, 'menu_button');
+    const node = element('button', label, 'cla-resource-button');
     node.type = 'button';
     node.addEventListener('click', action);
     return node;
 }
+export function iconButton(label, symbol, action) {
+    const node = button('', action);
+    node.title = label;
+    node.setAttribute('aria-label', label);
+    node.classList.add('cla-resource-icon-button');
+    node.append(icon(symbol));
+    return node;
+}
+
 export function pairs(values) {
     const list = element('dl', null, 'cla-resource-values');
     for (const [label, value] of values) list.append(element('dt', label), element('dd', value));
@@ -44,6 +53,16 @@ export function toolbar(...controls) {
 export function note(text) { return element('p', text, 'cla-resource-note'); }
 
 const ICONS = {
+    sidebar: 'M3 4h18v16H3z M9 4v16',
+    inspector: 'M3 4h18v16H3z M15 4v16',
+    search: 'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M14.5 14.5L21 21',
+    grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+    list: 'M4 5h2m4 0h10M4 12h2m4 0h10M4 19h2m4 0h10',
+    select: 'M19 10v9H4V4h10m-6 7 4 4L21 5',
+    refresh: 'M20 11a8 8 0 1 0-2 7 M20 4v7h-7',
+    expand: 'M14 3h7v7 M21 3l-6 6 M10 21H3v-7 M3 21l6-6',
+    back: 'M15 5l-7 7 7 7',
+    file: 'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6',
     copy: 'M9 9h12v12H9z M15 9V3H3v12h6',
     trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
     edit: 'M15 3l6 6 M4 14L15 3l6 6-11 11-7 1z',

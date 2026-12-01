@@ -251,3 +251,46 @@ test('an active card does not block deletion of other selected cards', async () 
     assert.deepEqual(removed, [entryKey(entries[1])]);
     assert.deepEqual([result.success, result.failed, result.skipped], [1, 1, 0]);
 });
+
+test('previews a card and its world together, but only removes the world after the card', async t => {
+    const { put, call, all, get, freeze } = await fixture(t, '1.19.0');
+    await put('characters/A.png', png(baseCard));
+    await put('characters/B.png', png(baseCard));
+    await put('worlds/shared.json', book);
+    freeze();
+    const [a, b] = await all('characters');
+    const [world] = await all('worlds');
+    const preview = entries => call('/preview', { entries }, 'post');
+    const setup = async (plan, item) => {
+        const key = entryKey(item);
+        const { receipt } = await call('/native/prepare', { plan, key, confirmUserData: true }, 'post');
+        return { plan, key, receipt };
+    };
+
+    assert.equal((await preview([world, a])).code, 409, 'another card still references the world');
+    await put('chats/A/retained.jsonl', chat('shared'));
+    assert.equal((await preview([world, a, b])).code, 409, 'a retained chat still references the world');
+    await put('chats/A/retained.jsonl', chat());
+    const early = await preview([world, a, b]);
+    assert.equal(early.ok, true);
+    assert.equal((await call('/native/execute', await setup(early.plan, world), 'post')).code, 409);
+
+    const { plan, entries } = await preview([world, a, b]);
+    const client = new ResourceClient({ isBusy: () => false });
+    client.request = async (endpoint, { body }) => {
+        const result = await call(endpoint, body, 'post');
+        if (!result.ok) throw new Error(result.error);
+        return result;
+    };
+    const actions = [];
+    const result = await client.deleteItems(plan, entries, {
+        confirmUserData: true,
+        signal: new AbortController().signal,
+        prepareNative: async action => async execute => { actions.push(action.kind); await execute(); },
+    });
+    assert.deepEqual(actions, ['character', 'character', 'world']);
+    assert.equal(result.success, 3);
+    assert.equal(result.failed, 0);
+    await assert.rejects(get(world.path), { code: 'ENOENT' });
+    assert.ok(await get('chats/A/retained.jsonl'));
+});

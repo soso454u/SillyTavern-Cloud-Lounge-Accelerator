@@ -327,8 +327,10 @@ export async function worldReferences(root, relative, expected, options, signal)
         budget.consume();
         try {
             if (contentType(root, candidate) === 'character') {
-                const card = await readCard(root, candidate, undefined, signal, { budget });
-                if (primaryWorld(card) === name) refs.push({ source: '角色绑定', name: briefCard(card).name, path: candidate });
+                const card = await readCard(root, candidate, options.removingCards?.get(candidate), signal, { budget });
+                if (primaryWorld(card) === name && !options.removingCards?.has(candidate)) {
+                    refs.push({ source: '角色绑定', name: briefCard(card).name, path: candidate });
+                }
             } else {
                 const header = await readChatHeader(root, candidate, undefined, signal, budget);
                 const world = header.chat_metadata?.world_info;
@@ -344,8 +346,8 @@ export async function worldReferences(root, relative, expected, options, signal)
         unknown, hiddenReferences: Math.max(0, visible.length - 200), examined: batch.length, pageSize: PAGE, total: candidates.length, next: !complete && start + PAGE < candidates.length ? page + 1 : null };
 }
 
-export async function assertWorldUnreferenced(root, item, signal) {
-    const { refs, unknown } = await worldReferences(root, item.path, item.stamp, { complete: true }, signal);
+export async function assertWorldUnreferenced(root, item, signal, removingCards) {
+    const { refs, unknown } = await worldReferences(root, item.path, item.stamp, { complete: true, removingCards }, signal);
     if (refs.length) throw new ResourceError(409, '世界书仍有引用，请在酒馆中先解除引用');
     if (unknown) throw new ResourceError(409, '存在无法核实的世界书引用，已停止删除');
 }

@@ -55,10 +55,10 @@ export class ResourceClient {
             result.allocated = result.allocated === null || next.allocated === null ? null : result.allocated + next.allocated;
             result.issues.push(...next.issues);
         };
-        // A selected character's chats must be removed before its card.
-        // If a selected chat fails, keep the card and report the skipped step.
+        // Remove selected chats before their card, and recheck worlds after cards.
         const characters = native.filter(item => item.native.kind === 'character');
-        const ordinary = native.filter(item => item.native.kind !== 'character');
+        const worlds = characters.length ? native.filter(item => item.native.kind === 'world') : [];
+        const ordinary = native.filter(({ native }) => native.kind !== 'character' && (!characters.length || native.kind !== 'world'));
         const runNative = async item => {
             signal.throwIfAborted();
             this.checkIdle();
@@ -85,9 +85,11 @@ export class ResourceClient {
                     add({ success: Number(!failed && !skipped), failed: Number(Boolean(failed)), skipped: Number(Boolean(skipped)), size: size ?? 0,
                         allocated: allocated === undefined ? 0 : allocated, issues: failed || skipped ? [{ path: item.cache.path, reason: failed || skipped }] : [] });
                 }
+                return success;
             } catch (error) {
                 signal.throwIfAborted();
                 add({ success: 0, failed: 1, skipped: 0, size: 0, allocated: 0, issues: [{ path: item.path, reason: error.message }] });
+                return false;
             }
         };
         for (const item of ordinary) await runNative(item);
@@ -112,9 +114,18 @@ export class ResourceClient {
         }
         const historyFailed = (result.failed || result.skipped) && (ordinary.some(item => ['chat', 'group-chat'].includes(item.native.kind))
             || direct.some(item => item.risk === 'archived-chat'));
+        let cardsRemoved = true;
         for (const item of characters) {
-            if (!historyFailed) await runNative(item);
-            else add({ success: 0, failed: 0, skipped: 1, size: 0, allocated: 0, issues: [{ path: item.path, reason: '所选聊天未全部删除，已保留角色卡' }] });
+            if (!historyFailed) {
+                if (!await runNative(item)) cardsRemoved = false;
+            } else {
+                cardsRemoved = false;
+                add({ success: 0, failed: 0, skipped: 1, size: 0, allocated: 0, issues: [{ path: item.path, reason: '所选聊天未全部删除，已保留角色卡' }] });
+            }
+        }
+        for (const item of worlds) {
+            if (cardsRemoved) await runNative(item);
+            else add({ success: 0, failed: 0, skipped: 1, size: 0, allocated: 0, issues: [{ path: item.path, reason: '所选角色卡未全部删除，已保留世界书' }] });
         }
         if (native.length) void this.request('/preview/cancel', { body: { plan }, keepalive: true }).catch(() => {});
         return result;

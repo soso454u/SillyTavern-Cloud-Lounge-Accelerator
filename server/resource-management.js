@@ -368,11 +368,18 @@ export function createResourceRoutes(router, {
                 const { stat } = await resolveEntry(root, entry.path);
                 const next = await describe(root, entry.path, stat);
                 if (next.stamp !== entry.stamp || !allowAction(next, 'manual')) throw new ResourceError(409, '所选文件已变化或受保护，请刷新目录');
+                entries.set(keyFor(next), next);
+            }
+            const removingCards = new Map([...entries.values()].filter(item => item.native?.kind === 'character')
+                .map(item => [item.path, item.stamp]));
+            for (const next of entries.values()) {
+                if (work.aborted) throw new ResourceError(408, '删除预览超过时间上限，请缩小本次选择');
+                const root = getRoot(scope.roots, next.root);
                 if (next.native || next.risk === 'archived-chat') await requireRelations();
                 if (next.native?.kind === 'character') {
                     const { card, raw } = await readCard(root, next.path, next.stamp, work);
                     next.cache = await linkedAvatarCache(root, next);
-                    const impact = ['保留独立世界书、群组文件和未勾选的聊天。'];
+                    const impact = ['群组文件和未选中的聊天会保留。'];
                     const primary = card.extensions?.world;
                     if (typeof primary === 'string' && primary) impact.push('角色绑定的世界书：' + primary.slice(0, 180));
                     if (Array.isArray(card.character_book?.entries)) impact.push(`卡片内嵌的 ${card.character_book.entries.length} 个世界书条目随卡片删除。`);
@@ -385,14 +392,14 @@ export function createResourceRoutes(router, {
                     next.impact = '只处理所选聊天文件。当前聊天需要先切换后才能删除。';
                 }
                 if (next.native?.kind === 'world') {
-                    await assertWorldUnreferenced(root, next, work);
-                    next.impact = '已核查磁盘上的角色、聊天和设置引用。';
+                    await assertWorldUnreferenced(root, next, work, removingCards);
+                    next.impact = removingCards.size ? '将先删除所选角色卡。若世界书随后仍有引用，将保留世界书。'
+                        : '已核查磁盘上的角色、聊天和设置引用。';
                 }
                 if (next.risk === 'archived-chat') {
                     await validateArchive(root, next.path, next.stamp, work);
                     next.impact = '仅删除这个 gzip 存档。保留同名普通聊天以及其余文件。';
                 }
-                entries.set(keyFor(next), next);
             }
             return savePlan(scope, [...entries.values()], 'manual', scope.roots);
         } finally { readers--; }
