@@ -144,7 +144,7 @@ test('observes body structure only and scopes attributes to popup dialogs on eve
     assert.equal(guard.start(), true);
     assert.deepEqual(observations[0], {
         target: body,
-        options: { subtree: true, childList: true },
+        options: { childList: true },
     });
     assert.equal(observations[1].target, dialog);
     assert.deepEqual(observations[1].options, {

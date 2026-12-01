@@ -172,7 +172,10 @@ export class InteractionRecoveryGuard {
 
         if (typeof this.MutationObserver === 'function') {
             this.bodyObserver = new this.MutationObserver(this.onBodyMutations);
-            this.bodyObserver.observe(this.document.body, { subtree: true, childList: true });
+            // Native Popup mounts directly under body. Existing dialogs and
+            // legacy overlays have their own scoped observers below; observing
+            // every list/message mutation here duplicates that work.
+            this.bodyObserver.observe(this.document.body, { childList: true });
         }
         this.scanDialogs();
         return true;

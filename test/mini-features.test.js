@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MiniFeatures } from '../modules/mini-features.js';
 import { normalizeSettings } from '../settings.js';
-const keys=['regexCollections','transferTools','presetEntryActions','presetTokenPreview','secretKeyBatch','chatHistoryBatch','autoConnect'];
+const keys=['regexCollections','transferTools','presetEntryActions','presetTokenPreview','secretKeyBatch','chatHistoryBatch','autoConnect','separatePresetConnection','modelListPreview'];
 function fixture(){
  const events=[],modules={};
  for(const key of keys.filter(key=>key!=='regexCollections'))modules[key]={started:false,async start(){if(this.started)return;this.started=true;events.push(key+':start');await this.gate},stop(){this.started=false;events.push(key+':stop')}};
@@ -50,4 +50,36 @@ test('disabled tools are not constructed until enabled', async () => {
     assert.equal(Object.hasOwn(f.features.modules, 'transferTools'), false);
     await f.features.apply(normalizeSettings({ transferTools: true }));
     assert.equal(f.features.modules.transferTools, f.modules.transferTools);
+});
+
+test('stop during an asynchronous factory never starts or retains its late instance', async () => {
+    let release, starts = 0;
+    const f = fixture();
+    f.features.factories = { delayed: () => new Promise(resolve => { release = resolve; }) };
+    const pending = f.features.apply({});
+    await new Promise(resolve => setImmediate(resolve));
+    f.features.stop();
+    release({ start() { starts++; }, stop() {} });
+    await pending;
+    assert.equal(starts, 0);
+    assert.equal(f.features.modules.delayed, undefined);
+});
+
+test('closed regions skip imports and stop immediately; repeated openings reuse one instance', async () => {
+    const f = fixture();
+    let open = false, imports = 0;
+    const regions = { configure() {}, stop() {}, allows: key => key !== 'chatHistoryBatch' || open };
+    f.features.regions = regions;
+    const factory = f.features.factories.chatHistoryBatch;
+    f.features.factories.chatHistoryBatch = async () => { imports++; return factory(); };
+    const settings = normalizeSettings({});
+    await f.features.apply(settings);
+    assert.equal(imports, 0);
+    for (let index = 0; index < 20; index++) {
+        open = true; await f.features.apply(settings);
+        open = false; const closing = f.features.apply(settings);
+        assert.equal(f.modules.chatHistoryBatch.started, false);
+        await closing;
+    }
+    assert.equal(imports, 1);
 });

@@ -12,6 +12,7 @@ export class AutoConnectController {
             this.request('key');
         };
         this.onFinished = () => { if (this.pending) this.schedule(); };
+        this.onVisibility = () => this.schedule();
         this.onClick = event => {
             if (this.clicking) return;
             if (event.target?.closest?.('.api_loading')) { this.cancel(); return; }
@@ -37,6 +38,7 @@ export class AutoConnectController {
         for (const name of ['SECRET_ROTATED', 'SECRET_WRITTEN', 'SECRET_DELETED']) this.listen(types[name], this.onKey);
         for (const name of ['GENERATION_ENDED', 'GENERATION_STOPPED']) this.listen(types[name], this.onFinished);
         this.document.addEventListener('click', this.onClick, true);
+        this.document.addEventListener('visibilitychange', this.onVisibility);
         this.request('startup');
     }
 
@@ -67,11 +69,13 @@ export class AutoConnectController {
     }
     schedule() {
         clearTimeout(this.timer);
-        if (this.started && this.pending) this.timer = setTimeout(() => { this.timer = null; this.run(); }, this.delay);
+        this.timer = null;
+        if (this.started && this.pending && !this.document.hidden) this.timer = setTimeout(() => { this.timer = null; this.run(); }, this.delay);
     }
     run() {
         const pending = this.pending;
         if (!this.started || !pending) return;
+        if (this.document.hidden) { this.schedule(); return; }
         if (pending.signature !== this.signature() || this.connected()) { this.cancel(); return; }
         const button = this.button();
         if (!button || this.loading(button)) { this.lastAttempt = pending.signature; this.cancel(); return; }
@@ -102,7 +106,9 @@ export class AutoConnectController {
     stop() {
         this.started = false; this.generation++; this.cancel();
         this.document?.removeEventListener('click', this.onClick, true);
+        this.document?.removeEventListener('visibilitychange', this.onVisibility);
         for (const [name, fn] of this.listeners) this.scriptApi.eventSource?.removeListener(name, fn);
         this.listeners = [];
+        this.secretApi = this.lastAttempt = null;
     }
 }

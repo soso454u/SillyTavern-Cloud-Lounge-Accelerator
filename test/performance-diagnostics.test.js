@@ -44,6 +44,29 @@ function fixture() {
     };
 }
 
+test('data timing capture is opt-in, bounded and excludes URLs, names and credentials', () => {
+    const env = fixture();
+    let state = 'before';
+    const diagnostics = new PerformanceDiagnostics(env.windowRef, { getLifecycleDiagnostics: () => ({ state }) });
+    assert.equal(env.observers.length, 0);
+    diagnostics.start();
+    diagnostics.readEntries(diagnostics.session, 'resource', Array.from({ length: 40 }, (_, index) => ({
+        name: `https://tavern.example/api/characters/all?secret=private-${index}`,
+        startTime: index + 1, duration: 12, fetchStart: index + 1, responseStart: index + 8, responseEnd: index + 13,
+        encodedBodySize: 123, decodedBodySize: 456,
+    })));
+    state = 'after';
+    const report = diagnostics.stop();
+    assert.equal(report.dataRequestTimings.length, 32);
+    assert.equal(report.dataRequestTimings[0].operation, 'character-list');
+    assert.equal(report.dataRequestTimings[0].encodedBytes, 123);
+    assert.deepEqual(report.resourceLifecycle.start, { state: 'before' });
+    assert.deepEqual(report.resourceLifecycle.end, { state: 'after' });
+    assert.doesNotMatch(JSON.stringify(report), /private-|secret=|tavern\.example/);
+    assert.equal(env.documentListeners.size, 0);
+    assert.equal(env.timers.size, 0);
+});
+
 test('long-frame diagnostics include safe function and code-offset attribution without source URLs', () => {
     const env = fixture();
     const diagnostics = new PerformanceDiagnostics(env.windowRef);

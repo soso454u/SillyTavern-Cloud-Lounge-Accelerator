@@ -1,0 +1,56 @@
+{
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "bodyCallbacksFor500ListChanges": 500,
+  "backgroundTasksWhileHidden": 50,
+  "unopenedImports": 2,
+  "historyImports": 1,
+  "secretImports": 1,
+  "samples": [
+    {
+      "cycle": 1,
+      "chatListeners": 1,
+      "historyStarted": true,
+      "secretStarted": true,
+      "historyRoot": true,
+      "secretRoot": false,
+      "toolObservers": 3,
+      "toolTimers": 0
+    },
+    {
+      "cycle": 10,
+      "chatListeners": 1,
+      "historyStarted": true,
+      "secretStarted": true,
+      "historyRoot": true,
+      "secretRoot": false,
+      "toolObservers": 3,
+      "toolTimers": 0
+    },
+    {
+      "cycle": 20,
+      "chatListeners": 1,
+      "historyStarted": true,
+      "secretStarted": true,
+      "historyRoot": true,
+      "secretRoot": false,
+      "toolObservers": 3,
+      "toolTimers": 0
+    }
+  ],
+  "stopped": {
+    "chatListeners": 0,
+    "historyRoot": false,
+    "secretRoot": false,
+    "regionObserver": false,
+    "regionListener": false
+  },
+  "connection": {},
+  "initialStaticGraph": {
+    "files": 2,
+    "bytes": 47658
+  },
+  "readyStaticGraph": {
+    "files": 4,
+    "bytes": 312010
+  }
+}

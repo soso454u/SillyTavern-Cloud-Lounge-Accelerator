@@ -3,7 +3,7 @@ const BACKGROUND_PRIORITY = 2;
 const DEFAULT_FRAME_MS = 1000 / 60;
 
 export class FrameScheduler {
-    constructor({ budgetMs = 9, onError = null } = {}) {
+    constructor({ budgetMs = 9, onError = null, documentRef = globalThis.document } = {}) {
         this.budgetMs = Math.min(12, Math.max(6, Number(budgetMs) || 9));
         this.onError = typeof onError === 'function' ? onError : null;
         this.queues = Array.from({ length: PRIORITY_COUNT }, () => []);
@@ -15,6 +15,13 @@ export class FrameScheduler {
         this.generation = 0;
         this.destroyed = false;
         this.inFlightCount = 0;
+        this.document = documentRef;
+        this.listening = false;
+        this.onVisibilityChange = () => {
+            this.#cancelFrame();
+            this.lastFrameTime = null;
+            this.#requestFrame();
+        };
     }
 
     schedule(callback, { priority = 2, signal = null } = {}) {
@@ -31,6 +38,7 @@ export class FrameScheduler {
                     this.queues[queueIndex].splice(index, 1);
                     task.abort = null;
                     reject(signal.reason || new DOMException('任务已取消', 'AbortError'));
+                    this.#requestFrame();
                 };
                 signal.addEventListener('abort', task.abort, { once: true });
             }
@@ -45,10 +53,7 @@ export class FrameScheduler {
 
     cancelAll(reason = '任务已取消') {
         this.generation += 1;
-        if (this.frameId !== null) {
-            if (this.timeoutFrame) clearTimeout(this.frameId);
-            else cancelAnimationFrame(this.frameId);
-        }
+        this.#cancelFrame();
         this.frameId = this.lastFrameTime = null;
         const error = new DOMException(reason, 'AbortError');
         for (const queue of this.queues) {
@@ -58,6 +63,7 @@ export class FrameScheduler {
                 task.reject(error);
             }
         }
+        this.#watchVisibility(false);
     }
 
     destroy() {
@@ -76,18 +82,40 @@ export class FrameScheduler {
             inFlight: this.inFlightCount,
             frameRequested: this.frameId !== null,
             flushing: this.flushing,
+            hidden: Boolean(this.document?.hidden),
+            visibilityListener: this.listening,
         };
     }
 
     #requestFrame() {
-        if (this.frameId !== null || this.flushing || this.destroyed || this.pendingCount === 0) return;
+        const pending = !this.destroyed && this.pendingCount > 0;
+        this.#watchVisibility(pending);
+        if (!pending) { this.#cancelFrame(); return; }
+        if (this.frameId !== null || this.flushing) return;
         const requestedAt = performance.now();
-        this.timeoutFrame = Boolean(globalThis.document?.hidden);
+        this.timeoutFrame = Boolean(this.document?.hidden);
         if (this.timeoutFrame) {
+            // Only explicit foreground work may use a hidden-page timer.
+            // Background queues wait for visibility, without polling.
+            if (!this.queues.slice(0, BACKGROUND_PRIORITY).some(queue => queue.length)) return;
             this.frameId = setTimeout(() => this.#flush(null, requestedAt), DEFAULT_FRAME_MS);
         } else {
             this.frameId = requestAnimationFrame(time => this.#flush(time, requestedAt));
         }
+    }
+
+    #cancelFrame() {
+        if (this.frameId === null) return;
+        if (this.timeoutFrame) clearTimeout(this.frameId);
+        else cancelAnimationFrame(this.frameId);
+        this.frameId = null;
+    }
+
+    #watchVisibility(enabled) {
+        if (enabled === this.listening || !this.document?.addEventListener) return;
+        this.listening = enabled;
+        if (enabled) this.document.addEventListener('visibilitychange', this.onVisibilityChange);
+        else this.document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
 
     #nextTask(allowBackground) {
@@ -116,7 +144,8 @@ export class FrameScheduler {
         this.flushing = true;
         try {
             for (let now = performance.now(); now < deadline; now = performance.now()) {
-                const task = this.#nextTask(now < backgroundDeadline);
+                const task = this.#nextTask(!this.document?.hidden && now < backgroundDeadline
+                    && !globalThis.navigator?.scheduling?.isInputPending?.());
                 if (!task) break;
                 if (task.abort) task.signal?.removeEventListener?.('abort', task.abort);
                 task.abort = null;

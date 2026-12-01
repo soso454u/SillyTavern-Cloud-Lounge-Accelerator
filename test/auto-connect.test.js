@@ -20,3 +20,12 @@ test('native/manual connect covers pending attempt without duplicate auto click'
 test('endpoint change or stop invalidates pending startup',async t=>{const f=fixture(t);await f.controller.start();f.elements.get('custom_api_url_text').value='https://other.invalid';f.controller.run();assert.equal(f.clicks(),0);f.controller.stop();assert.equal(f.handlers.size,0)});
 test('stop while secrets import is pending does not attach listeners',async t=>{const f=fixture(t);let release;f.controller.loadApi=()=>new Promise(resolve=>release=resolve);const pending=f.controller.start();f.controller.stop();release(f.secretApi);await pending;assert.equal(f.controller.started,false);assert.equal(f.handlers.size,0)});
 test('explicitly turning auto-connect off and back on can make a fresh attempt',async t=>{const f=fixture(t);await f.controller.start();f.controller.run();f.controller.stop();await f.controller.start();f.controller.run();assert.equal(f.clicks(),2)});
+
+test('hidden pages retain one intent without a retry timer and resume once when visible', async t => {
+ const f=fixture(t); f.controller.document.hidden=true;
+ await f.controller.start(); f.controller.run();
+ assert.equal(f.controller.timer,null); assert.equal(f.clicks(),0);
+ f.controller.document.hidden=false; f.controller.onVisibility(); f.controller.run();
+ assert.equal(f.clicks(),1);
+ f.controller.stop(); assert.equal(f.controller.secretApi,null);
+});

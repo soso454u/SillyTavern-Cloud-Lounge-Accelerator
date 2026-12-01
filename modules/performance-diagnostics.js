@@ -7,6 +7,12 @@ const GENERATION_LIMIT = 4;
 const STAGE_LIMIT = 24;
 const SCROLL_IDLE_MS = 180;
 const WORLD_LOAD_PATH = '/api/worldinfo/get';
+const DATA_OPERATIONS = new Map([
+    ['/api/characters/all', 'character-list'], ['/api/characters/get', 'character-get'],
+    ['/api/characters/import', 'character-import'], ['/api/characters/edit', 'character-edit'],
+    ['/api/groups/all', 'group-list'], ['/api/worldinfo/import', 'world-import'],
+    ['/api/worldinfo/get', 'world-get'], ['/api/settings/get', 'settings-list'],
+]);
 function summarizeScripts(scripts, origin) {
     const longest = [];
     const limit = Math.min(scripts?.length || 0, 64);
@@ -125,7 +131,8 @@ export class PerformanceDiagnostics {
             start: this.performance.now(), startedAt: new Date().toISOString(), onFinish,
             listeners: [], observers: [], frames: new Set(), interactions: [],
             longtask: [], 'long-animation-frame': [], dropped: {}, supported: [],
-            generationRequests: [], worldRequests: [], unhandledRejections: [],
+            generationRequests: [], worldRequests: [], dataRequests: [], unhandledRejections: [],
+            lifecycleStart: this.getLifecycleDiagnostics?.() || null,
             world: null, scroll: null, scrollTimer: null, timer: null, heapTimer: null,
             heapStages: [{ stage: 'start', atMs: 0, ...this.readHeap() }],
             generations: [], generation: null, awaitingRendered: null, regenerateClickAt: null,
@@ -411,7 +418,9 @@ export class PerformanceDiagnostics {
         const Observer = this.window.PerformanceObserver;
         if (!Observer?.supportedEntryTypes?.includes(type)) return;
         try {
-            const observer = new Observer(list => this.readEntries(current, type, list.getEntries()));
+            const observer = new Observer(list => {
+                if (this.session === current) this.readEntries(current, type, list.getEntries());
+            });
             observer.observe({ type });
             current.observers.push({ observer, type });
             current.supported.push(type);
@@ -435,6 +444,16 @@ export class PerformanceDiagnostics {
                 try {
                     const url = new URL(entry.name, origin);
                     if (url.origin !== origin) continue;
+                    const operation = DATA_OPERATIONS.get(url.pathname);
+                    if (operation) this.record(current, 'dataRequests', {
+                        operation,
+                        atMs: ms(entry.startTime - current.start),
+                        totalMs: ms(entry.duration),
+                        fetchToFirstByteMs: entry.responseStart > 0 ? ms(entry.responseStart - entry.fetchStart) : null,
+                        receiveMs: entry.responseStart > 0 ? ms(entry.responseEnd - entry.responseStart) : null,
+                        encodedBytes: Number.isFinite(entry.encodedBodySize) ? entry.encodedBodySize : null,
+                        decodedBytes: Number.isFinite(entry.decodedBodySize) ? entry.decodedBodySize : null,
+                    });
                     if (url.pathname === WORLD_LOAD_PATH) {
                         this.record(current, 'worldRequests', {
                             atMs: ms(entry.startTime - current.start),
@@ -511,9 +530,13 @@ export class PerformanceDiagnostics {
                 activeObservers: 0,
                 pendingTimers: 0,
                 queuedTasks: this.scheduler?.getDiagnostics?.() || null,
+                start: current.lifecycleStart,
+                end: this.getLifecycleDiagnostics?.() || null,
             },
             generationRequestTimings: current.generationRequests,
             worldBookResourceTimings: current.worldRequests,
+            dataRequestTimings: current.dataRequests,
+            dataTimingCoverage: 'Resource Timing only; does not separate upload, server parsing, JSON processing, DOM rendering or image decoding',
             dropped: current.dropped,
         };
         current.onFinish?.();

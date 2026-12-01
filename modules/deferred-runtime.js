@@ -1,6 +1,5 @@
 import { MiniFeatures } from './mini-features.js';
-import { PresetEntryActions } from './preset-entry-actions.js';
-import { PresetTokenPreview } from './preset-token-preview.js';
+import { MiniFeatureRegions } from './mini-feature-regions.js';
 // Loaded after APP_READY so these dependencies cannot hold up extension activation.
 import { CacheController } from './cache-controller.js';
 import { InteractionOptimizer } from './interaction-optimizer.js';
@@ -8,10 +7,7 @@ import { PerformanceConfigController } from './performance-config.js';
 import { RegexRefreshController } from './regex-refresh.js';
 import { RegexUiAdapter } from './regex-ui-adapter.js';
 import { StreamingRenderOptimizer } from './streaming-render-optimizer.js';
-import { ChatHistoryBatchActions } from './chat-history-batch.js';
-import { SecretKeyBatchActions } from './secret-key-batch.js';
 import { TransferMenu } from './transfer-menu.js';
-import { AutoConnectController } from './auto-connect.js';
 import { copyDiagnosticText } from './interaction-diagnostics.js';
 import { collectMemoryDiagnostics } from './memory-diagnostics.js';
 import { PerformanceDiagnostics } from './performance-diagnostics.js';
@@ -46,21 +42,45 @@ export function createDeferredRuntime({
         scheduler: scheduler?.getDiagnostics?.() || null,
         regex: { refreshing: regexRefresh.refreshing, dirty: regexRefresh.dirty },
         preset: miniFeatures.modules.presetEntryActions?.getLifecycleDiagnostics() ?? null,
+        miniFeatures: miniFeatures.getLifecycleDiagnostics(),
     });
     const performanceDiagnostics = new PerformanceDiagnostics(globalThis.window, {
         eventSource, eventTypes, scheduler,
         getLifecycleDiagnostics,
     });
-    const miniFeatures = new MiniFeatures({ regexUiAdapter, factories: {
-        presetEntryActions: () => new PresetEntryActions({ isGenerating, extensionSettings, saveSettings: () => scriptApi.saveSettingsDebounced() }),
-        presetTokenPreview: () => new PresetTokenPreview({ getRows: () => {
-            const actions = miniFeatures.modules.presetEntryActions;
-            return actions?.active ? actions.rows() : null;
-        }, sentOptions: { eventSource, eventTypes, getCurrentChatId, getRequestHeaders } }),
-        chatHistoryBatch: () => new ChatHistoryBatchActions({ scriptApi }),
-        secretKeyBatch: () => new SecretKeyBatchActions(),
+    const miniFeatures = new MiniFeatures({ regexUiAdapter, regions: new MiniFeatureRegions(), factories: {
+        presetEntryActions: async () => {
+            const { PresetEntryActions } = await import('./preset-entry-actions.js');
+            return new PresetEntryActions({ isGenerating, extensionSettings, saveSettings: () => scriptApi.saveSettingsDebounced() });
+        },
+        presetTokenPreview: async () => {
+            const { PresetTokenPreview } = await import('./preset-token-preview.js');
+            return new PresetTokenPreview({ getRows: () => {
+                const actions = miniFeatures.modules.presetEntryActions;
+                return actions?.active ? actions.rows() : null;
+            }, sentOptions: { eventSource, eventTypes, getCurrentChatId, getRequestHeaders } });
+        },
+        chatHistoryBatch: async () => {
+            const { ChatHistoryBatchActions } = await import('./chat-history-batch.js');
+            return new ChatHistoryBatchActions({ scriptApi });
+        },
+        secretKeyBatch: async () => {
+            const { SecretKeyBatchActions } = await import('./secret-key-batch.js');
+            return new SecretKeyBatchActions();
+        },
         transferTools: () => new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() }),
-        autoConnect: () => new AutoConnectController({ scriptApi, isGenerating, isSecretBusy: () => miniFeatures.modules.secretKeyBatch?.busy }),
+        autoConnect: async () => {
+            const { AutoConnectController } = await import('./auto-connect.js');
+            return new AutoConnectController({ scriptApi, isGenerating, isSecretBusy: () => miniFeatures.modules.secretKeyBatch?.busy });
+        },
+        separatePresetConnection: async () => {
+            const { PresetConnectionSeparation } = await import('./connection-tools.js');
+            return new PresetConnectionSeparation();
+        },
+        modelListPreview: async () => {
+            const { ModelListPreview } = await import('./connection-tools.js');
+            return new ModelListPreview({ scriptApi });
+        },
     } });
     return {
         miniFeatures,

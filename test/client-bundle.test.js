@@ -27,7 +27,7 @@ async function graph(entry, { staticOnly = false } = {}) {
 test('published client preserves native module locations across bundling', async () => {
     const [source, bundled] = await Promise.all([graph('index.js'), graph('dist/index.js')]);
     assert.deepEqual([...bundled.native].sort(), [...source.native].sort());
-    assert.ok(bundled.own.size <= 7, 'limit chunks for the deferred tools and shared helpers');
+    assert.ok(bundled.own.size <= 18, 'bound chunks including independently loaded mini features and shared helpers');
 });
 
 test('manifest loads the published bundle and keeps optional runtime off the initial request path', async () => {
@@ -37,7 +37,7 @@ test('manifest loads the published bundle and keeps optional runtime off the ini
     const { own } = await graph(manifest.js, { staticOnly: true });
     assert.equal(own.size, 2, 'activation downloads only entry and shared helpers');
     // Bounded recent-chat snapshots add a small helper without another request.
-    assert.ok([...own.values()].reduce((sum, source) => sum + Buffer.byteLength(source), 0) < 48000);
+    assert.ok([...own.values()].reduce((sum, source) => sum + Buffer.byteLength(source), 0) < 50000);
     assert.ok(![...own.keys()].some(path => path.includes('deferred-runtime')));
     const entry = own.get(manifest.js);
     for (const hook of Object.values(manifest.hooks)) assert.match(entry, new RegExp(`\\b${hook}\\b`));
@@ -49,6 +49,10 @@ test('the ready runtime requests the transfer implementation only through a dyna
     assert.equal(ready.has('modules/transfer-menu.js'), true);
     assert.equal(ready.has('modules/transfer-tools.js'), false);
     assert.equal(full.has('modules/transfer-tools.js'), true);
+    for (const feature of ['preset-entry-actions', 'preset-token-preview', 'chat-history-batch', 'secret-key-batch', 'auto-connect']) {
+        assert.equal(ready.has(`modules/${feature}.js`), false, `${feature} must wait for its own factory`);
+        assert.equal(full.has(`modules/${feature}.js`), true);
+    }
 
     const { own: output } = await graph('dist/index.js');
     const deferred = [...output.keys()].find(path => path.startsWith('dist/deferred-runtime-'));

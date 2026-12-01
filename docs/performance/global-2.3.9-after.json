@@ -1,0 +1,62 @@
+{
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "bodyCallbacksFor500ListChanges": 0,
+  "backgroundTasksWhileHidden": 0,
+  "unopenedImports": 0,
+  "historyImports": 1,
+  "secretImports": 1,
+  "samples": [
+    {
+      "cycle": 1,
+      "chatListeners": 0,
+      "historyStarted": false,
+      "secretStarted": false,
+      "historyRoot": false,
+      "secretRoot": false,
+      "toolObservers": 0,
+      "toolTimers": 0
+    },
+    {
+      "cycle": 10,
+      "chatListeners": 0,
+      "historyStarted": false,
+      "secretStarted": false,
+      "historyRoot": false,
+      "secretRoot": false,
+      "toolObservers": 0,
+      "toolTimers": 0
+    },
+    {
+      "cycle": 20,
+      "chatListeners": 0,
+      "historyStarted": false,
+      "secretStarted": false,
+      "historyRoot": false,
+      "secretRoot": false,
+      "toolObservers": 0,
+      "toolTimers": 0
+    }
+  ],
+  "stopped": {
+    "chatListeners": 0,
+    "historyRoot": false,
+    "secretRoot": false,
+    "regionObserver": false,
+    "regionListener": false
+  },
+  "connection": {
+    "nativePresetHandler": "passed with official settingsToUpdate mapping",
+    "cachedDisplayMs": 0.10000002384185791,
+    "lateResultIgnored": true,
+    "nativeBindingAndRestore": true,
+    "keyAndEndpointIsolation": true
+  },
+  "initialStaticGraph": {
+    "files": 2,
+    "bytes": 48473
+  },
+  "readyStaticGraph": {
+    "files": 5,
+    "bytes": 196434
+  }
+}

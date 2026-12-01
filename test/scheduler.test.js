@@ -109,6 +109,47 @@ test('aborted queued work is removed immediately instead of retaining its callba
     callbacks.shift()?.(0);
 });
 
+test('hidden background queues have no timer/frame; visibility resumes them and idle removes its listener', async t => {
+    const frames = new Map(), listeners = new Map();
+    let id = 0;
+    t.mock.method(globalThis, 'setTimeout', () => assert.fail('background work must not poll hidden pages'));
+    globalThis.requestAnimationFrame = callback => { frames.set(++id, callback); return id; };
+    globalThis.cancelAnimationFrame = handle => frames.delete(handle);
+    const documentRef = {
+        hidden: true,
+        addEventListener: (name, callback) => listeners.set(name, callback),
+        removeEventListener: name => listeners.delete(name),
+    };
+    const scheduler = new FrameScheduler({ documentRef });
+    t.after(() => scheduler.destroy());
+    let calls = 0;
+    const pending = scheduler.schedule(() => calls++, { priority: 3 });
+    assert.equal(frames.size, 0);
+    assert.equal(calls, 0);
+    assert.equal(listeners.size, 1);
+    documentRef.hidden = false;
+    listeners.get('visibilitychange')();
+    const [handle, callback] = frames.entries().next().value;
+    frames.delete(handle); callback(0);
+    await pending;
+    assert.equal(calls, 1);
+    assert.equal(frames.size, 0);
+    assert.equal(listeners.size, 0);
+});
+
+test('queued cancellation while hidden releases callback and visibility entrance immediately', async () => {
+    const documentRef = new EventTarget();
+    documentRef.hidden = true;
+    const scheduler = new FrameScheduler({ documentRef });
+    const controller = new AbortController();
+    const pending = scheduler.schedule(() => assert.fail('cancelled'), { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+    assert.equal(scheduler.getDiagnostics().visibilityListener, false);
+    assert.equal(scheduler.pendingCount, 0);
+    scheduler.destroy(); scheduler.destroy();
+});
+
 test('calculates a single DOM insertion point from item midpoints', () => {
     const rects = [
         { top: 0, height: 40 },

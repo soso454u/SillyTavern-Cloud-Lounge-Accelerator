@@ -242,6 +242,7 @@ export class ChatHistoryBatchActions {
         if (this.busy || !this.started) return;
         this.refresh();
         const scope = this.scope;
+        const popupApi = this.popupApi;
         const names = [...this.selected];
         if (!scope || !names.length) return;
         const generation = this.generation, list = this.list;
@@ -255,10 +256,10 @@ export class ChatHistoryBatchActions {
         this.refresh();
         let completed = 0, failed = 0, stopped = false;
         try {
-            const confirmed = await this.popupApi.Popup.show.confirm('批量删除聊天记录',
+            const confirmed = await popupApi.Popup.show.confirm('批量删除聊天记录',
                 `<p>确定删除选中的 <strong>${names.length}</strong> 条聊天记录？删除后无法撤销。</p><p>当前打开的聊天不会被删除。</p>`,
                 { okButton: '删除所选', cancelButton: '取消' });
-            if (confirmed !== (this.popupApi.POPUP_RESULT?.AFFIRMATIVE ?? 1)) return;
+            if (confirmed !== (popupApi.POPUP_RESULT?.AFFIRMATIVE ?? 1)) return;
             if (this.scriptApi.isGenerating?.()) throw new Error('正在生成，请结束生成后再批量删除');
             for (let index = 0; index < names.length; index++) {
                 const name = names[index];
@@ -350,6 +351,7 @@ export class ChatHistoryBatchActions {
         if (event) this.scriptApi.eventSource?.removeListener(event, this.onChatChanged);
         this.removeUi();
         this.root = this.shadow = this.list = this.scope = null;
+        this.groupApi = this.popupApi = null;
         this.selected.clear();
     }
 }

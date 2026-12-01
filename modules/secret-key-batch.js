@@ -221,10 +221,11 @@ export class SecretKeyBatchActions {
         if (this.busy || !this.started) return;
         this.refresh();
         const { root, list, key, generation } = this;
+        const { secretApi, popupApi } = this;
         const targets = this.rows().filter(row => this.selected.has(idOf(row))).map(row => ({ row, id: idOf(row) }));
         if (!key || !targets.length) return;
         const active = () => {
-            const secrets = this.secretApi.secret_state?.[key];
+            const secrets = secretApi.secret_state?.[key];
             return Array.isArray(secrets) ? secrets.find(secret => secret.active)?.id : undefined;
         };
         let activeId = active();
@@ -241,17 +242,17 @@ export class SecretKeyBatchActions {
             const content = document.createElement('div');
             content.textContent = `确定删除 ${key} 中选中的 ${targets.length} 个密钥？删除后无法撤销。`
                 + (targets.some(target => target.id === activeId) ? '所选包含当前使用的密钥，删除后酒馆会重新连接 API。' : '');
-            const confirmed = await this.popupApi.Popup.show.confirm(null, content, { okButton: '删除所选', cancelButton: '取消' });
-            if (confirmed !== (this.popupApi.POPUP_RESULT?.AFFIRMATIVE ?? 1)) return;
+            const confirmed = await popupApi.Popup.show.confirm(null, content, { okButton: '删除所选', cancelButton: '取消' });
+            if (confirmed !== (popupApi.POPUP_RESULT?.AFFIRMATIVE ?? 1)) return;
             for (const { row, id } of targets) {
                 if (!valid() || !list.contains(row) || idOf(row) !== id) break;
-                const before = this.secretApi.secret_state;
+                const before = secretApi.secret_state;
                 if (!Array.isArray(before[key]) || !before[key].some(secret => secret.id === id)) break;
                 this.progress = `正在删除 ${completed + 1}/${targets.length}`;
                 this.refresh();
                 try {
-                    await this.secretApi.deleteSecret(key, id);
-                    const after = this.secretApi.secret_state;
+                    await secretApi.deleteSecret(key, id);
+                    const after = secretApi.secret_state;
                     // Native deleteSecret swallows HTTP/network/read errors and
                     // returns void. Only a fresh state with this ID absent proves
                     // deletion; never optimistically remove unconfirmed rows.
@@ -313,6 +314,7 @@ export class SecretKeyBatchActions {
         this.unbindRoot();
         this.rootObserver = null;
         this.root = this.list = this.key = null;
+        this.secretApi = this.popupApi = null;
         this.selected.clear();
     }
 }
