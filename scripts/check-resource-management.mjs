@@ -35,7 +35,7 @@ const html = `<!doctype html><html lang="zh"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/popup.css"><link rel="stylesheet" href="/style.css">
 <style>
 :root{--SmartThemeBodyColor:#ddd9e5;--SmartThemeBlurTintColor:#24202d;--SmartThemeBorderColor:#766789;--SmartThemeQuoteColor:#b4a6ea;--black30a:#0005;--SmartThemeBlurStrength:2px}
-.light{--SmartThemeBodyColor:#28202e;--SmartThemeBlurTintColor:#f6f1fb;--SmartThemeBorderColor:#9d8bad;--SmartThemeQuoteColor:#76529b}
+.light{--SmartThemeBodyColor:#384b41;--SmartThemeBlurTintColor:#faf9f3;--SmartThemeBorderColor:#c6d2c8;--SmartThemeQuoteColor:#47705c}
 .menu_button{width:min-content}
 body{color:var(--SmartThemeBodyColor);background:var(--SmartThemeBlurTintColor);font:16px system-ui,sans-serif}
 .menu_button,.text_pole{padding:.42rem;color:inherit;background:var(--SmartThemeBlurTintColor);border:1px solid var(--SmartThemeBorderColor);border-radius:.3rem}
@@ -116,6 +116,9 @@ const server = createServer(async (request, response) => {
                 .filter(item => item.name.includes(url.searchParams.get('q') || ''));
             return json({ ok: true, rows: matching, page: 0, pageSize: 50, total: matching.length, files: matching.length, folders: 1 });
         }
+        if (endpoint === '/image' || endpoint === '/avatar') {
+            return response.writeHead(200, { 'Content-Type': 'image/png' }).end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=', 'base64'));
+        }
         if (endpoint === '/content') {
             const selected = url.searchParams.get('path');
             if (selected === worlds[0].path) return json({ok:true,type:'world',item:worlds[0],name:'示例世界书',book:{rows:[{name:'示例条目',primary:[],secondary:[],conditions:{},content:'保留世界书完整正文',enabled:true}],total:1,enabled:1,page:0,pageSize:20}});
@@ -123,7 +126,7 @@ const server = createServer(async (request, response) => {
             const item = characters.find(character => character.path === selected);
             if (item?.name === '权限示例.png') return json({ ok: false, error: '当前会话无法读取示例角色卡' }, 403);
             if (item) return json({
-                ok: true, type: 'character', item, card: { name: item.name, spec: 'chara_card_v3', fields: {}, alternateGreetings: [] },
+                ok: true, type: 'character', item, card: { name: item.name, spec: 'chara_card_v3', fields: {description:'角色描述正文，保留段落。',first_mes:'你好，很高兴见到你。'}, alternateGreetings: ['另一段开场白'] },
                 refs: [], groups: [], issues: [], history: { rows: [], total: 0, page: 0, pageSize: 24 },
             });
         }
@@ -178,6 +181,9 @@ const url = 'http://127.0.0.1:' + server.address().port;
 let browser;
 try {
     browser = await (process.env.CLA_RESOURCE_WEBKIT === '1' ? webkit : chromium).launch({ headless: true, ...(process.env.CLA_BROWSER_EXECUTABLE ? { executablePath: process.env.CLA_BROWSER_EXECUTABLE } : {}) });
+    if (process.env.CLA_RESOURCE_SMOKE === '1') {
+        await appearanceSmoke(browser, url);
+    } else {
     const desktop = await browser.newPage({ viewport: { width: 1280, height: 840 } });
     desktop.setDefaultTimeout(10000);
     const errors = [];
@@ -207,7 +213,7 @@ try {
     await desktop.getByText('示例世界书.json', {exact:true}).waitFor();
     assert.ok(requested.some(url=>url.includes('path=worlds')));
     await desktop.locator('.cla-resource-file').filter({hasText:'示例世界书.json'}).getByRole('button',{name:'预览',exact:true}).click();
-    await desktop.getByText('示例条目 · 启用',{exact:true}).waitFor();
+    await desktop.locator('.cla-resource-world-entry summary').filter({hasText:'示例条目'}).waitFor();
     await desktop.getByRole('button',{name:'关闭',exact:true}).click();
     await desktop.getByRole('dialog').waitFor({state:'detached'});
     assert.deepEqual(await desktop.evaluate(() => [window.characterOpens??0, window.worldOpens??0]), [0,0]);
@@ -244,8 +250,11 @@ try {
     await desktop.getByRole('button',{name:'预设',exact:true}).click();
     await desktop.getByRole('button',{name:'打开酒馆预设',exact:true}).waitFor();
     await desktop.getByRole('button', { name: '图片',exact:true }).click();
-    await desktop.getByRole('checkbox', { name: '选择 文件-20.png' }).check();
-    await desktop.getByRole('button', { name: '预览删除所选' }).click();
+    const imageRow = desktop.locator('.cla-resource-file').filter({has:desktop.getByRole('button',{name:'文件-20.png',exact:true})});
+    assert.equal(await desktop.locator('.cla-resource-file input[type=checkbox]').count(), 0);
+    await imageRow.getByRole('button', {name:'文件-20.png',exact:true}).click();
+    assert.equal(await imageRow.getByRole('button', {name:'文件-20.png',exact:true}).getAttribute('aria-pressed'), 'true');
+    await imageRow.getByRole('button', {name:'删除',exact:true}).click();
     const confirm = desktop.getByRole('button', { name: '确认删除', exact: true });
     await confirm.waitFor();
     assert.equal(await confirm.isEnabled(), false);
@@ -316,11 +325,10 @@ try {
         await target.getByRole('button', { name: '展开角色' }).click();
         await details.getByText('关联聊天', { exact: true }).waitFor();
         assert.equal(await details.evaluate(element => element.previousElementSibling.dataset.path), touch ? 'characters/角色-27.png' : 'characters/示范角色.png');
-        const select = target.getByRole('checkbox');
-        assert.equal(await select.isEnabled(), true);
-        await select.check();
-        if (touch) await target.getByRole('button', { name: '删除角色卡' }).tap();
-        else await page.getByRole('button', { name: '预览删除所选' }).click();
+        const select = target.locator('.cla-resource-file-name');
+        await select.click();
+        assert.equal(await select.getAttribute('aria-pressed'), 'true');
+        await target.getByRole('button', { name: '删除角色卡' }).click();
         const confirmCard = page.getByRole('button', { name: '确认删除', exact: true });
         await confirmCard.waitFor();
         assert.equal(await confirmCard.isEnabled(), false);
@@ -421,7 +429,77 @@ try {
         await preview.close();
     }
     console.log('Native Popup sizing, lazy entries, Escape/removal cleanup; resource management desktop/touch selection, inline preview, native edit, permissions, deletion, diagnostics and UI-only checks passed.');
+    }
 } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
+}
+
+async function appearanceSmoke(browser, url) {
+    for (const [label, viewport, light] of [
+        ['desktop-light', {width:1440,height:1000}, true],
+        ['mobile-light', {width:390,height:844}, true],
+        ['desktop-dark', {width:1280,height:840}, false],
+    ]) {
+        const page = await browser.newPage({viewport});
+        page.setDefaultTimeout(10000);
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.goto(url + (light ? '/?light' : '/'));
+        // Stress theme collisions like those in the supplied screenshots.
+        await page.addStyleTag({content: '.menu_button{border-radius:0.8rem!important;box-shadow:0 0 0 1px #8b998b!important} summary{list-style:disclosure-closed}'});
+        await page.getByRole('tab', {name:'小功能'}).click();
+        await page.getByText('角色卡与世界书',{exact:true}).click();
+        await page.getByRole('button',{name:'打开角色卡管理'}).click();
+        const first = page.locator('.cla-resource-file').first();
+        await first.locator('.cla-resource-file-name').waitFor();
+        assert.equal(await page.locator('.cla-resource-file input[type=checkbox]').count(),0);
+        assert.equal(await page.getByRole('button',{name:'全选本页可删除文件'}).count(),0);
+        const name = first.locator('.cla-resource-file-name');
+        await name.click();
+        assert.equal(await name.getAttribute('aria-pressed'),'true');
+        assert.ok(await first.evaluate(row=>row.classList.contains('is-selected')));
+        await name.click();
+        assert.equal(await name.getAttribute('aria-pressed'),'false');
+        await page.locator('.cla-resource-file').nth(1).locator('.cla-resource-file-name').click();
+        await name.click();
+        assert.equal(await page.locator('.cla-resource-file.is-selected').count(),1);
+        const fits = () => page.locator('.cla-resource-content').evaluate(el=>el.scrollWidth<=el.clientWidth);
+        assert.ok(await fits(), label+' file layout fits');
+        if (process.env.CLA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.CLA_SCREENSHOT_DIR,'resource-'+label+'.png')});
+        await first.getByRole('button',{name:'展开角色'}).click();
+        const details=page.locator('#cla-resource-inline-detail');
+        await details.getByRole('heading',{name:'关联聊天',exact:true}).waitFor();
+        assert.equal(await details.locator('.cla-resource-character-hero').count(),1);
+        await details.locator('.cla-resource-text summary').first().click();
+        assert.ok(await details.getByText('角色描述正文，保留段落。',{exact:true}).isVisible());
+        assert.ok(await fits(), label+' character layout fits');
+        if (process.env.CLA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.CLA_SCREENSHOT_DIR,'character-'+label+'.png')});
+        await page.getByRole('button',{name:'世界书',exact:true}).click();
+        await page.locator('.cla-resource-file').first().getByRole('button',{name:'预览',exact:true}).click();
+        const summary=details.locator('.cla-resource-world-entry summary').first();
+        await summary.waitFor();
+        assert.equal(await summary.locator('.cla-resource-badge').textContent(),'启用');
+        await summary.click();
+        assert.ok(await details.getByText('保留世界书完整正文',{exact:true}).isVisible());
+        assert.ok(await fits(),label+' world layout fits');
+        if (process.env.CLA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.CLA_SCREENSHOT_DIR,'world-'+label+'.png')});
+        await page.getByRole('button',{name:'图片',exact:true}).click();
+        const picture=page.locator('.cla-resource-picture').first();
+        await page.waitForFunction(()=>document.querySelector('.cla-resource-picture img')?.naturalWidth>0);
+        await picture.click();
+        await page.waitForFunction(()=>document.querySelector('.cla-resource-image-preview img')?.naturalWidth>0);
+        await page.getByRole('button',{name:'关闭预览',exact:true}).click();
+        await page.locator('.cla-resource-file').first().getByRole('button',{name:'删除',exact:true}).click();
+        const confirm=page.getByRole('button',{name:'确认删除',exact:true});
+        await confirm.waitFor();
+        assert.equal(await confirm.isEnabled(),false);
+        await page.getByRole('button',{name:'取消',exact:true}).click();
+        assert.equal(await page.locator('.cla-resource-confirm').count(),0);
+        await page.getByRole('button',{name:'关闭',exact:true}).click();
+        await page.getByRole('dialog').waitFor({state:'detached'});
+        assert.deepEqual(errors,[]);
+        await page.close();
+    }
+    console.log('Appearance smoke passed: desktop light/dark and mobile; name selection without checkboxes or bulk toolbar, character/world details, real image loading/preview, deletion confirmation, no horizontal overflow.');
 }

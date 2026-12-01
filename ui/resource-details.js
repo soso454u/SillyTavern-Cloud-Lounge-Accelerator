@@ -1,5 +1,5 @@
 import { entryKey, resourceFileUrl } from '../modules/resource-client.js';
-import { button, check, date, element, note, pairs, size, toolbar } from './resource-elements.js';
+import { button, check, date, element, icon, note, pairs, size, toolbar } from './resource-elements.js';
 
 const FIELDS = {
     description: '角色描述', personality: '性格', scenario: '情景', first_mes: '开场白', mes_example: '对话示例',
@@ -34,16 +34,22 @@ function backup(item, endpoint = 'download') {
 
 function plain(title, content) {
     const node = element('details', null, 'cla-resource-text');
-    node.append(element('summary', title), element('pre', content || '—'));
+    const summary = element('summary');
+    summary.append(icon('chevron'), element('span', title));
+    node.append(summary, element('pre', content || '—'));
     return node;
 }
 
 function renderEntries(root, entries) {
     for (const entry of entries) {
-        root.append(plain(`${entry.name || '未命名条目'} · ${entry.enabled ? '启用' : '禁用'}`,
+        const node = plain(entry.name || '未命名条目',
             [entry.primary.length ? '关键词  ' + entry.primary.join('，') : '', entry.secondary.length ? '辅助关键词  ' + entry.secondary.join('，') : '',
                 Object.entries(entry.conditions ?? {}).map(([key, value]) => (CONDITIONS[key] ?? key) + ' ' + (typeof value === 'boolean' ? value ? '是' : '否' : value)).join(' · '),
-                entry.content].filter(Boolean).join('\n\n')));
+                entry.content].filter(Boolean).join('\n\n'));
+        node.classList.add('cla-resource-world-entry');
+        node.querySelector('summary').append(element('small', entry.enabled ? '启用' : '禁用', 'cla-resource-badge'));
+        node.classList.toggle('is-disabled', !entry.enabled);
+        root.append(node);
     }
 }
 
@@ -135,20 +141,19 @@ export class ResourceDetails {
         if (this.panel.work?.writing) return;
         this.panel.removeConfirmation();
         const shell = element('section', null, 'cla-resource-detail');
-        const body = element('div');
+        const body = element('div', null, 'cla-resource-detail-body');
         this.status = toolbar();
         this.status.classList.add('cla-resource-inline-status');
         this.status.setAttribute('role', 'status');
         const edit = this.panel.editControl(item, this.status);
-        shell.append(
-            toolbar(element('strong', item.name), ...(item.stamp ? [backup(item)] : []), ...(edit ? [edit] : []),
+        const header = toolbar(element('strong', item.name), ...(item.stamp ? [backup(item)] : []), ...(edit ? [edit] : []),
                 back ? button('返回关联详情', back) : button('关闭预览', () => {
                     const toggle = this.toggle;
                     this.close();
                     toggle?.focus({ preventScroll: true });
-                })),
-            this.status, body,
-        );
+                }));
+        header.classList.add('cla-resource-detail-heading');
+        shell.append(header, this.status, body);
         this.host.replaceChildren(shell);
         shell.scrollIntoView?.({ block: 'nearest' });
         void this.request('/content', item, {}, data => {
@@ -158,13 +163,43 @@ export class ResourceDetails {
         });
     }
 
+    image(item) {
+        if (this.panel.work?.writing) return;
+        this.close();
+        const row = [...this.panel.fileRows.children].find(child => child.dataset.path === item.path);
+        const toggle = row?.querySelector('.cla-resource-picture');
+        if (!row || !toggle || !this.bindRow(row, toggle)) return;
+        toggle.setAttribute('aria-controls', 'cla-resource-inline-detail');
+        const shell = element('section', null, 'cla-resource-detail');
+        const image = element('img');
+        image.alt = item.name;
+        image.decoding = 'async';
+        image.src = resourceFileUrl('image', item);
+        const frame = element('div', null, 'cla-resource-image-preview');
+        frame.append(image);
+        image.addEventListener('error', () => frame.replaceChildren(note('图片无法读取或格式不受浏览器支持，请刷新目录后重试。')), { once: true });
+        const header = toolbar(element('strong', item.name), button('关闭预览', () => {
+            this.close();
+            toggle.focus({ preventScroll: true });
+        }));
+        header.classList.add('cla-resource-detail-heading');
+        shell.append(header, frame, note(size(item.size) + ' · ' + date(item.modified)));
+        this.host.replaceChildren(shell);
+        shell.scrollIntoView?.({ block: 'nearest' });
+    }
+
     character(target, data) {
         const { item, card } = data;
         const image = element('img', null, 'cla-resource-avatar');
         image.alt = card.name || '角色头像';
         image.loading = 'lazy';
         image.src = resourceFileUrl('avatar', item);
-        target.append(image, pairs([['角色', card.name], ['格式', card.spec], ['文件', size(item.size)], ['修改时间', date(item.modified)]]));
+        const hero = element('header', null, 'cla-resource-character-hero');
+        const info = element('div');
+        info.append(element('h3', card.name || item.name), pairs([['格式', card.spec], ['文件', size(item.size)], ['修改时间', date(item.modified)]]));
+        image.addEventListener('error', () => image.replaceWith(icon('characters')), { once: true });
+        hero.append(image, info);
+        target.append(hero);
         renderFields(target, card);
         const reopen = () => this.open(item);
         for (const reference of data.refs) {

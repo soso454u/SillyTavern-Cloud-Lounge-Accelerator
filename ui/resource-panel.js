@@ -1,5 +1,5 @@
 import styles from '../resource.css';
-import { ResourceClient, backupUrl, entryKey } from '../modules/resource-client.js';
+import { ResourceClient, backupUrl, entryKey, resourceFileUrl } from '../modules/resource-client.js';
 import { inspectResourceCaches, clearResourceCacheSelection } from '../modules/resource-cache.js';
 import { mountResourceDiagnostics } from './resource-diagnostics.js';
 import { button, check, date, element, icon, note, number, pairs, size, toolbar } from './resource-elements.js';
@@ -35,7 +35,7 @@ export class ResourcePanel {
         this.options = options;
         this.client = options.client ?? new ResourceClient(options);
         this.fileState = { root: 'user', path: '', page: 0, q: '', sort: 'name', direction: 'asc', min: '', category: '' };
-        this.selection = new Map();
+        this.selectedFile = null;
         this.anchors = new Map();
     }
 
@@ -158,7 +158,7 @@ export class ResourcePanel {
         this.opener?.focus({ preventScroll: true });
         this.opener = this.main = this.status = this.tabs = this.restore = this.fileControls = null;
         this.renderedFolder = this.pendingAnchor = null;
-        this.selection.clear();
+        this.selectedFile = null;
         this.anchors.clear();
         this.overview = this.system = this.roots = this.directoryRows = this.fileSummary = null;
     }
@@ -172,7 +172,7 @@ export class ResourcePanel {
         this.tabCleanup?.();
         this.tabCleanup = null;
         this.details = null;
-        this.fileRows = this.fileCrumbs = this.fileCount = this.fileTitle = this.fileSelected = this.fileActions = this.filePaging = this.fileControls = this.fileSummary = null;
+        this.fileRows = this.fileCrumbs = this.fileCount = this.fileTitle = this.fileActions = this.filePaging = this.fileControls = this.fileSummary = null;
         this.renderedFolder = this.pendingAnchor = null;
     }
 
@@ -453,11 +453,8 @@ export class ResourcePanel {
         this.fileCrumbs = toolbar();
         this.fileCrumbs.classList.add('cla-resource-crumbs');
         this.fileCount = element('p', '', 'cla-resource-note');
-        this.fileSelected = element('p', '', 'cla-resource-note');
         this.fileRows = element('div', null, 'cla-resource-file-list');
         this.fileActions = toolbar();
-        const actions = element('div', null, 'cla-resource-file-actions');
-        actions.append(this.fileActions, this.fileSelected);
         this.filePaging = toolbar();
         const detailHost = element('div', null, 'cla-resource-inline-detail');
         detailHost.id = 'cla-resource-inline-detail';
@@ -470,7 +467,7 @@ export class ResourcePanel {
         heading.append(this.fileTitle, this.fileCount);
         const filters = toolbar(roots, query, sort, order, minimum, category, button('刷新', reload));
         filters.classList.add('cla-resource-filters');
-        files.append(this.fileCrumbs, heading, filters, actions, this.fileRows, this.filePaging);
+        files.append(this.fileCrumbs, heading, filters, this.fileActions, this.fileRows, this.filePaging);
         workspace.append(collections, files);
         this.fileSummary = element('div', null, 'cla-resource-storage-strip');
         this.renderStorageSummary(this.fileSummary);
@@ -589,44 +586,14 @@ export class ResourcePanel {
         if (parts.length) this.fileCrumbs.append(button('上一级', () => this.showFolder(parts.slice(0, -1).join('/'))));
         this.fileTitle.textContent = CATEGORIES[result.rows.find(item => !item.directory)?.category] ?? (state.path.split('/').at(-1) || '文件目录');
         this.fileCount.textContent = `${number(result.files)} 个文件 · ${number(result.folders)} 个子目录 · 匹配 ${number(result.total)} 项${result.partial ? ' · 部分结果' : ''}`;
-        const showSelection = this.updateFileSelection.bind(this);
-        const refreshChecks = () => {
-            for (const row of this.fileRows.children) if (row.dataset.path) {
-                row.firstElementChild.checked = this.selection.has(entryKey({ root: state.root, path: row.dataset.path }));
-            }
-            showSelection();
-        };
-        const pageSelection = () => {
-            for (const item of result.rows) {
-                if (this.selectable(item) && this.selection.size < 200) this.selection.set(entryKey(item), item);
-            }
-            refreshChecks();
-        };
-        this.fileActions.replaceChildren(button('全选本页可删除文件', pageSelection),
-            button('取消选择', () => { this.selection.clear(); refreshChecks(); }),
-            button('预览删除所选', () => this.previewSelection()),
-            ...(parts.length && ['user', 'character-cache'].includes(state.root) ? [button('预览目录内缓存清理', () => {
-                const options = { mode: 'deep', root: state.root, path: state.path };
-                void this.scanCleanup(options, this.fileRows, null);
-            })] : []));
+        this.fileActions.replaceChildren(...(parts.length && ['user', 'character-cache'].includes(state.root) ? [button('预览目录内缓存清理', () => {
+            void this.scanCleanup({ mode: 'deep', root: state.root, path: state.path }, this.fileRows, null);
+        })] : []));
         const fragment = document.createDocumentFragment();
         for (const item of result.rows) {
             const row = element('article', null, 'cla-resource-file');
             row.dataset.path = item.path;
-            const selector = check('选择 ' + item.name, this.selection.has(entryKey(item)));
-            selector.disabled = !this.selectable(item);
             const protection = item.protection || (!this.relations && item.native ? '此版本的服务端未开放关联管理' : '');
-            if (selector.disabled) selector.title = protection || '此文件受保护';
-            selector.addEventListener('change', () => {
-                if (selector.checked && this.selection.size >= 200) {
-                    selector.checked = false;
-                    this.report('每次最多选择 200 个文件。');
-                    return;
-                }
-                if (selector.checked) this.selection.set(entryKey(item), item);
-                else this.selection.delete(entryKey(item));
-                showSelection();
-            });
             const data = element('div', null, 'cla-resource-file-meta');
             const feedback = note('');
             feedback.setAttribute('role', 'status');
@@ -634,9 +601,20 @@ export class ResourcePanel {
             const copy = button('复制路径', () => {
                 void copyDiagnosticText(`${this.rootName(item.root)}/${item.path}`).then(() => this.report('相对路径已复制'), error => this.report(error.message));
             });
+            copy.setAttribute('aria-label', '复制路径');
+            copy.title = '复制路径';
+            copy.classList.add('cla-resource-icon-button');
+            copy.replaceChildren(icon('copy'));
             const actions = toolbar(copy);
             const character = item.category === 'characters' && item.name.endsWith('.png');
-            let name = item.directory ? button(item.name, () => this.showFolder(item.path, item.root)) : element('strong', item.name);
+            const name = button(item.name, () => {
+                if (item.directory) return this.showFolder(item.path, item.root);
+                this.selectedFile = this.selectedFile === entryKey(item) ? null : entryKey(item);
+                this.updateFileSelection();
+            });
+            name.classList.add('cla-resource-file-name');
+            if (!item.directory) name.setAttribute('aria-pressed', String(this.selectedFile === entryKey(item)));
+            row.classList.toggle('is-selected', !item.directory && this.selectedFile === entryKey(item));
             if (this.relations && item.root === 'user' && !item.directory
                 && (character || item.category === 'worlds' && item.name.endsWith('.json')
                     || item.category === 'chats' && /\.jsonl(?:\.gz)?$/u.test(item.name))) {
@@ -646,34 +624,65 @@ export class ResourcePanel {
                 const toggle = button(character ? '展开角色' : '预览', open);
                 toggle.setAttribute('aria-expanded', 'false');
                 toggle.setAttribute('aria-controls', 'cla-resource-inline-detail');
-                if (character) {
-                    name = button(item.name, open);
-                    name.classList.add('cla-resource-file-name');
-                }
                 actions.prepend(toggle);
             }
             const edit = this.editControl(item, feedback);
-            if (edit) actions.append(edit);
-            if (this.selectable(item)) actions.append(button(character ? '删除角色卡' : '删除', () => {
-                feedback.hidden = true;
-                this.confirmFiles([item], row, null, { feedback });
-            }));
+            if (edit) {
+                edit.title = edit.textContent;
+                edit.setAttribute('aria-label', edit.textContent);
+                edit.replaceChildren(icon('edit'), document.createTextNode('编辑'));
+                actions.append(edit);
+            }
+            if (this.selectable(item)) {
+                const remove = button(character ? '删除角色卡' : '删除', () => {
+                    feedback.hidden = true;
+                    this.confirmFiles([item], row, null, { feedback });
+                });
+                remove.title = remove.textContent;
+                remove.setAttribute('aria-label', remove.textContent);
+                remove.classList.add('cla-resource-icon-button', 'cla-resource-danger');
+                remove.replaceChildren(icon('trash'));
+                actions.append(remove);
+            }
             data.append(name, element('small', `${item.directory ? '文件夹' : size(item.size)} · ${CATEGORIES[item.category]} · ${RISKS[item.risk]}`),
                 element('small', date(item.modified)));
-            if (selector.disabled && protection && !item.directory) data.append(element('small', protection, 'cla-resource-access-note'));
+            if (!this.selectable(item) && protection && !item.directory) data.append(element('small', protection, 'cla-resource-access-note'));
             data.append(feedback);
             const thumbnail = element('div', null, 'cla-resource-file-thumbnail');
             thumbnail.append(icon(item.directory ? 'folder' : item.category));
-            if (character && item.native?.kind === 'character' && typeof this.options.scriptApi?.getThumbnailUrl === 'function') {
+            const avatar = character && item.root === 'user' && this.relations;
+            const picture = !item.directory && item.root === 'user' && item.category === 'images'
+                && /\.(?:png|jpe?g|webp|gif|bmp|avif|apng)$/iu.test(item.name);
+            if (avatar || picture) {
                 const image = element('img');
                 image.alt = '';
                 image.loading = 'lazy';
                 image.decoding = 'async';
-                image.src = this.options.scriptApi.getThumbnailUrl('avatar', item.native.name);
-                image.addEventListener('error', () => image.remove(), { once: true });
+                image.src = avatar
+                    ? typeof this.options.scriptApi?.getThumbnailUrl === 'function'
+                        ? this.options.scriptApi.getThumbnailUrl('avatar', item.name) : resourceFileUrl('avatar', item)
+                    : resourceFileUrl('image', item);
+                thumbnail.classList.toggle('cla-resource-picture', picture);
+                if (picture) {
+                    const preview = () => this.details.image(item);
+                    const open = button('查看图片', preview);
+                    actions.prepend(open);
+                    thumbnail.setAttribute('role', 'button');
+                    thumbnail.setAttribute('aria-label', '查看图片 ' + item.name);
+                    thumbnail.tabIndex = 0;
+                    thumbnail.addEventListener('click', preview);
+                    thumbnail.addEventListener('keydown', event => {
+                        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); preview(); }
+                    });
+                }
+                image.addEventListener('load', () => thumbnail.classList.add('has-image'), { once: true });
+                image.addEventListener('error', () => {
+                    image.remove();
+                    thumbnail.title = '图片暂时无法读取，可刷新目录后重试';
+                }, { once: true });
                 thumbnail.append(image);
             }
-            row.append(selector, thumbnail, data, actions);
+            row.append(thumbnail, data, actions);
             fragment.append(row);
         }
         if (!result.rows.length) fragment.append(note('没有符合条件的文件或文件夹。'));
@@ -702,14 +711,13 @@ export class ResourcePanel {
     }
 
     updateFileSelection() {
-        if (!this.fileSelected) return;
-        const entries = [...this.selection.values()];
-        this.fileSelected.textContent = `已选 ${entries.length} 项 · 预计释放 ${size(entries.reduce((sum, item) => sum + (item.allocated ?? item.size), 0))}`;
-    }
-
-    previewSelection() {
-        if (!this.selection.size) { this.report('请先勾选需要删除的文件。'); return; }
-        return this.confirmFiles([...this.selection.values()], this.fileRows);
+        if (!this.fileRows) return;
+        for (const row of this.fileRows.children) {
+            if (!row.dataset.path) continue;
+            const selected = this.selectedFile === entryKey({ root: this.fileState.root, path: row.dataset.path });
+            row.classList.toggle('is-selected', selected);
+            row.querySelector('.cla-resource-file-name[aria-pressed]')?.setAttribute('aria-pressed', String(selected));
+        }
     }
 
     confirmFiles(entries, target, refresh, options) {
@@ -818,7 +826,7 @@ export class ResourcePanel {
                 this.pendingPlan = null;
                 box.remove();
                 this.overview = null;
-                if (manual || this.tab === 'files') this.selection.clear();
+                if (manual || this.tab === 'files') this.selectedFile = null;
                 if (this.tab === 'files') {
                     this.pendingAnchor = this.captureAnchor(this.main);
                     const tab = this.tabController;

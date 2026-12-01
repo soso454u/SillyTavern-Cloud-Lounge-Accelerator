@@ -44,6 +44,10 @@ export function toolbar(...controls) {
 export function note(text) { return element('p', text, 'cla-resource-note'); }
 
 const ICONS = {
+    copy: 'M9 9h12v12H9z M15 9V3H3v12h6',
+    trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
+    edit: 'M15 3l6 6 M4 14L15 3l6 6-11 11-7 1z',
+    chevron: 'M9 5l7 7-7 7',
     storage: 'M3 7l9-5 9 5-9 5z M3 12l9 5 9-5 M3 17l9 5 9-5',
     folder: 'M3 6h7l2 3h9v12H3z',
     characters: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 22v-4a8 6 0 0 1 16 0v4',

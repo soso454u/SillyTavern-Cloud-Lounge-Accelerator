@@ -230,7 +230,21 @@ export function createResourceRoutes(router, {
             const { file, stat } = await openContent(root, relative, expected);
             try {
                 const length = Number(stat.size);
-                if (image) {
+                let mime = 'image/png';
+                if (image === 'picture') {
+                    if (length > 24 * 1024 * 1024) throw new ResourceError(413, '图片超过 24 MiB 预览上限');
+                    const header = Buffer.alloc(32);
+                    const { bytesRead } = await file.read(header, 0, header.length, 0);
+                    const bytes = header.subarray(0, bytesRead);
+                    if (bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) && bytes.toString('ascii', 12, 16) === 'IHDR') {
+                        if (header.readUInt32BE(16) * header.readUInt32BE(20) > 16_777_216) throw new ResourceError(413, '图片尺寸超过预览上限');
+                    } else if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) mime = 'image/jpeg';
+                    else if (/^GIF8[79]a$/u.test(bytes.toString('ascii', 0, 6))) mime = 'image/gif';
+                    else if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') mime = 'image/webp';
+                    else if (bytes.toString('ascii', 0, 2) === 'BM') mime = 'image/bmp';
+                    else if (bytes.toString('ascii', 4, 8) === 'ftyp' && /^(?:avif|avis)$/u.test(bytes.toString('ascii', 8, 12))) mime = 'image/avif';
+                    else throw new ResourceError(422, '图片格式无法预览');
+                } else if (image) {
                     const header = Buffer.alloc(24);
                     const { bytesRead } = await file.read(header, 0, header.length, 0);
                     if (bytesRead !== 24 || header.readUInt32BE(0) !== 0x89504e47 || header.toString('ascii', 12, 16) !== 'IHDR') {
@@ -242,7 +256,7 @@ export function createResourceRoutes(router, {
                 }
                 const name = encodeURIComponent(path.posix.basename(relative)).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16));
                 response.set({
-                    'Content-Type': image ? 'image/png' : 'application/octet-stream',
+                    'Content-Type': image ? mime : 'application/octet-stream',
                     'Content-Disposition': image ? 'inline' : `attachment; filename*=UTF-8''${name}`,
                     'Content-Security-Policy': "default-src 'none'; sandbox",
                     'Content-Length': String(length),
@@ -263,6 +277,16 @@ export function createResourceRoutes(router, {
             return sendFile(root, query.path, query.stamp, signal, response, image);
         });
     }
+    route('get', '/image', async (scope, query, signal, response) => {
+        const root = getRoot(scope.roots, 'user');
+        if (typeof query.stamp !== 'string' || !query.stamp || typeof query.path !== 'string'
+            || !/\.(?:png|jpe?g|webp|gif|bmp|avif|apng)$/iu.test(query.path)) throw new ResourceError(403, '此文件不支持图片预览');
+        // Only registered image directories belonging to the authenticated user.
+        const allowed = ['backgrounds', 'avatars', 'userImages', 'thumbnailsBg', 'thumbnailsAvatar', 'thumbnailsPersona']
+            .map(key => directoryPath(root, key)).filter(Boolean);
+        if (!allowed.some(folder => query.path.startsWith(folder + '/'))) throw new ResourceError(403, '此文件不在图片目录中');
+        return sendFile(root, query.path, query.stamp, signal, response, 'picture');
+    });
     route('get', '/runtime', () => ({ boot: PROCESS_ID, startedAt: PROCESS_START, sampledAt: Date.now(), uptime: process.uptime() }));
     route('get', '/system', async scope => {
         if (!scope.admin) throw new ResourceError(403, '需要管理员权限');

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mkdtemp, mkdir, writeFile, rm, symlink, link, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { Writable } from 'node:stream';
 import { createResourceRoutes } from '../server/resource-management.js';
 import { ResourceClient, entryKey } from '../modules/resource-client.js';
 
@@ -51,15 +52,21 @@ async function fixture(t, { singleUserAdmin = false } = {}) {
     const alice = { profile: { handle: 'alice', enabled: true, admin: false }, directories };
     const admin = { ...alice, profile: { ...alice.profile, admin: true } };
     const bob = { profile: { handle: 'bob', enabled: true, admin: false }, directories: { root: other } };
-    const call = async (method, endpoint, { as = alice, input = {}, session = as?.profile.handle, trusted = true } = {}) => {
-        const response = {
-            statusCode: 200, set() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; },
-        };
+    const call = async (method, endpoint, { as = alice, input = {}, session = as?.profile.handle, trusted = true, stream = false } = {}) => {
+        const chunks = [];
+        const response = Object.assign(stream ? new Writable({write(chunk, _, done) {
+            this.headersSent = true;
+            chunks.push(Buffer.from(chunk));
+            done();
+        }}) : {}, {
+            statusCode: 200, headers: {}, set(values) { Object.assign(this.headers, values); },
+            status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; },
+        });
         await routes.get(method + '/resources' + endpoint)({
             user: as, session: { handle: session }, query: input, body: input,
             is: () => trusted, get: () => trusted ? '1' : '',
         }, response);
-        return { code: response.statusCode, ...response.body };
+        return { code: response.statusCode, ...response.body, ...(stream ? {headers:response.headers, bytes:Buffer.concat(chunks)} : {}) };
     };
     const scan = async (input, as = alice) => {
         const started = await call('post', '/scan/start', { as, input });
@@ -194,4 +201,37 @@ test('closing the client capture cancels an active server scan', async t => {
     assert.deepEqual(routes, [
         ['/scan/start', { mode: 'overview' }], ['/scan/step', { id: 'scan-id' }], ['/scan/cancel', { id: 'scan-id' }],
     ]);
+});
+
+
+test('image preview streams only current-user raster images with verified content and stamps', async t => {
+    const { call, list, put, directories, bob } = await fixture(t);
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=', 'base64');
+    await put(directories.userImages, '透明图片.png', png);
+    const item = (await list('user/images')).rows.find(row=>row.name==='透明图片.png');
+    const preview = options => call('get','/image',{input:item,stream:true,...options});
+    const result = await preview();
+    assert.equal(result.code,200);
+    assert.deepEqual(result.bytes,png);
+    assert.equal(result.headers['Content-Type'],'image/png');
+    assert.equal(result.headers['X-Content-Type-Options'],'nosniff');
+    assert.equal(result.headers['Cache-Control'],'no-store');
+    assert.equal((await preview({as:bob})).code,403);
+    assert.equal((await preview({input:{...item,stamp:''}})).code,403);
+    await put(directories.userImages,'透明图片.png','changed');
+    assert.equal((await preview()).code,409);
+    const forged = (await list('user/images')).rows.find(row=>row.name==='透明图片.png');
+    assert.equal((await preview({input:forged})).code,422);
+    await put(directories.userImages,'active.svg','<svg xmlns="http://www.w3.org/2000/svg"/>');
+    assert.equal((await preview({input:{path:'user/images/active.svg',stamp:'fake'}})).code,403);
+    await put(directories.chats,'outside.png',png);
+    const outside = (await list('chats/nested')).rows.find(row=>row.name==='outside.png');
+    assert.equal((await preview({input:outside})).code,403);
+    assert.equal((await preview({input:{path:'user/images/../../../bob/image.png',stamp:'fake'}})).code,400);
+    const oversized = Buffer.from(png);
+    oversized.writeUInt32BE(20000,16);
+    oversized.writeUInt32BE(20000,20);
+    await put(directories.userImages,'large.png',oversized);
+    const large = (await list('user/images')).rows.find(row=>row.name==='large.png');
+    assert.equal((await preview({input:large})).code,413);
 });
