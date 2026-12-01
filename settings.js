@@ -1,5 +1,4 @@
-import { CHAT_PAGE_SIZE, CLIENT_VERSION, normalizeChatPageSize } from './client-core.js';
-import { normalizeChatTags } from './utils/chat-tag-filter.js';
+import { CHAT_PAGE_SIZE, CLIENT_VERSION, normalizeChatPageSize, normalizeChatTags } from './client-core.js';
 
 export const DEFAULT_SETTINGS = Object.freeze({
     pageAcceleration: true,

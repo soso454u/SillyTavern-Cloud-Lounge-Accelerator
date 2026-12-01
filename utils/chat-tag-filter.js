@@ -1,19 +1,7 @@
-export const CHAT_TAG_INPUT_LIMIT = 400;
-const TAG_NAME = String.raw`[\p{L}_][\p{L}\p{M}\p{N}_.:-]{0,63}`;
-const INPUT = new RegExp(`^(?:</?(${TAG_NAME})\\s*/?>|(${TAG_NAME}))$`, 'u');
-const TAG = new RegExp(String.raw`<(\/?)(${TAG_NAME})(?=[\s/>])(?:[^"<>'/]|\/(?!>)|"[^"<]*"|'[^'<]*')*(\/?)>`, 'gu');
+import { CHAT_TAG_NAME, normalizeChatTags } from '../client-core.js';
+export { CHAT_TAG_INPUT_LIMIT, normalizeChatTags } from '../client-core.js';
 
-export function normalizeChatTags(value) {
-    const normalize = field => {
-        const names = new Set();
-        for (const token of (typeof field === 'string' ? field.slice(0, CHAT_TAG_INPUT_LIMIT) : '').split(/[\s,，、;；]+/u)) {
-            const match = INPUT.exec(token);
-            if (match) names.add((match[1] ?? match[2]).toLowerCase());
-        }
-        return [...names].join(' ');
-    };
-    return { includeTags: normalize(value?.includeTags), excludeTags: normalize(value?.excludeTags) };
-}
+const TAG = new RegExp(String.raw`<(\/?)(${CHAT_TAG_NAME})(?=[\s/>])(?:[^"<>'/]|\/(?!>)|"[^"<]*"|'[^'<]*')*(\/?)>`, 'gu');
 
 export function createChatTagFilter(value) {
     const { includeTags, excludeTags } = normalizeChatTags(value);

@@ -3,6 +3,23 @@ export const CHAT_PAGE_SIZE = 5;
 export const CHAT_PAGE_SIZE_MIN = 1;
 export const CHAT_PAGE_SIZE_MAX = 50;
 
+export const CHAT_TAG_INPUT_LIMIT = 400;
+export const CHAT_TAG_NAME = String.raw`[\p{L}_][\p{L}\p{M}\p{N}_.:-]{0,63}`;
+const CHAT_TAG_INPUT = new RegExp(`^(?:</?(${CHAT_TAG_NAME})\\s*/?>|(${CHAT_TAG_NAME}))$`, 'u');
+
+export function normalizeChatTags(value) {
+    const normalize = field => {
+        if (typeof field !== 'string' || !field) return '';
+        const names = new Set();
+        for (const token of field.slice(0, CHAT_TAG_INPUT_LIMIT).split(/[\s,，、;；]+/u)) {
+            const match = CHAT_TAG_INPUT.exec(token);
+            if (match) names.add((match[1] ?? match[2]).toLowerCase());
+        }
+        return [...names].join(' ');
+    };
+    return { includeTags: normalize(value?.includeTags), excludeTags: normalize(value?.excludeTags) };
+}
+
 export function clampInteger(value, fallback, minimum, maximum) {
     const parsed = Number.parseInt(value, 10);
     if (!Number.isFinite(parsed)) return fallback;
