@@ -118,10 +118,20 @@ test('startup events and reconnect never hide the loader or recover / clear a ch
         const optimizer = new StartupOptimizer({
             eventSource, eventTypes: { SETTINGS_LOADED: 'settings', APP_READY: 'ready' },
         });
+        const nativeFetch = window.fetch;
         optimizer.start({ startupFeatures });
+        assert.notEqual(window.fetch, nativeFetch);
         await eventSource.emit('settings');
         // APP_READY with a blank chat, then a role switch and reconnection.
         await eventSource.emit('ready');
+        assert.equal([...events.values()].flat().length, 0, 'startup releases all of its event subscribers');
+        assert.equal(window.fetch === nativeFetch, !startupFeatures);
+        if (startupFeatures) {
+            optimizer.recentSnapshots.set('fixture', {});
+            optimizer.start({ startupFeatures: false, observeStartup: false });
+            assert.equal(window.fetch, nativeFetch, 'disabling page acceleration removes post-startup request overhead');
+            assert.equal(optimizer.recentSnapshots.size, 0);
+        }
         await eventSource.emit('chat_changed');
         windowEvents.get('online')?.();
         assert.equal(requests, 0);

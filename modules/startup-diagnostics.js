@@ -122,6 +122,7 @@ export class StartupDiagnostics {
     constructor({
         eventSource,
         eventTypes,
+        onComplete,
         documentRef = globalThis.document,
         locationRef = globalThis.location,
         storage = globalThis.localStorage,
@@ -135,6 +136,7 @@ export class StartupDiagnostics {
     } = {}) {
         this.eventSource = eventSource;
         this.eventTypes = eventTypes;
+        this.onComplete = onComplete;
         this.document = documentRef;
         this.location = locationRef;
         this.storage = storage;
@@ -285,6 +287,7 @@ export class StartupDiagnostics {
         this.mark('STARTUP_OVERLAY_HIDDEN');
         this.overlayObserver?.disconnect?.();
         this.overlayObserver = null;
+        this.overlay = null;
     }
 
     watchLongTasks() {
@@ -456,14 +459,8 @@ export class StartupDiagnostics {
         this.report.slow = readyMs >= SLOW_STARTUP_MS;
         this.report.recordedAt = new Date(this.now()).toISOString();
         this.completed = true;
-        this.restoreEmit();
-        this.persist();
-        this.longTaskObserver?.disconnect?.();
-        this.longTaskObserver = null;
-        if (this.report.markers.STARTUP_OVERLAY_HIDDEN !== undefined) {
-            this.overlayObserver?.disconnect?.();
-            this.overlayObserver = null;
-        }
+        this.stop();
+        this.onComplete?.();
     }
 
     getReport() {
@@ -492,7 +489,7 @@ export class StartupDiagnostics {
         for (const [name, handler] of this.handlers) this.eventSource?.removeListener?.(name, handler);
         this.handlers = [];
         this.overlayObserver?.disconnect?.();
-        this.overlayObserver = null;
+        this.overlayObserver = this.overlay = null;
         this.longTaskObserver?.disconnect?.();
         this.longTaskObserver = null;
         this.persist();

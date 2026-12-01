@@ -119,7 +119,7 @@ async function startEnabledModules({ skipCache = false, forceCache = false } = {
     const generation = current.generation;
     const isCurrent = () => activated && current === runtime && generation === current.generation;
     if (settings.pageAcceleration || settings.chatOptimization) {
-        current.startupOptimizer.start({ startupFeatures: settings.pageAcceleration });
+        current.startupOptimizer.start({ startupFeatures: settings.pageAcceleration, observeStartup: !appReady });
     }
     // Keep the chat page limit before the first native chat load. All optional
     // UI / regex / cache modules are downloaded only after native APP_READY.
@@ -210,11 +210,11 @@ async function restartModules({ stopOnly = false, skipCache = false } = {}) {
 
 async function changePageAcceleration(enabled, current) {
     if (enabled) {
-        current.startupOptimizer.start({ startupFeatures: true });
+        current.startupOptimizer.start({ startupFeatures: true, observeStartup: !appReady });
         if (appReady) await current.cacheController.startAfterLogin();
         return;
     }
-    if (settings.chatOptimization) current.startupOptimizer.start({ startupFeatures: false });
+    if (settings.chatOptimization) current.startupOptimizer.start({ startupFeatures: false, observeStartup: !appReady });
     else current.startupOptimizer.stop();
     await current.cacheController.stop({ clear: true });
 }
@@ -228,7 +228,7 @@ async function changeChatOptimization(enabled, current) {
         return;
     }
     const chatStart = current.chatOptimizer.start({ legacyTruncation, chatPageSize: settings.chatPageSize });
-    current.startupOptimizer.start({ startupFeatures: settings.pageAcceleration });
+    current.startupOptimizer.start({ startupFeatures: settings.pageAcceleration, observeStartup: !appReady });
     await chatStart;
     legacyTruncation = null;
     if (!appReady) return;

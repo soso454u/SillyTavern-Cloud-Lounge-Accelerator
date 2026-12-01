@@ -113,7 +113,10 @@ export class StartupOptimizer {
         this.eventSource = eventSource;
         this.eventTypes = eventTypes;
         this.onStatus = onStatus;
-        this.diagnostics = diagnostics || new StartupDiagnostics({ eventSource, eventTypes });
+        this.diagnostics = diagnostics || new StartupDiagnostics({
+            eventSource, eventTypes,
+            onComplete: () => { if (!this.startupFeatures) this.restoreFetchCoordinator(); },
+        });
         this.nativeFetch = null;
         this.fetchWrapper = null;
         this.entries = new Map();
@@ -126,14 +129,24 @@ export class StartupOptimizer {
         this.startupFeatures = true;
     }
 
-    start({ startupFeatures = true } = {}) {
+    start({ startupFeatures = true, observeStartup = true } = {}) {
+        const wasEnabled = this.started && this.startupFeatures;
         this.startupFeatures = Boolean(startupFeatures);
-        if (this.started) return;
+        if (!this.started && observeStartup && !this.diagnostics.completed) {
+            this.diagnostics.start();
+            this.bind(this.eventTypes?.APP_READY, () => {
+                this.entries.clear();
+                this.clearHandlers();
+            });
+        }
         this.started = true;
-        this.diagnostics.start();
-        this.installFetchCoordinator();
-        this.bind(this.eventTypes.APP_READY, () => this.entries.clear());
-        if (this.startupFeatures) this.onStatus?.('页面启动优化已启用');
+        if (wasEnabled && !this.startupFeatures) this.clearRequests();
+        if (this.startupFeatures || (this.diagnostics.started && !this.diagnostics.completed)) {
+            this.installFetchCoordinator();
+        } else {
+            this.restoreFetchCoordinator();
+        }
+        if (!wasEnabled && this.startupFeatures) this.onStatus?.('页面启动优化已启用');
     }
 
     bind(name, handler) {
@@ -192,7 +205,7 @@ export class StartupOptimizer {
             const policy = classifyStartupRequest({ pathname: descriptor.url.pathname, method: descriptor.method });
             if (policy === 'invalidate') {
                 return nativeFetch(input, init, initiator).then(response => {
-                    if (response.ok && this.fetchWrapper === fetchWrapper) {
+                    if (response.ok && this.fetchWrapper === fetchWrapper && this.startupFeatures) {
                         this.entries.clear();
                         this.recentGeneration += 1;
                         this.recentSnapshots.clear();
@@ -270,23 +283,35 @@ export class StartupOptimizer {
         return snapshot ? new Response(snapshot.bytes, snapshot) : first ? response : nativeFetch(input, init);
     }
 
-    stop() {
-        if (!this.started) return;
-        this.started = false;
-        this.recentRefreshController?.abort();
-        this.recentRefreshController = null;
-        this.diagnostics.stop();
-        if (this.fetchWrapper && window.fetch === this.fetchWrapper) window.fetch = this.nativeFetch;
+    clearHandlers() {
         for (const [name, handler] of this.handlers) this.eventSource.removeListener(name, handler);
         this.handlers = [];
+    }
+
+    clearRequests() {
+        this.recentRefreshController?.abort();
+        this.recentRefreshController = null;
         for (const timer of this.timers) clearTimeout(timer);
         this.timers.clear();
         this.entries.clear();
         this.recentGeneration += 1;
         this.recentSnapshots.clear();
         this.recentPending.clear();
+    }
+
+    restoreFetchCoordinator() {
+        if (this.fetchWrapper && window.fetch === this.fetchWrapper) window.fetch = this.nativeFetch;
         this.fetchWrapper = null;
         this.nativeFetch = null;
+    }
+
+    stop() {
+        if (!this.started) return;
+        this.started = false;
+        this.diagnostics.stop();
+        this.restoreFetchCoordinator();
+        this.clearHandlers();
+        this.clearRequests();
         this.startupFeatures = true;
     }
 
