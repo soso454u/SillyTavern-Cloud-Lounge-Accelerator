@@ -255,18 +255,67 @@ export class PresetEntryGroups {
         if (!this.valid(context) || this.host.busy) return;
         if (this.host.isGenerating?.()) throw new Error('请先等待生成结束再切换整组条目');
         const ids = new Set(record.ids);
-        const order = context.order.map(item => ids.has(item.identifier) && !!item.enabled !== enabled ? { ...item, enabled } : item);
-        if (order.every((item, index) => item === context.order[index])) return;
+        const changed = context.order.filter(item => ids.has(item.identifier) && !!item.enabled !== enabled);
+        if (!changed.length) return;
+        const manager = this.host.manager, counts = manager.tokenHandler?.getCounts?.();
+        const rows = this.host.rows();
+        const snapshots = changed.map(item => {
+            const row = rows.get(item.identifier), cell = row?.querySelector('.prompt_manager_prompt_tokens');
+            return { item, previous: item.enabled, row, cell, html: cell?.innerHTML,
+                value: cell?.getAttribute('data-pm-tokens'), raw: cell?.getAttribute('data-cla-preset-raw-tokens'),
+                hadCount: counts && Object.hasOwn(counts, item.identifier), count: counts?.[item.identifier] };
+        });
+        const paint = (row, state) => {
+            if (!row?.isConnected) return;
+            row.classList.toggle(`${manager.configuration.prefix}prompt_manager_prompt_disabled`, !state);
+            const toggle = row.querySelector('.prompt-manager-toggle-action');
+            toggle?.classList.toggle('fa-toggle-on', state);
+            toggle?.classList.toggle('fa-toggle-off', !state);
+            toggle?.setAttribute('aria-pressed', String(state));
+        };
         this.host.busy = true;
+        const wasDisabled = record.more?.disabled;
+        if (record.more) record.more.disabled = true;
         try {
-            await this.host.write([{ owner: context.holder, key: 'order', next: order }]);
-            const now = this.host.context();
-            if (this.host.started && now?.holder === context.holder && now.order === order && now.prompts === context.prompts) {
-                // Match native toggles: refresh context/token composition too.
-                this.host.manager.render();
+            // Keep both the array identity and native execution order. Only
+            // changed entries and their native token cache slots are touched.
+            for (const { item, row, cell } of snapshots) {
+                item.enabled = enabled;
+                if (counts) counts[item.identifier] = null;
+                paint(row, enabled);
+                if (cell) {
+                    cell.dataset.pmTokens = '-'; cell.textContent = '-';
+                    cell.removeAttribute('data-cla-preset-raw-tokens');
+                }
             }
+            await manager.saveServiceSettings();
+        } catch (error) {
+            const current = this.valid(context);
+            const currentRows = current ? this.host.rows() : null;
+            for (const saved of snapshots) {
+                const { item, previous, row, cell } = saved;
+                // A concurrent native edit/replacement owns its newer values.
+                if (context.holder.order !== context.order || item.enabled !== enabled) continue;
+                item.enabled = previous;
+                if (counts && manager.tokenHandler?.getCounts?.() === counts && counts[item.identifier] === null) {
+                    if (saved.hadCount) counts[item.identifier] = saved.count;
+                    else delete counts[item.identifier];
+                }
+                if (current) paint(currentRows.get(item.identifier), !!previous);
+                if (currentRows?.get(item.identifier) === row && cell?.isConnected && cell.dataset.pmTokens === '-') {
+                    cell.innerHTML = saved.html;
+                    if (saved.value === null) cell.removeAttribute('data-pm-tokens'); else cell.setAttribute('data-pm-tokens', saved.value);
+                    if (saved.raw === null) cell.removeAttribute('data-cla-preset-raw-tokens');
+                    else cell.setAttribute('data-cla-preset-raw-tokens', saved.raw);
+                }
+            }
+            throw error;
         } finally {
             this.host.busy = false;
+            if (record.more) record.more.disabled = wasDisabled;
+            // A native render during the save may have decorated disabled
+            // buttons. Restore those buttons without another layout/render.
+            this.host.syncButtonState?.();
         }
     }
     openFolderMenu(record, context) {
@@ -376,7 +425,7 @@ export class PresetEntryGroups {
             // Toggle adapters change only a native row's status. Do not rebuild
             // sections/toolbar/Sortable in response to that class mutation.
             this.host.note?.(changed.size ? 'nativeStatusBatches' : 'ignoredStatusBatches');
-            for (const row of changed) this.refreshStatus(row);
+            if (changed.size) this.refreshStatuses(changed);
         });
         this.statusObserver.observe(list, { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
     }
@@ -635,11 +684,7 @@ export class PresetEntryGroups {
             }
             this.updateFolds();
         }
-        if (!this.rawOrder) {
-            if (!this.groupedDrag) this.groupedDrag = new PresetGroupedDrag(this, list);
-            else this.groupedDrag.reconcile();
-        }
-        this.protectSortable(list, this.rawOrder && filtering);
+        if (!this.host.preparingSortable) this.syncSortable();
         this.watchMultiDrag(list);
         this.renderedRows = rows; this.renderedLayout = layout; this.renderedView = view; this.searchSnapshot = content;
         this.host.rowIndex?.accept();
@@ -650,38 +695,53 @@ export class PresetEntryGroups {
         this.host.selection?.render(); this.watchStatus(list, context);
         this.configureNameFit(meta.fitNames);
     }
+    syncSortable() {
+        const list = this.list;
+        if (!list?.isConnected) return;
+        if (!this.rawOrder) {
+            if (!this.groupedDrag) this.groupedDrag = new PresetGroupedDrag(this, list);
+            else this.groupedDrag.reconcile();
+        }
+        this.protectSortable(list, this.rawOrder && !!(this.query || this.filter !== 'all'));
+    }
     configureNameFit(enabled) {
         if (!enabled) { this.nameFit?.destroy(); this.nameFit = null; return; }
         this.nameFit ??= new PresetNameFit(this.list, () => this.host.rows());
         this.nameFit.request();
     }
-    refreshStatus(row) {
+    refreshStatus(row) { this.refreshStatuses([row]); }
+    refreshStatuses(rows) {
         this.ensureMembership();
-        const ancestors = this.rowMembership.get(row) || [];
-        const enabled = !row.classList.contains('completion_prompt_manager_prompt_disabled');
-        const match = this.filter === 'enabled' ? enabled : !enabled;
-        // A text search is already represented by the current row display.
-        // Re-evaluate it using just this prompt and its folder path.
-        const prompt = this.host.manager.getPromptById(row.dataset.pmIdentifier);
         const query = this.query.trim().toLocaleLowerCase();
-        const matchesText = !query || [prompt?.name, prompt?.content, ...ancestors.map(id => this.folderNodes.get(id)?.folder.name)]
-            .some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query));
-        const hidden = !match || !matchesText;
-        const wasVisible = !this.rowStyles.has(row);
-        this.setRowFiltered(row, hidden);
-        const standalone = this.unassignedNodes.get(row.dataset.claPresetStandaloneRow);
-        if (standalone) {
-            standalone.matches += Number(!hidden) - Number(wasVisible);
-            standalone.element.hidden = !standalone.matches;
+        const prompts = query ? new Map(this.host.context()?.prompts.map(prompt => [prompt.identifier, prompt])) : null;
+        const fitting = [];
+        for (const row of rows) {
+            const ancestors = this.rowMembership.get(row) || [];
+            const enabled = !row.classList.contains('completion_prompt_manager_prompt_disabled');
+            const match = this.filter === 'enabled' ? enabled : !enabled;
+            // A text search is already represented by the current row display.
+            // Re-evaluate it using just this prompt and its folder path.
+            const prompt = prompts?.get(row.dataset.pmIdentifier);
+            const matchesText = !query || [prompt?.name, prompt?.content, ...ancestors.map(id => this.folderNodes.get(id)?.folder.name)]
+                .some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query));
+            const hidden = !match || !matchesText;
+            const wasVisible = !this.rowStyles.has(row);
+            this.setRowFiltered(row, hidden);
+            const standalone = this.unassignedNodes.get(row.dataset.claPresetStandaloneRow);
+            if (standalone) {
+                standalone.matches += Number(!hidden) - Number(wasVisible);
+                standalone.element.hidden = !standalone.matches;
+            }
+            for (const id of ancestors) {
+                const record = this.folderNodes.get(id);
+                record.matches += Number(!hidden) - Number(wasVisible);
+                if (row.dataset.claPresetAttached === id) record.attachedMatches += Number(!hidden) - Number(wasVisible);
+                record.filtered = record.matches === 0;
+            }
+            fitting.push(row);
         }
-        for (const id of ancestors) {
-            const record = this.folderNodes.get(id);
-            record.matches += Number(!hidden) - Number(wasVisible);
-            if (row.dataset.claPresetAttached === id) record.attachedMatches += Number(!hidden) - Number(wasVisible);
-            record.filtered = record.matches === 0;
-        }
-        this.updateFolds([]);
-        this.nameFit?.request([row]);
+        if (fitting.length) this.updateFolds([]);
+        this.nameFit?.request(fitting);
     }
     updateFolds(changedIds) {
         const ancestorFolded = ids => ids.some(id => this.folderNodes.get(id)?.folded);

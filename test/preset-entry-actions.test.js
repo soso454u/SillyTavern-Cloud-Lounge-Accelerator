@@ -170,6 +170,7 @@ test('native Sortable setup is followed by grouped capture reconciliation, with 
     const native = f.manager.makeDraggable = () => { configured = true; return 'native result'; };
     await f.adapter.start();
     f.adapter.decorate = () => decorated++;
+    f.adapter.groups.list = { isConnected: true };
     f.adapter.groups.groupedDrag = { reconcile() { assert.equal(configured, true); reconciled++; }, destroy() {} };
     assert.equal(f.manager.makeDraggable(), 'native result');
     assert.equal(reconciled, 1);
@@ -223,7 +224,8 @@ test('whole-folder enable/disable saves once, preserves outside rows and rolls b
     f.adapter.groups.getPresetName = () => 'A';
     const before = f.adapter.context().order;
     await f.adapter.groups.setFolderEnabled(f.adapter.groups.context(), record, false);
-    assert.equal(f.manager.saves, 1); assert.equal(renders, 1);
+    assert.equal(f.manager.saves, 1); assert.equal(renders, 0);
+    assert.equal(f.adapter.context().order, before, 'state-only changes keep native order/context identity');
     assert.equal(f.adapter.context().order[0], before[0]);
     assert.deepEqual(f.adapter.context().order.map(item => item.enabled), [true, false, false]);
     assert.equal(f.settings.prompt_order[1].order[0].enabled, false);
@@ -233,6 +235,66 @@ test('whole-folder enable/disable saves once, preserves outside rows and rolls b
     f.manager.saveServiceSettings = async () => { throw new Error('offline'); };
     await assert.rejects(f.adapter.groups.setFolderEnabled(f.adapter.groups.context(), record, true), /offline/);
     assert.equal(f.adapter.context().order, saved); assert.equal(f.adapter.busy, false);
-    assert.equal(renders, 1);
+    assert.equal(renders, 0);
     f.adapter.stop();
+});
+
+function stateRow(id, enabled = true) {
+    const classes = new Set(enabled ? ['fa-toggle-on'] : ['completion_prompt_manager_prompt_disabled', 'fa-toggle-off']);
+    const attrs = new Map([['data-pm-tokens', '42'], ['data-cla-preset-raw-tokens', '40']]);
+    const classList = { contains: key => classes.has(key), toggle(key, on) { if (on) classes.add(key); else classes.delete(key); } };
+    const cell = { isConnected: true, innerHTML: '42', dataset: { pmTokens: '42' },
+        getAttribute: key => attrs.get(key) ?? null, setAttribute(key, value) { attrs.set(key, value); if (key === 'data-pm-tokens') this.dataset.pmTokens = value; },
+        removeAttribute(key) { attrs.delete(key); } };
+    const toggle = { classList, setAttribute(key, value) { attrs.set(key, value); } };
+    return { isConnected: true, dataset: { pmIdentifier: id }, classList, cell, attrs, toggle,
+        querySelector: key => key === '.prompt_manager_prompt_tokens' ? cell : toggle };
+}
+
+test('folder state updates only changed native rows/icons/cache slots and restores them on save failure', async () => {
+    const f = fixture(); await f.adapter.start(); f.adapter.groups.getPresetName = () => 'A';
+    const rows = new Map(['main', 'custom', 'marker'].map(id => [id, stateRow(id)]));
+    f.adapter.rows = () => rows;
+    const counts = { main: 9, custom: 42, marker: 8 }; f.manager.tokenHandler = { getCounts: () => counts };
+    const record = { ids: ['custom', 'marker'], more: { disabled: false } }, waiting = gate();
+    f.manager.saveServiceSettings = () => { f.manager.saves++; return waiting.promise; };
+    const attrs = new Map([['aria-disabled','true']]);
+    const busyButton = { isConnected: true, disabled: true, tabIndex: -1, getAttribute: key => attrs.get(key), setAttribute: (key,value) => attrs.set(key,value) };
+    f.adapter.nodes.add(busyButton); f.adapter.decoratedBusy = true;
+    const order = f.adapter.context().order;
+    const saving = f.adapter.groups.setFolderEnabled(f.adapter.groups.context(), record, false);
+    await f.adapter.groups.setFolderEnabled(f.adapter.groups.context(), record, false);
+    assert.equal(f.manager.saves, 1); assert.equal(record.more.disabled, true);
+    assert.equal(rows.get('custom').classList.contains('completion_prompt_manager_prompt_disabled'), true);
+    assert.equal(rows.get('custom').toggle.classList.contains('fa-toggle-off'), true);
+    assert.equal(rows.get('custom').attrs.get('aria-pressed'), 'false');
+    assert.deepEqual(counts, { main: 9, custom: null, marker: null });
+    assert.equal(rows.get('main').cell.dataset.pmTokens, '42');
+    waiting.reject(new Error('offline')); await assert.rejects(saving, /offline/);
+    assert.equal(f.adapter.context().order, order);
+    assert.deepEqual(order.map(item => item.enabled), [true, true, true]);
+    assert.deepEqual(counts, { main: 9, custom: 42, marker: 8 });
+    assert.equal(rows.get('custom').classList.contains('completion_prompt_manager_prompt_disabled'), false);
+    assert.equal(rows.get('custom').toggle.classList.contains('fa-toggle-on'), true);
+    assert.equal(rows.get('custom').cell.innerHTML, '42');
+    assert.equal(rows.get('custom').attrs.get('data-cla-preset-raw-tokens'), '40');
+    assert.equal(record.more.disabled, false); assert.equal(f.adapter.busy, false);
+    assert.equal(busyButton.disabled, false); assert.equal(busyButton.tabIndex, 0); assert.equal(attrs.get('aria-disabled'), 'false');
+    f.adapter.isGenerating = () => true;
+    await assert.rejects(f.adapter.groups.setFolderEnabled(f.adapter.groups.context(), record, false), /生成/);
+    assert.equal(f.manager.saves, 1);
+    f.adapter.stop();
+});
+
+test('native list refreshes coalesce decoration in one frame and cancel it on pause/stop', async () => {
+    const f = fixture(), frames = new Map(); let serial = 0, calls = 0;
+    f.adapter.document.defaultView = { addEventListener() {}, removeEventListener() {}, requestAnimationFrame(fn) { frames.set(++serial, fn); return serial; }, cancelAnimationFrame(id) { frames.delete(id); } };
+    await f.adapter.start(); f.adapter.decorate = () => { calls++; f.adapter.needsDecoration = false; };
+    await f.manager.renderPromptManagerListItems(); await f.manager.renderPromptManagerListItems();
+    assert.equal(frames.size, 1); assert.equal(calls, 0);
+    const frame = [...frames.values()][0]; frames.clear(); frame(); assert.equal(calls, 1);
+    await f.manager.renderPromptManagerListItems(); f.adapter.suspend(); assert.equal(frames.size, 0);
+    f.adapter.groups.restoreView = () => true;
+    f.adapter.resume(); assert.equal(calls, 2, 'paused pending decoration must update reused same-list view');
+    await f.manager.renderPromptManagerListItems(); f.adapter.stop(); assert.equal(frames.size, 0);
 });

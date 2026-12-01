@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PresetLayoutCache } from '../modules/preset-folder-model.js';
+import { PresetNameFit } from '../modules/preset-name-fit.js';
 import { PresetRowIndex } from '../modules/preset-row-index.js';
 import { hookPresetMethod } from '../modules/preset-method-hooks.js';
 import { withPresetHandleBatch } from '../modules/preset-sortable-setup.js';
@@ -79,4 +80,73 @@ test('batched handle setup uses native class helpers once and always restores th
     assert.equal(adds,1);assert.equal(removes,1);assert.equal(prototype._setHandleClassName,native);
     assert.throws(()=>withPresetHandleBatch(list,()=>{throw Error('init failed')},jquery));assert.equal(prototype._setHandleClassName,native);
     assert.equal(withPresetHandleBatch(list,()=>42,null),42,'unknown native implementations stay untouched');
+});
+
+
+test('name fitting measures intersecting names only, skips unchanged geometry and releases observers/frames', () => {
+    const frames = new Map(), observers = []; let serial = 0, reads = 0, styleReads = 0;
+    class Observer {
+        constructor(callback) { this.callback = callback; this.targets = new Set(); observers.push(this); }
+        observe(node) { this.targets.add(node); }
+        disconnect() { this.targets.clear(); }
+    }
+    const win = { IntersectionObserver: Observer, ResizeObserver: Observer,
+        requestAnimationFrame(fn) { frames.set(++serial, fn); return serial; }, cancelAnimationFrame(id) { frames.delete(id); },
+        getComputedStyle() { styleReads++; return { fontSize: '16px' }; } };
+    const fonts = { addEventListener() {}, removeEventListener() {} }, list = { ownerDocument: { defaultView: win, fonts }, contains: () => true };
+    const makeRow = () => {
+        const props = new Map();
+        const text = { isConnected: true, textContent: 'long name', hasAttribute: () => false, removeAttribute() {},
+            style: { get length() { return props.size; }, getPropertyValue: key => props.get(key) || '', getPropertyPriority: key => props.has(key) ? 'important' : '', setProperty: (key,value) => props.set(key,value), removeProperty: key => props.delete(key) },
+            get clientWidth() { reads++; return 100; }, get scrollWidth() { reads++; return props.size ? 99 : 200; } };
+        return { isConnected: true, style: {}, hasAttribute: () => false, classList: { contains: () => false }, querySelector: () => text, text };
+    };
+    const rows = new Map(Array.from({ length: 1200 }, (_, i) => [String(i), makeRow()]));
+    const fitting = new PresetNameFit(list, () => rows);
+    const flush = () => { const pending = [...frames.values()]; frames.clear(); for (const fn of pending) fn(); };
+    fitting.request(); assert.equal(frames.size, 0); assert.equal(reads, 0);
+    const row = rows.get('10');
+    observers[0].callback([{ target: row, isIntersecting: true }]); flush();
+    assert.equal(styleReads, 1); assert.equal(reads, 3); assert.equal(fitting.saved.size, 1);
+    fitting.request(); flush(); assert.equal(reads, 3, 'unchanged row needs no geometry reads');
+    observers[1].callback([{ contentRect: { width: 350 } }]); flush(); assert.equal(styleReads, 2);
+    fitting.request([row]); fitting.destroy();
+    assert.equal(frames.size, 0); assert.equal(observers.every(o => o.targets.size === 0), true);
+    assert.equal(row.text.style.length, 0); assert.equal(fitting.rows, null); assert.equal(fitting.saved.size, 0);
+});
+
+
+test('same-list handle replacement rebinds surviving native cleanup listeners without an old batch closure', () => {
+    const list = {}, stale = {}, live = { parentElement: list }, calls = [];
+    list.contains = node => node === live;
+    const collection = nodes => ({ length: nodes.length, get: () => nodes,
+        filter(fn) { return collection(nodes.filter((node,i) => fn.call(node,i,node))); } });
+    const old = collection([stale, live]);
+    const prototype = { version: '1.13.2', _setHandleClassName() {}, _addClass() {}, _removeClass() {} };
+    const jquery = collection; jquery.ui = { sortable: { prototype } };
+    const instance = { element: { 0: list, find: () => collection([]) }, options: { handle: null },
+        classesElementLookup: { 'ui-sortable-handle': old }, items: [],
+        _removeClass(nodes) { calls.push(['removeClass', nodes.get()]); }, _off(nodes, type) { calls.push(['off', nodes.get(), type]); },
+        _on(nodes, handlers) { calls.push(['on', nodes.get(), handlers.remove]); }, _addClass() {} };
+    withPresetHandleBatch(list, () => prototype._setHandleClassName.call(instance), jquery);
+    assert.deepEqual(calls.slice(0,4), [['removeClass',[stale]],['off',[stale],undefined],['off',[live],'remove'],['on',[live],'_untrackClassesElement']]);
+});
+
+
+test('native positions are deferred only during safe setup and restored before native dragging', () => {
+    const list = {}, foreign = {}; let measurements = 0;
+    const native = function () { measurements++; return this; };
+    const prototype = { version: '1.13.2', _setHandleClassName() {}, _addClass() {}, _removeClass() {}, _mouseStart() {}, refreshPositions: native };
+    const jquery = { ui: { sortable: { prototype } } };
+    const instance = { element: { 0: list }, options: {}, dragging: false };
+    withPresetHandleBatch(list, () => {
+        assert.equal(prototype.refreshPositions.call(instance), instance); assert.equal(measurements, 0);
+        prototype.refreshPositions.call({ element: { 0: foreign }, options: {} });
+        instance.dragging = true; prototype.refreshPositions.call(instance); instance.dragging = false;
+        instance.options.connectWith = '.other'; prototype.refreshPositions.call(instance); delete instance.options.connectWith;
+    }, jquery, { deferPositions: true });
+    assert.equal(measurements, 3); assert.equal(prototype.refreshPositions, native);
+    prototype.refreshPositions.call(instance); assert.equal(measurements, 4, 'drag start uses normal native measurements');
+    assert.throws(() => withPresetHandleBatch(list, () => { throw Error('setup'); }, jquery, { deferPositions: true }));
+    assert.equal(prototype.refreshPositions, native);
 });

@@ -70,10 +70,10 @@ export class PresetEntryActions {
             const adapter = this;
             this.releaseRender = hookPresetMethod(manager, 'renderPromptManagerListItems', async (original, args) => {
                 const result = await original(...args);
-                if (adapter.started && adapter.active && adapter.generation === generation) {
-                    adapter.note('nativeListRenders');
+                if (adapter.started && adapter.generation === generation) {
+                    adapter.needsDecoration = true;
                     adapter.rowIndex.clear();
-                    adapter.decorate();
+                    if (adapter.active) { adapter.note('nativeListRenders'); adapter.requestDecoration(); }
                 }
                 return result;
             });
@@ -82,12 +82,14 @@ export class PresetEntryActions {
             const makeDraggable = manager.makeDraggable;
             if (typeof makeDraggable === 'function') {
                 this.releaseDraggable = hookPresetMethod(manager, 'makeDraggable', (original, args) => {
-                    const result = withPresetHandleBatch(manager.listElement, () => original(...args));
-                    if (adapter.started && adapter.active && adapter.generation === generation) {
-                        adapter.groups.groupedDrag?.reconcile();
-                        if (adapter.groups.rawOrder) adapter.groups.protectSortable(manager.listElement,
-                            Boolean(adapter.groups.query || adapter.groups.filter !== 'all'));
+                    // Apply folding/display before Sortable measures positions,
+                    // then register grouped handles once on its final instance.
+                    if (adapter.started && adapter.active && adapter.decorationFrame != null) {
+                        adapter.preparingSortable = true;
+                        try { adapter.decorate(); } finally { adapter.preparingSortable = false; }
                     }
+                    const result = withPresetHandleBatch(manager.listElement, () => original(...args), undefined, { deferPositions: true });
+                    if (adapter.started && adapter.active && adapter.generation === generation) adapter.groups.syncSortable();
                     return result;
                 });
             }
@@ -137,8 +139,39 @@ export class PresetEntryActions {
 
     rows() { return this.rowIndex.get(this.manager?.listElement); }
 
+    // Native list refreshes can arrive in a burst. Decorate the final DOM once,
+    // before its next paint/setup, without intercepting native action handlers.
+    requestDecoration() {
+        if (this.decorationFrame != null) return;
+        const win = this.document.defaultView;
+        if (!win?.requestAnimationFrame) { this.decorate(); return; }
+        this.decorationFrame = win.requestAnimationFrame(() => {
+            this.decorationFrame = null;
+            this.decorate();
+        });
+    }
+
+    cancelDecoration() {
+        if (this.decorationFrame != null) this.document.defaultView?.cancelAnimationFrame(this.decorationFrame);
+        this.decorationFrame = null;
+    }
+
+    syncButtonState() {
+        if (!this.active || this.decoratedBusy === this.busy) return;
+        const disabled = !this.context() || this.busy;
+        for (const button of this.nodes) {
+            if (!button.isConnected) continue;
+            if (button.disabled !== disabled) button.disabled = disabled;
+            if (button.getAttribute('aria-disabled') !== String(disabled)) button.setAttribute('aria-disabled', String(disabled));
+            if (button.tabIndex !== (disabled ? -1 : 0)) button.tabIndex = disabled ? -1 : 0;
+        }
+        this.decoratedBusy = this.busy;
+    }
+
     decorate() {
         if (!this.started || !this.active || presetPanelHidden(this.manager, this.document)) return;
+        this.cancelDecoration();
+        this.needsDecoration = false;
         this.note('decorate');
         this.closeMenu();
         for (const node of this.nodes) if (!node.isConnected) { node.claContext = null; this.nodes.delete(node); }
@@ -151,6 +184,7 @@ export class PresetEntryActions {
         if (this.selection.mode && !this.selection.current()) this.selection.exit();
         this.groups.render();
         const context = this.context();
+        if (this.pending && !this.current(this.pending.context)) this.discardDraft();
         const rows = this.rows();
         this.rowIndex.accept();
         this.selection.attach(list);
@@ -413,7 +447,8 @@ export class PresetEntryActions {
         this.selection.start();
         this.document.addEventListener('click', this.onClick, true);
         this.document.addEventListener('keydown', this.onKey, true);
-        if (!dirty && this.groups.restoreView()) {
+        const restored = !dirty && this.groups.restoreView();
+        if (restored && !this.needsDecoration) {
             this.selection.attach(this.manager.listElement);
             if (this.decoratedBusy !== this.busy) {
                 const disabled = !this.context() || this.busy;
@@ -435,6 +470,7 @@ export class PresetEntryActions {
     }
 
     suspend() {
+        this.cancelDecoration();
         if (!this.active) return;
         this.active = false; this.note('stops');
         this.closeMenu(); this.discardDraft();
@@ -467,10 +503,10 @@ export class PresetEntryActions {
         for (const node of [g.list, g.root, g.search, g.feedback, g.statusFilter, g.automaticSubgroups, g.groupViewButton, g.rawViewButton,
             s.list, s.eventList, this.menu, this.menuButton]) if (node) refs.add(node);
         return { debug: true, started: this.started, active: !!this.active, ...this.debug,
-            activeObservers: Number(!!g.statusObserver) + Number(!!g.groupedDrag?.drawerObserver),
+            activeObservers: Number(!!g.statusObserver) + Number(!!g.groupedDrag?.drawerObserver) + Number(!!g.nameFit?.observer) + Number(!!g.nameFit?.visibility),
             visibilityObservers: Number(!!this.panelAdapter?.observer),
             pendingTimers: [g.multiDragTimer, g.foldMotion?.timer, g.groupedDrag?.hold?.timer, s.timer].filter(id => id != null).length,
-            pendingFrames: Number(hasPresetAnchor(this.document)),
+            pendingFrames: Number(hasPresetAnchor(this.document)) + Number(this.decorationFrame != null) + Number(this.groups.nameFit?.frame != null),
             pendingReplay: !!this.panelAdapter?.queued,
             domReferences: refs.size, folders: g.folderNodes.size, rows: g.rowMembership.size,
             actionNodes: this.nodes.size, rowIndex: this.rowIndex.rows?.size || 0,
@@ -484,6 +520,7 @@ export class PresetEntryActions {
         ++this.generation;
         this.starting = null;
         this.started = false;
+        this.needsDecoration = false;
         this.closeMenu();
         this.document?.removeEventListener('click', this.onClick, true);
         this.document?.removeEventListener('keydown', this.onKey, true);

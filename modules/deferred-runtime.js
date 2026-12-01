@@ -53,7 +53,10 @@ export function createDeferredRuntime({
     });
     const miniFeatures = new MiniFeatures({ regexUiAdapter, factories: {
         presetEntryActions: () => new PresetEntryActions({ isGenerating, extensionSettings, saveSettings: () => scriptApi.saveSettingsDebounced() }),
-        presetTokenPreview: () => new PresetTokenPreview({ sentOptions: { eventSource, eventTypes, getCurrentChatId, getRequestHeaders } }),
+        presetTokenPreview: () => new PresetTokenPreview({ getRows: () => {
+            const actions = miniFeatures.modules.presetEntryActions;
+            return actions?.active ? actions.rows() : null;
+        }, sentOptions: { eventSource, eventTypes, getCurrentChatId, getRequestHeaders } }),
         chatHistoryBatch: () => new ChatHistoryBatchActions({ scriptApi }),
         secretKeyBatch: () => new SecretKeyBatchActions(),
         transferTools: () => new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() }),

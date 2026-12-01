@@ -1,0 +1,3303 @@
+{
+  "sourceRoot": "/private/tmp/cla-preset-238-baseline",
+  "nativeRoot": "/private/tmp/cla-preset-native-119",
+  "environment": "Headless Chromium, touch viewport 390x900, CPU throttle 4x; synthetic preset, native list/Sortable/Touch Punch; server/tokenizer/template shell stubbed",
+  "runs": [
+    {
+      "count": 600,
+      "stages": [
+        {
+          "name": "open",
+          "ms": 258.0999999642372,
+          "decorationCalls": 2,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0.3999999761581421,
+              "items": 673
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 2,
+              "ms": 28.899999976158142,
+              "items": 601
+            },
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 25.600000023841858,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 3,
+              "ms": 0.19999998807907104,
+              "items": 72
+            },
+            "findPresetSections": {
+              "calls": 1,
+              "ms": 7,
+              "items": 600
+            },
+            "folderLayout": {
+              "calls": 1,
+              "ms": 8.799999952316284,
+              "items": 600
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 1.4000000357627869,
+              "items": 673
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.699999988079071,
+              "items": 0
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 23.80000001192093,
+              "items": 601
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1,
+              "items": 673
+            }
+          },
+          "mutations": 10510,
+          "scans": 1245,
+          "rects": 2,
+          "computedStyles": 2412,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 119.19999998807907,
+              "ms": 195,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 119.19999998807907,
+              "ms": 197.30000001192093,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 1,
+          "LayoutDurationMs": 15.085,
+          "RecalcStyleDurationMs": 55.037,
+          "ScriptDurationMs": 0.5309999999999968
+        },
+        {
+          "name": "unchanged-decorate-5",
+          "ms": 66.69999998807907,
+          "decorationCalls": 5,
+          "methods": {
+            "PresetEntryGroups.render": {
+              "calls": 5,
+              "ms": 2.899999976158142,
+              "items": 3365
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 5,
+              "ms": 4.199999988079071,
+              "items": 3365
+            }
+          },
+          "mutations": 0,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 4,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0
+        },
+        {
+          "name": "native-refresh",
+          "ms": 200.10000002384186,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 18.400000035762787,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.8999999761581421,
+              "items": 673
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.10000002384185791,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 673
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 15.5,
+              "items": 601
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 19.399999976158142,
+              "items": 601
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.199999988079071,
+              "items": 673
+            }
+          },
+          "mutations": 10328,
+          "scans": 1315,
+          "rects": 2,
+          "computedStyles": 2406,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 453.5999999642372,
+              "ms": 137,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 453.5999999642372,
+              "ms": 138.5,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 3.134999999999999,
+          "RecalcStyleDurationMs": 42.12400000000001,
+          "ScriptDurationMs": 1.1940000000000006
+        },
+        {
+          "name": "expand",
+          "ms": 152.5,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 2,
+              "items": 673
+            }
+          },
+          "mutations": 780,
+          "scans": 0,
+          "rects": 8,
+          "computedStyles": 7,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 658,
+              "ms": 89,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 658,
+              "ms": 111.19999998807907,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 61.346,
+          "RecalcStyleDurationMs": 24.597999999999995,
+          "ScriptDurationMs": 0.5350000000000008
+        },
+        {
+          "name": "scroll",
+          "ms": 372.7000000476837,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 0,
+          "scans": 1,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 4.744999999999999
+        },
+        {
+          "name": "fast-scroll",
+          "ms": 434.2999999523163,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 0,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0
+        },
+        {
+          "name": "fold-unfold",
+          "ms": 68.19999998807907,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 2,
+              "ms": 0.10000002384185791,
+              "items": 1346
+            }
+          },
+          "mutations": 20,
+          "scans": 0,
+          "rects": 8,
+          "computedStyles": 10,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 2.9880000000000044,
+          "RecalcStyleDurationMs": 1.1869999999999936,
+          "ScriptDurationMs": 0.015000000000001124
+        },
+        {
+          "name": "group-disable",
+          "ms": 296.5,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 20.900000035762787,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.2999999523162842,
+              "items": 673
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.10000002384185791,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 673
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 12.5,
+              "items": 601
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 16.099999964237213,
+              "items": 601
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.600000023841858,
+              "items": 673
+            }
+          },
+          "mutations": 3104,
+          "scans": 1315,
+          "rects": 554,
+          "computedStyles": 2406,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 1712.0999999642372,
+              "ms": 185,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 1712.0999999642372,
+              "ms": 200.80000001192093,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 50.772999999999996,
+          "RecalcStyleDurationMs": 46.51700000000002,
+          "ScriptDurationMs": 1.598000000000002
+        },
+        {
+          "name": "group-enable",
+          "ms": 271,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 20.200000047683716,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.10000002384185791,
+              "items": 673
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 673
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 11,
+              "items": 601
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 14.699999988079071,
+              "items": 601
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.4000000357627869,
+              "items": 673
+            }
+          },
+          "mutations": 3104,
+          "scans": 1315,
+          "rects": 554,
+          "computedStyles": 2406,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 2011.5,
+              "ms": 141,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 2011.5,
+              "ms": 163.69999998807907,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 36.994,
+          "RecalcStyleDurationMs": 31.835999999999977,
+          "ScriptDurationMs": 1.5189999999999995
+        },
+        {
+          "name": "filter-group-disable",
+          "ms": 861,
+          "decorationCalls": 1,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 2,
+              "ms": 0.699999988079071,
+              "items": 1346
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 3,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0,
+              "items": 1346
+            },
+            "PresetEntryGroups.render": {
+              "calls": 2,
+              "ms": 24.30000001192093,
+              "items": 1274
+            },
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 20.19999998807907,
+              "items": 0
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 20.80000001192093,
+              "items": 601
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.2999999523162842,
+              "items": 673
+            }
+          },
+          "mutations": 8407,
+          "scans": 1352,
+          "rects": 602,
+          "computedStyles": 2406,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 2318.199999988079,
+              "ms": 722,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 2318.199999988079,
+              "ms": 742,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 463.504,
+          "RecalcStyleDurationMs": 170.60400000000004,
+          "ScriptDurationMs": 1.445999999999996
+        },
+        {
+          "name": "filter-group-enable",
+          "ms": 856.1999999880791,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 21.600000023841858,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.5999999642372131,
+              "items": 673
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 673
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 13.699999988079071,
+              "items": 601
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 18,
+              "items": 601
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 2,
+              "items": 673
+            }
+          },
+          "mutations": 7330,
+          "scans": 1315,
+          "rects": 602,
+          "computedStyles": 2406,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 3163.699999988079,
+              "ms": 738,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 3163.699999988079,
+              "ms": 755.8999999761581,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 454.685,
+          "RecalcStyleDurationMs": 151.70099999999996,
+          "ScriptDurationMs": 2.216000000000003
+        },
+        {
+          "name": "native-detach",
+          "ms": 247.0999999642372,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 18.099999964237213,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 3,
+              "ms": 0,
+              "items": 72
+            },
+            "findPresetSections": {
+              "calls": 1,
+              "ms": 2.199999988079071,
+              "items": 599
+            },
+            "folderLayout": {
+              "calls": 1,
+              "ms": 2.399999976158142,
+              "items": 599
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.7000000476837158,
+              "items": 672
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 672
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 12.800000011920929,
+              "items": 600
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 16.19999998807907,
+              "items": 600
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.399999976158142,
+              "items": 672
+            }
+          },
+          "mutations": 3100,
+          "scans": 1314,
+          "rects": 553,
+          "computedStyles": 2402,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 4074.800000011921,
+              "ms": 140,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 4074.800000011921,
+              "ms": 154.0999999642372,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3126,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8316,
+            "folders": 36,
+            "actionNodes": 599,
+            "rows": 599
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 33.69,
+          "RecalcStyleDurationMs": 30.136000000000053,
+          "ScriptDurationMs": 3.0939999999999994
+        },
+        {
+          "name": "native-append",
+          "ms": 256.5,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 19.600000023841858,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 3,
+              "ms": 0,
+              "items": 72
+            },
+            "findPresetSections": {
+              "calls": 1,
+              "ms": 2,
+              "items": 600
+            },
+            "folderLayout": {
+              "calls": 1,
+              "ms": 3.300000011920929,
+              "items": 600
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.3999999761581421,
+              "items": 674
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.7999999523162842,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 674
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 14.5,
+              "items": 601
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 17.700000047683716,
+              "items": 601
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 0.10000002384185791,
+              "items": 674
+            }
+          },
+          "mutations": 3106,
+          "scans": 1316,
+          "rects": 554,
+          "computedStyles": 2406,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 4330.899999976158,
+              "ms": 147,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 4330.899999976158,
+              "ms": 161.80000001192093,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8330,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 35.951999999999984,
+          "RecalcStyleDurationMs": 33.341999999999985,
+          "ScriptDurationMs": 0.3090000000000037
+        },
+        {
+          "name": "native-list-burst",
+          "ms": 191.39999997615814,
+          "decorationCalls": 2,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 2,
+              "ms": 50.500000059604645,
+              "items": 1348
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 2,
+              "ms": 0.40000003576278687,
+              "items": 1348
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 3,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0,
+              "items": 1348
+            },
+            "PresetEntryGroups.render": {
+              "calls": 2,
+              "ms": 6.100000023841858,
+              "items": 1202
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 2,
+              "ms": 13,
+              "items": 1202
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 2.200000047683716,
+              "items": 674
+            }
+          },
+          "mutations": 4485,
+          "scans": 2481,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 4597.300000011921,
+              "ms": 87,
+              "forced": 0
+            }
+          ],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3167,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8330,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 1,
+          "LayoutDurationMs": 41.02399999999995,
+          "RecalcStyleDurationMs": 27.845999999999925,
+          "ScriptDurationMs": 8.430999999999994
+        },
+        {
+          "name": "name-fit-resize",
+          "ms": 359.30000001192093,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.09999996423721313,
+              "items": 674
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 1,
+              "ms": 0.10000002384185791,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 674
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 6,
+              "items": 674
+            },
+            "PresetNameFit.fit": {
+              "calls": 5,
+              "ms": 37.999999940395355,
+              "items": 0
+            }
+          },
+          "mutations": 1,
+          "scans": 3037,
+          "rects": 0,
+          "computedStyles": 3000,
+          "widthReads": 6000,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3167,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8330,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 36.16600000000014,
+          "RecalcStyleDurationMs": 0.2630000000000132,
+          "ScriptDurationMs": 39.964
+        },
+        {
+          "name": "name-fit-scroll",
+          "ms": 187.69999998807907,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 0,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3167,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8330,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0
+        },
+        {
+          "name": "name-fit-idle",
+          "ms": 265.39999997615814,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 0,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3167,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8330,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0
+        },
+        {
+          "name": "name-fit-replace",
+          "ms": 158.19999998807907,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 33.69999998807907,
+              "items": 674
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.8999999761581421,
+              "items": 674
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 674
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 3.600000023841858,
+              "items": 601
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 6.899999976158142,
+              "items": 601
+            },
+            "PresetNameFit.fit": {
+              "calls": 1,
+              "ms": 65.29999995231628,
+              "items": 0
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.199999988079071,
+              "items": 674
+            }
+          },
+          "mutations": 2597,
+          "scans": 1842,
+          "rects": 0,
+          "computedStyles": 600,
+          "widthReads": 1200,
+          "longTasks": [
+            {
+              "start": 5648.599999964237,
+              "ms": 64,
+              "forced": 0
+            },
+            {
+              "start": 5712.899999976158,
+              "ms": 91,
+              "forced": 0
+            }
+          ],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3167,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8330,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 33.08599999999995,
+          "RecalcStyleDurationMs": 25.878000000000068,
+          "ScriptDurationMs": 9.279000000000009
+        },
+        {
+          "name": "toggle",
+          "ms": 73.30000001192093,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 6,
+          "scans": 2,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3167,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 1.290999999999931,
+          "RecalcStyleDurationMs": 0.7570000000000077,
+          "ScriptDurationMs": 0.5169999999999897
+        },
+        {
+          "name": "filter-toggle",
+          "ms": 101.80000001192093,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 2,
+              "ms": 0.699999988079071,
+              "items": 1348
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 1,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 674
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 4.800000011920929,
+              "items": 674
+            }
+          },
+          "mutations": 1314,
+          "scans": 39,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3167,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0.14300000000000423,
+          "RecalcStyleDurationMs": 23.11299999999994,
+          "ScriptDurationMs": 0.2520000000000022
+        },
+        {
+          "name": "select-20",
+          "ms": 69.90000003576279,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 41,
+              "ms": 1.9999999403953552,
+              "items": 27634
+            }
+          },
+          "mutations": 82,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3167,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 4.025999999999974,
+          "ScriptDurationMs": 3.2110000000000056
+        },
+        {
+          "name": "close-reopen",
+          "ms": 180.69999998807907,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 674
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 1,
+              "ms": 0.7999999523162842,
+              "items": 0
+            }
+          },
+          "mutations": 36,
+          "scans": 112,
+          "rects": 0,
+          "computedStyles": 5,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 6404.099999964237,
+              "ms": 59,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 6404.099999964237,
+              "ms": 71,
+              "forced": 55.6
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 0,
+            "rows": 0
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 30.232999999999954,
+          "RecalcStyleDurationMs": 36.327,
+          "ScriptDurationMs": 7.772000000000001
+        },
+        {
+          "name": "switch-preset",
+          "ms": 210.4000000357628,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 22,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 3,
+              "ms": 0,
+              "items": 72
+            },
+            "findPresetSections": {
+              "calls": 1,
+              "ms": 1.699999988079071,
+              "items": 600
+            },
+            "folderLayout": {
+              "calls": 1,
+              "ms": 3,
+              "items": 600
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.6000000238418579,
+              "items": 673
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.09999996423721313,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 673
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 16.19999998807907,
+              "items": 601
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 19.19999998807907,
+              "items": 601
+            }
+          },
+          "mutations": 10509,
+          "scans": 1312,
+          "rects": 2,
+          "computedStyles": 2406,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 9352.300000011921,
+              "ms": 148,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 9352.300000011921,
+              "ms": 149,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 3.125999999999962,
+          "RecalcStyleDurationMs": 42.79799999999989,
+          "ScriptDurationMs": 0.5439999999999889
+        },
+        {
+          "name": "switch-two-large-presets",
+          "ms": 774.3000000119209,
+          "decorationCalls": 4,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 4,
+              "ms": 88.90000003576279,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 12,
+              "ms": 0.10000002384185791,
+              "items": 288
+            },
+            "findPresetSections": {
+              "calls": 4,
+              "ms": 7.699999988079071,
+              "items": 2400
+            },
+            "folderLayout": {
+              "calls": 4,
+              "ms": 13.199999988079071,
+              "items": 2400
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 4,
+              "ms": 2.899999976158142,
+              "items": 2692
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 8,
+              "ms": 0.699999988079071,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 4,
+              "ms": 0,
+              "items": 2692
+            },
+            "PresetEntryGroups.render": {
+              "calls": 4,
+              "ms": 78,
+              "items": 2404
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 4,
+              "ms": 91.59999996423721,
+              "items": 2404
+            }
+          },
+          "mutations": 27444,
+          "scans": 5248,
+          "rects": 1112,
+          "computedStyles": 9624,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 9569,
+              "ms": 137,
+              "forced": 0
+            },
+            {
+              "start": 9740.699999988079,
+              "ms": 147,
+              "forced": 0
+            },
+            {
+              "start": 9920.300000011921,
+              "ms": 131,
+              "forced": 0
+            },
+            {
+              "start": 10084.099999964237,
+              "ms": 165,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 9569,
+              "ms": 152.5999999642372,
+              "forced": 0
+            },
+            {
+              "start": 9738.099999964237,
+              "ms": 150.60000002384186,
+              "forced": 0
+            },
+            {
+              "start": 9920.300000011921,
+              "ms": 144.0999999642372,
+              "forced": 0
+            },
+            {
+              "start": 10076.399999976158,
+              "ms": 173.69999998807907,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 70.70199999999983,
+          "RecalcStyleDurationMs": 147.36700000000002,
+          "ScriptDurationMs": 0.09500000000001174
+        },
+        {
+          "name": "generating-open",
+          "ms": 251.60000002384186,
+          "decorationCalls": 1,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0,
+              "items": 1346
+            },
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 20.900000035762787,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 1.600000023841858,
+              "items": 673
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 6.400000035762787,
+              "items": 601
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 10.5,
+              "items": 601
+            }
+          },
+          "mutations": 10509,
+          "scans": 1312,
+          "rects": 2,
+          "computedStyles": 2416,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 10456.599999964237,
+              "ms": 139,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 10456.599999964237,
+              "ms": 140.10000002384186,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 4.8040000000000305,
+          "RecalcStyleDurationMs": 49.30100000000004,
+          "ScriptDurationMs": 0.8889999999999731
+        },
+        {
+          "name": "token-preview",
+          "ms": 62.19999998807907,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.4000000357627869,
+              "items": 673
+            }
+          },
+          "mutations": 1,
+          "scans": 5,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3131,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 8329,
+            "folders": 36,
+            "actionNodes": 600,
+            "rows": 600
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0.0010000000000287557
+        },
+        {
+          "name": "stop",
+          "ms": 77.60000002384186,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0,
+              "items": 1346
+            }
+          },
+          "mutations": 1323,
+          "scans": 77,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 3027,
+            "observers": 1,
+            "observerTargets": 1,
+            "timers": 0,
+            "frames": 0,
+            "dom": 7229,
+            "folders": 0,
+            "actionNodes": 0,
+            "rows": 0
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 25.99600000000013,
+          "RecalcStyleDurationMs": 18.205999999999946,
+          "ScriptDurationMs": 0
+        }
+      ],
+      "lifecycle": [
+        {
+          "cycle": 1,
+          "listeners": 3131,
+          "observers": 2,
+          "observerTargets": 4,
+          "timers": 0,
+          "frames": 0,
+          "dom": 8329,
+          "folders": 36,
+          "actionNodes": 0,
+          "rows": 0
+        },
+        {
+          "cycle": 10,
+          "listeners": 3131,
+          "observers": 2,
+          "observerTargets": 4,
+          "timers": 0,
+          "frames": 0,
+          "dom": 8329,
+          "folders": 36,
+          "actionNodes": 0,
+          "rows": 0
+        },
+        {
+          "cycle": 20,
+          "listeners": 3131,
+          "observers": 2,
+          "observerTargets": 4,
+          "timers": 0,
+          "frames": 0,
+          "dom": 8329,
+          "folders": 36,
+          "actionNodes": 0,
+          "rows": 0
+        }
+      ],
+      "presetLifecycle": [],
+      "restored": {
+        "render": true,
+        "renderPromptManager": true,
+        "renderPromptManagerListItems": true,
+        "makeDraggable": true,
+        "loadPromptIntoEditForm": true,
+        "clearEditForm": true
+      },
+      "oldScopeReleased": true,
+      "oldDomReleased": true,
+      "fittedRowReleased": false
+    },
+    {
+      "count": 1200,
+      "stages": [
+        {
+          "name": "open",
+          "ms": 434.69999998807907,
+          "decorationCalls": 2,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0.10000002384185791,
+              "items": 1345
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 2,
+              "ms": 44.299999952316284,
+              "items": 1201
+            },
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 59.40000003576279,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 3,
+              "ms": 0.5,
+              "items": 144
+            },
+            "findPresetSections": {
+              "calls": 1,
+              "ms": 10.299999952316284,
+              "items": 1200
+            },
+            "folderLayout": {
+              "calls": 1,
+              "ms": 11.5,
+              "items": 1200
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 3.299999952316284,
+              "items": 1345
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 1.699999988079071,
+              "items": 0
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 35.39999997615814,
+              "items": 1201
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 2.100000023841858,
+              "items": 1345
+            }
+          },
+          "mutations": 21010,
+          "scans": 2481,
+          "rects": 2,
+          "computedStyles": 4812,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 104,
+              "ms": 372,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 104,
+              "ms": 374.19999998807907,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 1,
+          "LayoutDurationMs": 16.951999999999998,
+          "RecalcStyleDurationMs": 102.65800000000002,
+          "ScriptDurationMs": 0.3980000000000025
+        },
+        {
+          "name": "unchanged-decorate-5",
+          "ms": 67.89999997615814,
+          "decorationCalls": 5,
+          "methods": {
+            "PresetEntryGroups.render": {
+              "calls": 5,
+              "ms": 3.0000000596046448,
+              "items": 6725
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 5,
+              "ms": 5.399999976158142,
+              "items": 6725
+            }
+          },
+          "mutations": 0,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 4,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0
+        },
+        {
+          "name": "native-refresh",
+          "ms": 385.60000002384186,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 52.30000001192093,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 2.199999988079071,
+              "items": 1345
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.5999999642372131,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1345
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 34.799999952316284,
+              "items": 1201
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 44,
+              "items": 1201
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.600000023841858,
+              "items": 1345
+            }
+          },
+          "mutations": 20648,
+          "scans": 2623,
+          "rects": 2,
+          "computedStyles": 4806,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 619.3000000119209,
+              "ms": 322,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 619.3000000119209,
+              "ms": 324.10000002384186,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 4.596000000000003,
+          "RecalcStyleDurationMs": 83.36399999999998,
+          "ScriptDurationMs": 1.7350000000000003
+        },
+        {
+          "name": "expand",
+          "ms": 240.19999998807907,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 3.300000011920929,
+              "items": 1345
+            }
+          },
+          "mutations": 1560,
+          "scans": 0,
+          "rects": 8,
+          "computedStyles": 7,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 1013.1000000238419,
+              "ms": 172,
+              "forced": 0
+            }
+          ],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 103.756,
+          "RecalcStyleDurationMs": 51.54,
+          "ScriptDurationMs": 2.582999999999995
+        },
+        {
+          "name": "scroll",
+          "ms": 374.9000000357628,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 0,
+          "scans": 1,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 3.3210000000000046
+        },
+        {
+          "name": "fast-scroll",
+          "ms": 410.10000002384186,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 0,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0
+        },
+        {
+          "name": "fold-unfold",
+          "ms": 68.60000002384186,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 2,
+              "ms": 0.5,
+              "items": 2690
+            }
+          },
+          "mutations": 20,
+          "scans": 0,
+          "rects": 8,
+          "computedStyles": 10,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 3.6309999999999953,
+          "RecalcStyleDurationMs": 1.3090000000000046,
+          "ScriptDurationMs": 0.008000000000001062
+        },
+        {
+          "name": "group-disable",
+          "ms": 450.7999999523163,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 49.39999997615814,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.9000000357627869,
+              "items": 1345
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1345
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 28.80000001192093,
+              "items": 1201
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 35.40000003576279,
+              "items": 1201
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.899999976158142,
+              "items": 1345
+            }
+          },
+          "mutations": 6200,
+          "scans": 2623,
+          "rects": 1106,
+          "computedStyles": 4806,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 2149,
+              "ms": 300,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 2149,
+              "ms": 330.4000000357628,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 65.29000000000002,
+          "RecalcStyleDurationMs": 59.570000000000014,
+          "ScriptDurationMs": 2.0509999999999975
+        },
+        {
+          "name": "group-enable",
+          "ms": 421.30000001192093,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 49.40000003576279,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 1,
+              "items": 1345
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.09999996423721313,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1345
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 29.30000001192093,
+              "items": 1201
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 36.90000003576279,
+              "items": 1201
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1,
+              "items": 1345
+            }
+          },
+          "mutations": 6200,
+          "scans": 2623,
+          "rects": 1106,
+          "computedStyles": 4806,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 2610.300000011921,
+              "ms": 302,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 2610.300000011921,
+              "ms": 327.19999998807907,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 71.451,
+          "RecalcStyleDurationMs": 61.02799999999997,
+          "ScriptDurationMs": 1.8299999999999983
+        },
+        {
+          "name": "filter-group-disable",
+          "ms": 2537.699999988079,
+          "decorationCalls": 1,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 2,
+              "ms": 1.399999976158142,
+              "items": 2690
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 3,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0,
+              "items": 2690
+            },
+            "PresetEntryGroups.render": {
+              "calls": 2,
+              "ms": 39.39999997615814,
+              "items": 2546
+            },
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 47,
+              "items": 0
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 36.40000003576279,
+              "items": 1201
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 3.900000035762787,
+              "items": 1345
+            }
+          },
+          "mutations": 17035,
+          "scans": 2696,
+          "rects": 1202,
+          "computedStyles": 4806,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 3087,
+              "ms": 2329,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 3087,
+              "ms": 2364.800000011921,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 1669.158,
+          "RecalcStyleDurationMs": 427.78800000000007,
+          "ScriptDurationMs": 5.1990000000000025
+        },
+        {
+          "name": "filter-group-enable",
+          "ms": 2452.099999964237,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 50.30000001192093,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.800000011920929,
+              "items": 1345
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.09999996423721313,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1345
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 31.19999998807907,
+              "items": 1201
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 37,
+              "items": 1201
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.9000000357627869,
+              "items": 1345
+            }
+          },
+          "mutations": 14650,
+          "scans": 2623,
+          "rects": 1202,
+          "computedStyles": 4806,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 5595.900000035763,
+              "ms": 2314,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 5595.900000035763,
+              "ms": 2351.2999999523163,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 1674.912,
+          "RecalcStyleDurationMs": 395.038,
+          "ScriptDurationMs": 2.6469999999999967
+        },
+        {
+          "name": "native-detach",
+          "ms": 478.5999999642372,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 48.19999998807907,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 3,
+              "ms": 0,
+              "items": 144
+            },
+            "findPresetSections": {
+              "calls": 1,
+              "ms": 4.5,
+              "items": 1199
+            },
+            "folderLayout": {
+              "calls": 1,
+              "ms": 5.400000035762787,
+              "items": 1199
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.6000000238418579,
+              "items": 1344
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.09999996423721313,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1344
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 35.89999997615814,
+              "items": 1200
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 42.5,
+              "items": 1200
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.2000000476837158,
+              "items": 1344
+            }
+          },
+          "mutations": 6196,
+          "scans": 2622,
+          "rects": 1105,
+          "computedStyles": 4802,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 8148.400000035763,
+              "ms": 332,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 8148.400000035763,
+              "ms": 360.7999999523163,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6198,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16584,
+            "folders": 72,
+            "actionNodes": 1199,
+            "rows": 1199
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 67.69400000000036,
+          "RecalcStyleDurationMs": 61.65899999999991,
+          "ScriptDurationMs": 2.216000000000003
+        },
+        {
+          "name": "native-append",
+          "ms": 519,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 55.799999952316284,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 3,
+              "ms": 0.10000002384185791,
+              "items": 144
+            },
+            "findPresetSections": {
+              "calls": 1,
+              "ms": 4.100000023841858,
+              "items": 1200
+            },
+            "folderLayout": {
+              "calls": 1,
+              "ms": 4.900000035762787,
+              "items": 1200
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 0.699999988079071,
+              "items": 1346
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.40000003576278687,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1346
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 30.400000035762787,
+              "items": 1201
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 36.60000002384186,
+              "items": 1201
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 2.5,
+              "items": 1346
+            }
+          },
+          "mutations": 6202,
+          "scans": 2624,
+          "rects": 1106,
+          "computedStyles": 4806,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 8645.400000035763,
+              "ms": 375,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 8645.400000035763,
+              "ms": 399.39999997615814,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16598,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 88.97299999999974,
+          "RecalcStyleDurationMs": 72.43700000000008,
+          "ScriptDurationMs": 2.7399999999999993
+        },
+        {
+          "name": "native-list-burst",
+          "ms": 358.69999998807907,
+          "decorationCalls": 2,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 2,
+              "ms": 112.60000002384186,
+              "items": 2692
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 2,
+              "ms": 0.800000011920929,
+              "items": 2692
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 3,
+              "ms": 0.699999988079071,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0,
+              "items": 2692
+            },
+            "PresetEntryGroups.render": {
+              "calls": 2,
+              "ms": 10.399999976158142,
+              "items": 2402
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 2,
+              "ms": 21.69999998807907,
+              "items": 2402
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.399999976158142,
+              "items": 1346
+            }
+          },
+          "mutations": 8961,
+          "scans": 4953,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 9184,
+              "ms": 206,
+              "forced": 0
+            }
+          ],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6275,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16598,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 1,
+          "LayoutDurationMs": 59.060000000000116,
+          "RecalcStyleDurationMs": 50.027000000000044,
+          "ScriptDurationMs": 1.3789999999999982
+        },
+        {
+          "name": "name-fit-resize",
+          "ms": 413.19999998807907,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 1.199999988079071,
+              "items": 1346
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 1,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1346
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 5.300000011920929,
+              "items": 1346
+            },
+            "PresetNameFit.fit": {
+              "calls": 5,
+              "ms": 158.30000001192093,
+              "items": 0
+            }
+          },
+          "mutations": 1,
+          "scans": 6073,
+          "rects": 0,
+          "computedStyles": 6000,
+          "widthReads": 12000,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6275,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16598,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 67.95200000000001,
+          "RecalcStyleDurationMs": 0.07699999999988272,
+          "ScriptDurationMs": 160.20000000000002
+        },
+        {
+          "name": "name-fit-scroll",
+          "ms": 188,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 0,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6275,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16598,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0
+        },
+        {
+          "name": "name-fit-idle",
+          "ms": 261.5,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 0,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6275,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16598,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0
+        },
+        {
+          "name": "name-fit-replace",
+          "ms": 350.30000001192093,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 64.09999996423721,
+              "items": 1346
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 1,
+              "items": 1346
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.699999988079071,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1346
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 4.699999988079071,
+              "items": 1201
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 11.200000047683716,
+              "items": 1201
+            },
+            "PresetNameFit.fit": {
+              "calls": 1,
+              "ms": 142.19999998807907,
+              "items": 0
+            },
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 1.7000000476837158,
+              "items": 1346
+            }
+          },
+          "mutations": 5189,
+          "scans": 3678,
+          "rects": 0,
+          "computedStyles": 1200,
+          "widthReads": 2400,
+          "longTasks": [
+            {
+              "start": 10512.100000023842,
+              "ms": 144,
+              "forced": 0
+            },
+            {
+              "start": 10656.800000011921,
+              "ms": 202,
+              "forced": 0
+            }
+          ],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6275,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16598,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 65.53200000000015,
+          "RecalcStyleDurationMs": 50.72399999999999,
+          "ScriptDurationMs": 32.18499999999997
+        },
+        {
+          "name": "toggle",
+          "ms": 79.29999995231628,
+          "decorationCalls": 0,
+          "methods": {},
+          "mutations": 6,
+          "scans": 2,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6275,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 3.313999999999595,
+          "RecalcStyleDurationMs": 0.8000000000001339,
+          "ScriptDurationMs": 1.3720000000000399
+        },
+        {
+          "name": "filter-toggle",
+          "ms": 133.9000000357628,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntryGroups.updateFolds": {
+              "calls": 2,
+              "ms": 0.40000003576278687,
+              "items": 2692
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 1,
+              "ms": 0,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1346
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 8.400000035762787,
+              "items": 1346
+            }
+          },
+          "mutations": 2622,
+          "scans": 75,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [
+            {
+              "start": 11384,
+              "ms": 55.90000003576279,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6275,
+            "observers": 3,
+            "observerTargets": 5,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 1.0020000000001694,
+          "RecalcStyleDurationMs": 43.67499999999991,
+          "ScriptDurationMs": 0.6349999999999967
+        },
+        {
+          "name": "select-20",
+          "ms": 67.30000001192093,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 41,
+              "ms": 2.400000035762787,
+              "items": 55186
+            }
+          },
+          "mutations": 82,
+          "scans": 0,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6275,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 6.950000000000012,
+          "ScriptDurationMs": 0.024999999999997247
+        },
+        {
+          "name": "close-reopen",
+          "ms": 262,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1346
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 1,
+              "ms": 0.10000002384185791,
+              "items": 0
+            }
+          },
+          "mutations": 72,
+          "scans": 220,
+          "rects": 0,
+          "computedStyles": 5,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 11823.300000011921,
+              "ms": 111,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 11823.300000011921,
+              "ms": 134.19999998807907,
+              "forced": 109.1
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 0,
+            "rows": 0
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 57.51200000000001,
+          "RecalcStyleDurationMs": 71.96599999999998,
+          "ScriptDurationMs": 27.53099999999997
+        },
+        {
+          "name": "switch-preset",
+          "ms": 395.5999999642372,
+          "decorationCalls": 1,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 52.69999998807907,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 3,
+              "ms": 0,
+              "items": 144
+            },
+            "findPresetSections": {
+              "calls": 1,
+              "ms": 5.300000011920929,
+              "items": 1200
+            },
+            "folderLayout": {
+              "calls": 1,
+              "ms": 5.800000011920929,
+              "items": 1200
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 2.300000011920929,
+              "items": 1345
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.09999996423721313,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 1,
+              "ms": 0,
+              "items": 1345
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 37.30000001192093,
+              "items": 1201
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 46.30000001192093,
+              "items": 1201
+            }
+          },
+          "mutations": 21009,
+          "scans": 2620,
+          "rects": 2,
+          "computedStyles": 4806,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 17025.600000023842,
+              "ms": 333,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 17025.600000023842,
+              "ms": 335,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 3.275000000000361,
+          "RecalcStyleDurationMs": 81.02799999999988,
+          "ScriptDurationMs": 0.021000000000048757
+        },
+        {
+          "name": "switch-two-large-presets",
+          "ms": 1484.4000000357628,
+          "decorationCalls": 4,
+          "methods": {
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 4,
+              "ms": 213.90000009536743,
+              "items": 0
+            },
+            "removeCrossed": {
+              "calls": 12,
+              "ms": 0,
+              "items": 576
+            },
+            "findPresetSections": {
+              "calls": 4,
+              "ms": 15.699999988079071,
+              "items": 4800
+            },
+            "folderLayout": {
+              "calls": 4,
+              "ms": 19,
+              "items": 4800
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 4,
+              "ms": 6.300000011920929,
+              "items": 5380
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 8,
+              "ms": 5.799999952316284,
+              "items": 0
+            },
+            "PresetEntrySelection.render": {
+              "calls": 4,
+              "ms": 0.3999999761581421,
+              "items": 5380
+            },
+            "PresetEntryGroups.render": {
+              "calls": 4,
+              "ms": 141.39999997615814,
+              "items": 4804
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 4,
+              "ms": 167,
+              "items": 4804
+            }
+          },
+          "mutations": 54852,
+          "scans": 10480,
+          "rects": 2216,
+          "computedStyles": 19224,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 17431.400000035763,
+              "ms": 297,
+              "forced": 0
+            },
+            {
+              "start": 17788.600000023842,
+              "ms": 320,
+              "forced": 0
+            },
+            {
+              "start": 18141.30000001192,
+              "ms": 324,
+              "forced": 0
+            },
+            {
+              "start": 18515,
+              "ms": 307,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 17431.400000035763,
+              "ms": 325.5999999642372,
+              "forced": 0
+            },
+            {
+              "start": 17785.5,
+              "ms": 325.60000002384186,
+              "forced": 0
+            },
+            {
+              "start": 18141.30000001192,
+              "ms": 347.80000001192093,
+              "forced": 0
+            },
+            {
+              "start": 18511.400000035763,
+              "ms": 312.5,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 146.52599999999973,
+          "RecalcStyleDurationMs": 275.5560000000004,
+          "ScriptDurationMs": 0.09899999999996023
+        },
+        {
+          "name": "generating-open",
+          "ms": 405.69999998807907,
+          "decorationCalls": 1,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0,
+              "items": 2690
+            },
+            "PromptManager.renderPromptManagerListItems": {
+              "calls": 1,
+              "ms": 44.5,
+              "items": 0
+            },
+            "PresetEntryGroups.updateFolds": {
+              "calls": 1,
+              "ms": 1.5,
+              "items": 1345
+            },
+            "PresetGroupedDrag.reconcile": {
+              "calls": 2,
+              "ms": 0.3999999761581421,
+              "items": 0
+            },
+            "PresetEntryGroups.render": {
+              "calls": 1,
+              "ms": 9.900000035762787,
+              "items": 1201
+            },
+            "PresetEntryActions.decorate": {
+              "calls": 1,
+              "ms": 16.5,
+              "items": 1201
+            }
+          },
+          "mutations": 21009,
+          "scans": 2620,
+          "rects": 2,
+          "computedStyles": 4816,
+          "widthReads": 0,
+          "longTasks": [
+            {
+              "start": 19088.100000023842,
+              "ms": 277,
+              "forced": 0
+            }
+          ],
+          "longFrames": [
+            {
+              "start": 19088.100000023842,
+              "ms": 278.69999998807907,
+              "forced": 0
+            }
+          ],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 6.648000000000209,
+          "RecalcStyleDurationMs": 93.40199999999976,
+          "ScriptDurationMs": 0.7289999999999797
+        },
+        {
+          "name": "token-preview",
+          "ms": 64.90000003576279,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetTokenPreview.refresh": {
+              "calls": 1,
+              "ms": 3.100000023841858,
+              "items": 1345
+            }
+          },
+          "mutations": 1,
+          "scans": 5,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6203,
+            "observers": 2,
+            "observerTargets": 4,
+            "timers": 0,
+            "frames": 0,
+            "dom": 16597,
+            "folders": 72,
+            "actionNodes": 1200,
+            "rows": 1200
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 0,
+          "RecalcStyleDurationMs": 0,
+          "ScriptDurationMs": 0.0010000000000287557
+        },
+        {
+          "name": "stop",
+          "ms": 165.5,
+          "decorationCalls": 0,
+          "methods": {
+            "PresetEntrySelection.render": {
+              "calls": 2,
+              "ms": 0,
+              "items": 2690
+            }
+          },
+          "mutations": 2643,
+          "scans": 149,
+          "rects": 0,
+          "computedStyles": 0,
+          "widthReads": 0,
+          "longTasks": [],
+          "longFrames": [],
+          "resources": {
+            "listeners": 6027,
+            "observers": 1,
+            "observerTargets": 1,
+            "timers": 0,
+            "frames": 0,
+            "dom": 14429,
+            "folders": 0,
+            "actionNodes": 0,
+            "rows": 0
+          },
+          "duplicateDecorations": 0,
+          "LayoutDurationMs": 58.64199999999986,
+          "RecalcStyleDurationMs": 37.215999999999916,
+          "ScriptDurationMs": 0.0010000000000287557
+        }
+      ],
+      "lifecycle": [
+        {
+          "cycle": 1,
+          "listeners": 6203,
+          "observers": 2,
+          "observerTargets": 4,
+          "timers": 0,
+          "frames": 0,
+          "dom": 16597,
+          "folders": 72,
+          "actionNodes": 0,
+          "rows": 0
+        },
+        {
+          "cycle": 10,
+          "listeners": 6203,
+          "observers": 2,
+          "observerTargets": 4,
+          "timers": 0,
+          "frames": 0,
+          "dom": 16597,
+          "folders": 72,
+          "actionNodes": 0,
+          "rows": 0
+        },
+        {
+          "cycle": 20,
+          "listeners": 6203,
+          "observers": 2,
+          "observerTargets": 4,
+          "timers": 0,
+          "frames": 0,
+          "dom": 16597,
+          "folders": 72,
+          "actionNodes": 0,
+          "rows": 0
+        }
+      ],
+      "presetLifecycle": [],
+      "restored": {
+        "render": true,
+        "renderPromptManager": true,
+        "renderPromptManagerListItems": true,
+        "makeDraggable": true,
+        "loadPromptIntoEditForm": true,
+        "clearEditForm": true
+      },
+      "oldScopeReleased": true,
+      "oldDomReleased": true,
+      "fittedRowReleased": false
+    }
+  ],
+  "browserVersion": "158.0.8127.88",
+  "nativeSha256": "b0054793b763d92b265f5f487645b68b4eca0867cb5ad6b5deb1034004b2c1cc",
+  "sourceRevision": "553f920c64dd194a450113dd3576c831600c1ee0",
+  "measurementNotes": "One measured run per size, not medians. Selectors count Element.querySelector/querySelectorAll only. CDP metrics and PerformanceObserver entries are separate cumulative measures; method times overlap. Long Task total is full task duration, not TBT."
+}

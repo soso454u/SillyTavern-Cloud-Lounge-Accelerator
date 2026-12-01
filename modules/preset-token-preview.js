@@ -17,12 +17,12 @@ function canPreview(prompt) {
     return Boolean(prompt?.identifier && !prompt.marker && !NATIVE_CONTEXT_IDS.has(prompt.identifier));
 }
 export class PresetTokenPreview {
-    constructor({ documentRef = globalThis.document, delay = 300, sentOptions, loadApi = async () => {
+    constructor({ documentRef = globalThis.document, delay = 300, sentOptions, getRows, loadApi = async () => {
         const [openai, tokenizer] = await Promise.all([import('../../../../openai.js'), import('../../../../tokenizers.js')]);
         return { manager: openai.promptManager, count: tokenizer.countTokensOpenAIAsync, tokenizerModel: tokenizer.getTokenizerModel,
             model: () => JSON.stringify([tokenizer.getTokenizerModel?.(), openai.getChatCompletionModel?.(), openai.oai_settings?.chat_completion_source]) };
     } } = {}) {
-        Object.assign(this, { document: documentRef, delay, loadApi, sentOptions });
+        Object.assign(this, { document: documentRef, delay, loadApi, sentOptions, getRows });
         this.started = false; this.generation = 0; this.revision = 0;
         this.tracked = new WeakMap(); this.cache = new Map(); this.wrappers = []; this.previewCells = new Set();
         this.onInput = event => {
@@ -126,6 +126,9 @@ export class PresetTokenPreview {
 
     schedule() {
         this.revision++;
+        if (this.draft && this.draft.scope !== this.scope()) {
+            this.draft = null; this.badge?.remove(); this.badge = null;
+        }
         clearTimeout(this.timer);
         this.timer = null;
         // The native container can be replaced before a debounced preview
@@ -212,7 +215,7 @@ export class PresetTokenPreview {
     }
 
     rowPlaceholder(id, rows = new PresetRowIndex()) {
-        const row = rows.get(this.manager.listElement).get(id);
+        const row = (this.getRows?.() || rows.get(this.manager.listElement)).get(id);
         if (!row?.querySelector('.prompt-manager-edit-action')
             || row.classList.contains(`${this.manager.configuration.prefix}prompt_manager_marker`)) return null;
         const cell = row.querySelector(':scope > .prompt_manager_prompt_tokens');
