@@ -67,6 +67,75 @@ test('data timing capture is opt-in, bounded and excludes URLs, names and creden
     assert.equal(env.timers.size, 0);
 });
 
+test('character capture uses native milestones and bounded file metadata without retaining payloads', () => {
+    const env = fixture();
+    const handlers = new Map();
+    const eventSource = {
+        on(name, callback) { handlers.set(name, callback); },
+        removeListener(name) { handlers.delete(name); },
+    };
+    const diagnostics = new PerformanceDiagnostics(env.windowRef, { eventSource, eventTypes: {
+        CHARACTER_PAGE_LOADED: 'page', CHARACTER_EDITOR_OPENED: 'editor', CHARACTER_RENAMED: 'rename',
+    } });
+    assert.equal(handlers.size, 0);
+    diagnostics.start();
+    const oldSession = diagnostics.session;
+    const onEditor = handlers.get('editor');
+    const file = { name: 'PRIVATE-CARD.png', size: 1024, arrayBuffer() { assert.fail('must not read files'); } };
+    const files = Array.from({ length: 200 }, () => file);
+    env.documentListeners.get('change')({ target: { id: 'character_replace_file', files }, timeStamp: 0 });
+    const selection = oldSession.characterOperations[0];
+    assert.deepEqual(selection, {
+        stage: 'replace-files-selected', atMs: 0, files: 200, inspected: 128, capped: true,
+        inspectedBytes: 128 * 1024, formats: { png: 128, json: 0, other: 0 },
+    });
+    env.advance(15);
+    handlers.get('page')({ private: 'PRIVATE-CHARACTER' });
+    assert.deepEqual(oldSession.characterOperations.at(-1), { stage: 'list-dom-ready', atMs: 15 });
+    env.documentListeners.get('change')({ target: { id: 'char-management-dropdown', selectedOptions: [{ id: 'replace_update' }] }, timeStamp: 15 });
+    assert.equal(oldSession.characterOperations.at(-1).stage, 'replace-intent');
+    for (let index = 0; index < 40; index++) handlers.get('rename')({ name: 'PRIVATE-CHARACTER' });
+    const report = diagnostics.stop();
+    assert.equal(report.characterOperations.length, 32);
+    assert.equal(report.dropped.characterOperations, 11);
+    assert.equal(handlers.size, 0);
+    assert.equal(env.documentListeners.size, 0);
+    assert.equal(env.timers.size, 0);
+    assert.doesNotMatch(JSON.stringify(report), /PRIVATE/);
+    diagnostics.start();
+    onEditor(0);
+    assert.equal(diagnostics.session.characterOperations.length, 0, 'old emitter callbacks cannot enter a new capture');
+    assert.equal(oldSession.characterOperations.length, 32);
+    diagnostics.stop();
+});
+
+test('character resource phases remain separate from CPU and server claims', () => {
+    const env = fixture();
+    const diagnostics = new PerformanceDiagnostics(env.windowRef);
+    diagnostics.start();
+    diagnostics.readEntries(diagnostics.session, 'resource', [{
+        name: 'https://tavern.example/api/characters/import?private=true', startTime: 1,
+        duration: 99, fetchStart: 1, domainLookupStart: 2, domainLookupEnd: 4,
+        connectStart: 4, connectEnd: 8, requestStart: 9, responseStart: 80, responseEnd: 100,
+    }, {
+        name: 'https://tavern.example/api/characters/duplicate', startTime: 101, duration: 4,
+        requestStart: 0, responseStart: 0, responseEnd: 105,
+    }]);
+    const report = diagnostics.stop();
+    const [imported, duplicated] = report.dataRequestTimings;
+    assert.equal(imported.dnsMs, 2);
+    assert.equal(imported.connectMs, 4);
+    assert.equal(imported.requestToFirstByteMs, 71);
+    assert.equal(imported.receiveMs, 20);
+    assert.equal(imported.endAtMs, 100);
+    assert.equal(duplicated.operation, 'character-duplicate');
+    assert.equal(duplicated.requestToFirstByteMs, null);
+    assert.equal(duplicated.dnsMs, null);
+    assert.equal(report.characterTimingCoverage.jsonParse, 'not-measured');
+    assert.equal(report.characterOperations.length, 0, 'resource arrival must not invent native event correlations');
+    assert.doesNotMatch(JSON.stringify(report), /private=true/);
+});
+
 test('long-frame diagnostics include safe function and code-offset attribution without source URLs', () => {
     const env = fixture();
     const diagnostics = new PerformanceDiagnostics(env.windowRef);

@@ -10,9 +10,43 @@ const WORLD_LOAD_PATH = '/api/worldinfo/get';
 const DATA_OPERATIONS = new Map([
     ['/api/characters/all', 'character-list'], ['/api/characters/get', 'character-get'],
     ['/api/characters/import', 'character-import'], ['/api/characters/edit', 'character-edit'],
+    ['/api/characters/create', 'character-create'], ['/api/characters/delete', 'character-delete'],
+    ['/api/characters/duplicate', 'character-duplicate'], ['/api/characters/rename', 'character-rename'],
+    ['/api/characters/edit-attribute', 'character-edit-attribute'],
     ['/api/groups/all', 'group-list'], ['/api/worldinfo/import', 'world-import'],
     ['/api/worldinfo/get', 'world-get'], ['/api/settings/get', 'settings-list'],
 ]);
+
+const CHARACTER_EVENTS = {
+    CHARACTER_PAGE_LOADED: 'list-dom-ready', CHARACTER_EDITOR_OPENED: 'editor-opened',
+    CHARACTER_EDITED: 'edit-complete', CHARACTER_DELETED: 'delete-complete',
+    CHARACTER_DUPLICATED: 'duplicate-complete', CHARACTER_RENAMED: 'rename-complete',
+    CHAT_LOADED: 'chat-loaded',
+};
+const CHARACTER_ACTIONS = new Map([
+    ['replace_update', 'replace-intent'], ['renameCharButton', 'rename-intent'],
+]);
+const FILE_SAMPLE_LIMIT = 128;
+
+function fileSelection(files) {
+    const count = files?.length || 0;
+    if (!count) return null;
+    const formats = { png: 0, json: 0, other: 0 };
+    let bytes = 0;
+    const inspected = Math.min(count, FILE_SAMPLE_LIMIT);
+    for (let index = 0; index < inspected; index++) {
+        const file = files[index];
+        const extension = /\.(png|json)$/i.exec(file.name || '')?.[1]?.toLowerCase();
+        formats[extension || 'other']++;
+        if (Number.isFinite(file.size) && file.size >= 0) bytes += file.size;
+    }
+    // No File/Blob references, names, paths or contents survive this callback.
+    return { files: count, inspected, capped: inspected < count, inspectedBytes: bytes, formats };
+}
+
+function interval(start, end) {
+    return Number.isFinite(start) && start > 0 && Number.isFinite(end) && end >= start ? ms(end - start) : null;
+}
 function summarizeScripts(scripts, origin) {
     const longest = [];
     const limit = Math.min(scripts?.length || 0, 64);
@@ -131,7 +165,7 @@ export class PerformanceDiagnostics {
             start: this.performance.now(), startedAt: new Date().toISOString(), onFinish,
             listeners: [], observers: [], frames: new Set(), interactions: [],
             longtask: [], 'long-animation-frame': [], dropped: {}, supported: [],
-            generationRequests: [], worldRequests: [], dataRequests: [], unhandledRejections: [],
+            generationRequests: [], worldRequests: [], dataRequests: [], characterOperations: [], unhandledRejections: [],
             lifecycleStart: this.getLifecycleDiagnostics?.() || null,
             world: null, scroll: null, scrollTimer: null, timer: null, heapTimer: null,
             heapStages: [{ stage: 'start', atMs: 0, ...this.readHeap() }],
@@ -145,8 +179,9 @@ export class PerformanceDiagnostics {
         const listenEvent = (name, callback) => {
             const event = this.eventTypes?.[name];
             if (!event || !this.eventSource?.on) return;
-            this.eventSource.on(event, callback);
-            current.listeners.push(() => this.eventSource.removeListener?.(event, callback));
+            const handler = (...args) => { if (this.session === current) callback(...args); };
+            this.eventSource.on(event, handler);
+            current.listeners.push(() => this.eventSource.removeListener?.(event, handler));
         };
         const worldRoot = this.document.getElementById('WI-SP-button');
         const worldPanel = this.document.getElementById('WorldInfo');
@@ -155,6 +190,12 @@ export class PerformanceDiagnostics {
         const chat = this.document.getElementById('chat');
 
         listen(this.document, 'click', event => {
+            const target = event.target;
+            const operation = target?.closest?.('#rm_print_characters_block .character_select') ? 'select-intent'
+                : target?.closest?.('#rm_print_characters_block .group_select') ? 'group-select-intent'
+                    : target?.closest?.('#dupe_button') ? 'duplicate-intent'
+                        : target?.closest?.('#delete_button') ? 'delete-intent' : null;
+            if (operation) this.characterStage(current, operation, this.eventTime(event));
             if (event.target?.closest?.('#option_regenerate')) {
                 current.regenerateClickAt = this.eventTime(event);
                 this.record(current, 'interactions', { operation: 'regenerate-click', atMs: ms(current.regenerateClickAt - current.start) });
@@ -166,6 +207,32 @@ export class PerformanceDiagnostics {
                 this.afterFrame(current, 'regex-toggle', this.eventTime(event));
             }
         });
+        listen(this.document, 'input', event => {
+            if (event.target?.id === 'character_search_bar') this.characterStage(current, 'search-intent', this.eventTime(event));
+        });
+        listen(this.document, 'change', event => {
+            const target = event.target;
+            if (target?.id === 'character_import_file' || target?.id === 'character_replace_file') {
+                const selection = fileSelection(target.files);
+                if (selection) this.characterStage(current, target.id === 'character_import_file' ? 'import-files-selected' : 'replace-files-selected', this.eventTime(event), selection);
+            } else if (target?.id === 'character_sort_order') {
+                this.characterStage(current, 'sort-intent', this.eventTime(event));
+            } else if (target?.id === 'char-management-dropdown') {
+                const operation = CHARACTER_ACTIONS.get(target.selectedOptions?.[0]?.id);
+                if (operation) this.characterStage(current, operation, this.eventTime(event));
+            } else if (target?.matches?.('#rm_print_characters_pagination .J-paginationjs-size-select')) {
+                this.characterStage(current, 'page-size-intent', this.eventTime(event));
+            }
+        });
+        for (const [name, operation] of Object.entries(CHARACTER_EVENTS)) {
+            listenEvent(name, () => {
+                const now = this.performance.now();
+                this.characterStage(current, operation, now);
+                if (name === 'CHARACTER_PAGE_LOADED' || name === 'CHARACTER_EDITOR_OPENED') {
+                    this.afterFrame(current, `character-${operation}`, now);
+                }
+            });
+        }
         listen(this.window, 'unhandledrejection', event => {
             this.record(current, 'unhandledRejections', {
                 atMs: ms(this.eventTime(event) - current.start),
@@ -223,6 +290,7 @@ export class PerformanceDiagnostics {
             if (!current.generation?.dryRun) this.endGeneration(current, 'generation-stopped');
         });
         listenEvent('CHAT_CHANGED', () => {
+            this.characterStage(current, 'chat-changed', this.performance.now());
             this.endGeneration(current, 'chat-changed');
             current.awaitingRendered = null;
             current.regenerateClickAt = null;
@@ -367,6 +435,11 @@ export class PerformanceDiagnostics {
         return event.timeStamp > 0 && event.timeStamp <= now ? event.timeStamp : now;
     }
 
+    characterStage(current, stage, at, numbers = {}) {
+        if (this.session !== current) return;
+        this.record(current, 'characterOperations', { stage, atMs: ms(at - current.start), ...numbers });
+    }
+
     worldIntent(current, operation, start) {
         if (current.world) current.dropped.worldIntents = (current.dropped.worldIntents || 0) + 1;
         current.world = { operation, start };
@@ -449,6 +522,10 @@ export class PerformanceDiagnostics {
                         operation,
                         atMs: ms(entry.startTime - current.start),
                         totalMs: ms(entry.duration),
+                        endAtMs: elapsedFrom(entry.responseEnd, current.start),
+                        dnsMs: interval(entry.domainLookupStart, entry.domainLookupEnd),
+                        connectMs: interval(entry.connectStart, entry.connectEnd),
+                        requestToFirstByteMs: interval(entry.requestStart, entry.responseStart),
                         fetchToFirstByteMs: entry.responseStart > 0 ? ms(entry.responseStart - entry.fetchStart) : null,
                         receiveMs: entry.responseStart > 0 ? ms(entry.responseEnd - entry.responseStart) : null,
                         encodedBytes: Number.isFinite(entry.encodedBodySize) ? entry.encodedBodySize : null,
@@ -536,6 +613,19 @@ export class PerformanceDiagnostics {
             generationRequestTimings: current.generationRequests,
             worldBookResourceTimings: current.worldRequests,
             dataRequestTimings: current.dataRequests,
+            characterOperations: current.characterOperations,
+            characterTimingCoverage: {
+                scope: 'independent native events, file selection metadata and Resource Timing; no automatic request/event pairing',
+                fileRead: 'not-measured; selection does not read file contents',
+                uploadAndServer: 'combined with latency in requestToFirstByteMs; not separable',
+                pngMetadata: 'not-measured; native PNG import parses on server',
+                jsonParse: 'not-measured', conversionAndMerge: 'not-measured',
+                sharedArrayUpdate: 'not-measured', currentCharacterRestore: 'editor/chat event milestones only',
+                groupProcessing: 'group-list request only; CPU work not isolated',
+                listDom: 'native page-loaded milestone; not printCharacters duration',
+                imageDecode: 'not-measured', extensionWork: 'long task/frame attribution when supported',
+                frame: 'two-rAF opportunity after native event; not proof of paint or image completion',
+            },
             dataTimingCoverage: 'Resource Timing only; does not separate upload, server parsing, JSON processing, DOM rendering or image decoding',
             dropped: current.dropped,
         };

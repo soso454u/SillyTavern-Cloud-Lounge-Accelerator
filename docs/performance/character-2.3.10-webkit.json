@@ -1,0 +1,99 @@
+{
+  "scope": "synthetic DOM, unchanged official native functions and asynchronous EventEmitter with surrounding dependencies stubbed; no real imports, network or cloud session",
+  "nativeScriptSha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
+  "nativeEmitterSha256": "a43e0c8b85efe8defd0c70d5f5ef4464b152d427233022393cfbfce562fcfc1e",
+  "engine": "webkit",
+  "browserVersion": "27.2",
+  "results": [
+    {
+      "mobileViewport": false,
+      "runs": [
+        {
+          "version": "before",
+          "initiallySelected": true,
+          "cycles": 20,
+          "editorEvents": 40,
+          "fieldWrites": 40,
+          "saves": 40,
+          "chatLoads": 0,
+          "remainingExtensionListeners": 1
+        },
+        {
+          "version": "before",
+          "initiallySelected": false,
+          "cycles": 20,
+          "editorEvents": 40,
+          "fieldWrites": 40,
+          "saves": 40,
+          "chatLoads": 1,
+          "remainingExtensionListeners": 1
+        },
+        {
+          "version": "after",
+          "initiallySelected": true,
+          "cycles": 20,
+          "editorEvents": 20,
+          "fieldWrites": 20,
+          "saves": 20,
+          "chatLoads": 0,
+          "remainingExtensionListeners": 1
+        },
+        {
+          "version": "after",
+          "initiallySelected": false,
+          "cycles": 20,
+          "editorEvents": 20,
+          "fieldWrites": 20,
+          "saves": 20,
+          "chatLoads": 1,
+          "remainingExtensionListeners": 1
+        }
+      ]
+    },
+    {
+      "mobileViewport": true,
+      "runs": [
+        {
+          "version": "before",
+          "initiallySelected": true,
+          "cycles": 20,
+          "editorEvents": 40,
+          "fieldWrites": 40,
+          "saves": 40,
+          "chatLoads": 0,
+          "remainingExtensionListeners": 1
+        },
+        {
+          "version": "before",
+          "initiallySelected": false,
+          "cycles": 20,
+          "editorEvents": 40,
+          "fieldWrites": 40,
+          "saves": 40,
+          "chatLoads": 1,
+          "remainingExtensionListeners": 1
+        },
+        {
+          "version": "after",
+          "initiallySelected": true,
+          "cycles": 20,
+          "editorEvents": 20,
+          "fieldWrites": 20,
+          "saves": 20,
+          "chatLoads": 0,
+          "remainingExtensionListeners": 1
+        },
+        {
+          "version": "after",
+          "initiallySelected": false,
+          "cycles": 20,
+          "editorEvents": 20,
+          "fieldWrites": 20,
+          "saves": 20,
+          "chatLoads": 1,
+          "remainingExtensionListeners": 1
+        }
+      ]
+    }
+  ]
+}

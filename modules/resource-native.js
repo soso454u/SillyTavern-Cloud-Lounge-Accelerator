@@ -47,10 +47,30 @@ export async function prepareNativeEdit(action, { scriptApi, checkIdle }) {
             checkIdle();
             const index = indexFor(scriptApi, avatar);
             if (index < 0) throw new Error('酒馆角色列表已变化');
-            await scriptApi.selectCharacterById(index);
+            // Known native selection paths already populate the editor (and
+            // notify extensions). Observe that boundary instead of populating
+            // large character fields and notifying those extensions twice.
+            const source = scriptApi.eventSource;
+            const event = scriptApi.event_types?.CHARACTER_EDITOR_OPENED;
+            let editorOpened = false;
+            const onOpened = id => { if (id === index || id === String(index)) editorOpened = true; };
+            const observe = kind === 'character' && event
+                && typeof source?.on === 'function' && typeof source?.removeListener === 'function';
+            // Native emit() awaits listeners but the editor does not await
+            // emit(). A state-only first listener sees the boundary before an
+            // extension can await; other listeners keep their relative order.
+            if (observe) {
+                if (typeof source.makeFirst === 'function') source.makeFirst(event, onOpened);
+                else source.on(event, onOpened);
+            }
+            try {
+                await scriptApi.selectCharacterById(index);
+            } finally {
+                if (observe) source.removeListener(event, onOpened);
+            }
             if (scriptApi.characters[scriptApi.this_chid]?.avatar !== avatar) throw new Error('酒馆未确认切换角色');
             if (kind === 'chat' && scriptApi.getCurrentChatId?.() !== name) await scriptApi.openCharacterChat(name);
-            else if (kind === 'character' && typeof scriptApi.select_selected_character === 'function') scriptApi.select_selected_character(index, { switchMenu: true });
+            else if (kind === 'character' && !editorOpened && typeof scriptApi.select_selected_character === 'function') scriptApi.select_selected_character(index, { switchMenu: true });
             if (kind === 'character' && !document.getElementById('rightNavHolder')?.classList.contains('openDrawer')) {
                 document.getElementById('rightNavDrawerIcon')?.click();
             }
