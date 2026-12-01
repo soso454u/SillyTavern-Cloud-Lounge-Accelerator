@@ -1,4 +1,4 @@
-import { button, date, element, note, toolbar } from './resource-elements.js';
+import { button, date, element, note, select, selectField, toolbar } from './resource-elements.js';
 
 const CHAT_TIME = new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -11,17 +11,6 @@ const TEXT_FORMAT = {
     ALLOW_DATA_ATTR: false,
     RETURN_DOM_FRAGMENT: true,
 };
-
-function select(label, options) {
-    const control = element('select', null, 'cla-resource-select');
-    control.setAttribute('aria-label', label);
-    for (const [value, name] of options) {
-        const option = element('option', name);
-        option.value = value;
-        control.append(option);
-    }
-    return control;
-}
 
 export function mountResourceChatReader(details, target, initial) {
     const { item } = initial;
@@ -78,7 +67,7 @@ export function mountResourceChatReader(details, target, initial) {
                         if (result.rows[index]) display(words, result.rows[index].text);
                     });
                 });
-                speaker.append(version);
+                speaker.append(selectField(version));
             }
             section.append(speaker, words);
             output.append(section);
@@ -111,7 +100,7 @@ export function mountResourceChatReader(details, target, initial) {
     const appearance = select('阅读排版', [['regular', '默认字号'], ['large', '大字号'], ['serif', '衬线字体']]);
     appearance.addEventListener('change', () => { reader.dataset.appearance = appearance.value; });
     reader.append(heading, note([initial.character, initial.world && '世界书 · ' + initial.world].filter(Boolean).join(' · ')),
-        search, toolbar(appearance, perPage), output);
+        search, toolbar(selectField(appearance), selectField(perPage)), output);
     target.append(reader);
     render(initial);
 }

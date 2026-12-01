@@ -15,6 +15,21 @@ export function element(tag, content, className) {
     if (content != null) node.textContent = content;
     return node;
 }
+export function select(label, options = []) {
+    const control = element('select', null, 'cla-resource-select');
+    control.setAttribute('aria-label', label);
+    for (const [value, name] of options) {
+        const option = element('option', name);
+        option.value = value;
+        control.append(option);
+    }
+    return control;
+}
+export function selectField(control) {
+    const field = element('span', null, 'cla-resource-select-field');
+    field.append(control, icon('chevronDown'));
+    return field;
+}
 export function button(label, action) {
     const node = element('button', label, 'cla-resource-button');
     node.type = 'button';
@@ -67,6 +82,7 @@ const ICONS = {
     trash: 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
     edit: 'M15 3l6 6 M4 14L15 3l6 6-11 11-7 1z',
     chevron: 'M9 5l7 7-7 7',
+    chevronDown: 'M6 9l6 6 6-6',
     storage: 'M3 7l9-5 9 5-9 5z M3 12l9 5 9-5 M3 17l9 5 9-5',
     folder: 'M3 6h7l2 3h9v12H3z',
     characters: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 22v-4a8 6 0 0 1 16 0v4',

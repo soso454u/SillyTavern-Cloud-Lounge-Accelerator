@@ -95,12 +95,19 @@ async function settings(root, budget) {
     return { globals, extra, personas, persona };
 }
 
-function primaryWorld({ card, raw }) {
+export function primaryWorld({ card, raw }) {
     // V1 is converted by convertToV2 without a world field. The runtime
     // selects V2/V3 lore through the card data's extensions.world.
     const value = raw.spec === undefined ? undefined : card.extensions?.world;
     if (value != null && typeof value !== 'string') throw new ResourceError(422, '无法确认角色的世界书绑定');
     return value || '';
+}
+
+export async function linkedWorldFile(root, name) {
+    const dir = directoryPath(root, 'worlds');
+    const filename = name + '.json';
+    if (!name || !dir || !visibleName(filename)) return null;
+    return itemAt(root, dir + '/' + filename).then(({ item }) => item, () => null);
 }
 
 function briefCard({ card, raw }) {
@@ -172,11 +179,7 @@ async function characterDetails(root, item, cardData, signal, budget) {
     const issues = [];
     const rawWorld = primaryWorld(cardData);
     const addBook = async (name, source) => {
-        const dir = directoryPath(root, 'worlds');
-        const identifier = name + '.json';
-        let file;
-        if (dir && visibleName(identifier)) file = await itemAt(root, dir + '/' + identifier).then(result => result.item, () => null);
-        refs.push({ name, source, item: file });
+        refs.push({ name, source, item: await linkedWorldFile(root, name) });
     };
     if (rawWorld) await addBook(rawWorld, '角色绑定');
     try {

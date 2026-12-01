@@ -6,6 +6,7 @@ import { gzipSync, deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { createResourceRoutes } from '../server/resource-management.js';
 import { entryKey, ResourceClient } from '../modules/resource-client.js';
+import { prepareNativeDelete } from '../modules/resource-native.js';
 
 function chunk(type, data) {
     const bytes = Buffer.alloc(data.length + 12);
@@ -275,7 +276,17 @@ test('previews a card and its world together, but only removes the world after t
     assert.equal(early.ok, true);
     assert.equal((await call('/native/execute', await setup(early.plan, world), 'post')).code, 409);
 
-    const { plan, entries } = await preview([world, a, b]);
+    const cardOnly = await preview([a]);
+    assert.deepEqual(cardOnly.entries.map(entryKey), [entryKey(a)]);
+    const previewLinked = entries => call('/preview', { entries, includeLinkedWorlds: true }, 'post');
+    const linkedEarly = await previewLinked([a, b]);
+    const linked = linkedEarly.entries.at(-1);
+    assert.equal(entryKey(linked), entryKey(world));
+    assert.deepEqual(linked.linkedCards, [entryKey(a), entryKey(b)]);
+    const earlyWorld = await call('/native/execute', await setup(linkedEarly.plan, linked), 'post');
+    assert.match(earlyWorld.error, /关联角色卡尚未删除/);
+
+    const { plan, entries } = await previewLinked([a, b]);
     const client = new ResourceClient({ isBusy: () => false });
     client.request = async (endpoint, { body }) => {
         const result = await call(endpoint, body, 'post');
@@ -293,4 +304,75 @@ test('previews a card and its world together, but only removes the world after t
     assert.equal(result.failed, 0);
     await assert.rejects(get(world.path), { code: 'ENOENT' });
     assert.ok(await get('chats/A/retained.jsonl'));
+});
+
+test('keeps an optional linked world when a retained chat still references it', async t => {
+    const { put, call, all, get, freeze } = await fixture(t);
+    await put('characters/A.png', png(baseCard));
+    await put('worlds/shared.json', book);
+    freeze();
+    const [card] = await all('characters');
+    const { plan, entries } = await call('/preview', { entries: [card], includeLinkedWorlds: true }, 'post');
+    assert.equal(entries.length, 2);
+    const [, world] = entries;
+    await put('chats/A/retained.jsonl', chat('shared'));
+
+    const client = new ResourceClient({ isBusy: () => false });
+    client.request = async (endpoint, { body }) => {
+        const result = await call(endpoint, body, 'post');
+        if (!result.ok) throw new Error(result.error);
+        return result;
+    };
+    const result = await client.deleteItems(plan, entries, {
+        confirmUserData: true, signal: new AbortController().signal,
+        prepareNative: async () => execute => execute(),
+    });
+    assert.deepEqual([result.success, result.failed], [1, 1]);
+    assert.match(result.issues[0].reason, /世界书仍有引用/);
+    await assert.rejects(get(card.path), { code: 'ENOENT' });
+    assert.ok(await get(world.path));
+    assert.ok(await get('chats/A/retained.jsonl'));
+});
+
+test('deletes a selected orphan chat and protects active chats or restored characters', async t => {
+    const { put, call, all, get, freeze } = await fixture(t);
+    const orphanFolder = 'chats/顾冉';
+    await put(orphanFolder + '/01.jsonl', chat());
+    await put(orphanFolder + '/02.jsonl', chat());
+    await put('chats/其他角色/01.jsonl', chat());
+    freeze();
+    const [first, second] = await all(orphanFolder);
+    const preview = async item => call('/preview', { entries: [item] }, 'post');
+    const client = new ResourceClient({ isBusy: () => false });
+    client.request = async (endpoint, { body }) => {
+        const result = await call(endpoint, body, 'post');
+        if (!result.ok) throw new Error(result.error);
+        return result;
+    };
+    let active = first.native.name;
+    const events = [];
+    const scriptApi = { characters: [], getCurrentChatId: () => active, event_types: { CHAT_DELETED: 'deleted' },
+        eventSource: { emit: (...args) => events.push(args) } };
+    const remove = ({ plan, entries }) => client.deleteItems(plan, entries, {
+        confirmUserData: true, signal: new AbortController().signal,
+        prepareNative: action => prepareNativeDelete(action, { scriptApi, checkIdle() {} }),
+    });
+
+    const blocked = await remove(await preview(first));
+    assert.match(blocked.issues[0].reason, /当前聊天受保护/);
+    assert.ok(await get(first.path));
+    active = undefined;
+    const orphan = await preview(first);
+    assert.equal(orphan.entries[0].native.orphan, true);
+    assert.equal((await remove(orphan)).success, 1);
+    assert.deepEqual(events, [['deleted', first.native.name]]);
+    await assert.rejects(get(first.path), { code: 'ENOENT' });
+    assert.ok(await get('chats/其他角色/01.jsonl'));
+
+    const outdated = await preview(second);
+    await put('characters/顾冉.png', png(baseCard));
+    const restored = await remove(outdated);
+    assert.match(restored.issues[0].reason, /无法确认角色卡仍不存在/);
+    assert.ok(await get(second.path));
+    assert.equal((await preview(second)).entries[0].native.orphan, undefined);
 });

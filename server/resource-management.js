@@ -7,14 +7,15 @@ import { access, lstat, open, readFile } from 'node:fs/promises';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import {
     ResourceError, StorageScan, MAX_SELECTION, describe, deleteConfirmed, filesystemStats,
-    isWithin, listFiles, openRoot, resolveEntry, rootToken, stamp, visibleName,
+    isOrphanedCharacterChat, isWithin, listFiles, openRoot, resolveEntry, rootToken, stamp, visibleName,
 } from './resource-files.js';
 
 import { allowUserConfirmation, nativeAction } from './resource-rules.js';
 import { contentType, directoryPath, openContent, readCard, readChatHeader, validateArchive } from './resource-content.js';
-import { assertWorldUnreferenced, compareResources, contentPreview, linkedAvatarCache, relatedChats, worldReferences } from './resource-relations.js';
+import { assertWorldUnreferenced, compareResources, contentPreview, linkedAvatarCache, linkedWorldFile, primaryWorld, relatedChats, worldReferences } from './resource-relations.js';
 
 const keyFor = item => JSON.stringify([item.root, item.path]);
+const hasScopedNativeDelete = action => ['character', 'world'].includes(action?.kind) || action?.kind === 'chat' && action.orphan === true;
 const PREFIX = '/resources';
 const JOB_IDLE = 15_000;
 const PLAN_EXPIRY = 120_000;
@@ -372,16 +373,34 @@ export function createResourceRoutes(router, {
             }
             const removingCards = new Map([...entries.values()].filter(item => item.native?.kind === 'character')
                 .map(item => [item.path, item.stamp]));
+            const linkedWorlds = new Map();
             for (const next of entries.values()) {
                 if (work.aborted) throw new ResourceError(408, '删除预览超过时间上限，请缩小本次选择');
                 const root = getRoot(scope.roots, next.root);
                 if (next.native || next.risk === 'archived-chat') await requireRelations();
                 if (next.native?.kind === 'character') {
-                    const { card, raw } = await readCard(root, next.path, next.stamp, work);
+                    const cardData = await readCard(root, next.path, next.stamp, work);
+                    const { card, raw } = cardData;
                     next.cache = await linkedAvatarCache(root, next);
                     const impact = ['群组文件和未选中的聊天会保留。'];
-                    const primary = card.extensions?.world;
-                    if (typeof primary === 'string' && primary) impact.push('角色绑定的世界书：' + primary.slice(0, 180));
+                    let primary;
+                    try { primary = primaryWorld(cardData); }
+                    catch { impact.push('角色的主绑定世界书无法核实。'); }
+                    if (primary) {
+                        impact.push(`主绑定世界书「${primary.slice(0, 180)}」。`);
+                        if (body.includeLinkedWorlds === true) {
+                            const world = await linkedWorldFile(root, primary);
+                            if (world?.native?.kind === 'world') {
+                                const key = keyFor(world);
+                                if (!entries.has(key)) {
+                                    const linked = linkedWorlds.get(key) ?? { ...world, linkedCards: [],
+                                        impact: '删除角色卡后复核引用。仍有引用或无法核实时，保留这本世界书。' };
+                                    linked.linkedCards.push(keyFor(next));
+                                    linkedWorlds.set(key, linked);
+                                }
+                            } else impact.push('独立世界书文件缺失或暂不可删除。');
+                        }
+                    }
                     if (Array.isArray(card.character_book?.entries)) impact.push(`卡片内嵌的 ${card.character_book.entries.length} 个世界书条目随卡片删除。`);
                     const name = card.name ?? raw.name;
                     if (typeof name === 'string' && name) next.displayName = name.slice(0, 180);
@@ -390,6 +409,10 @@ export function createResourceRoutes(router, {
                 if (['chat', 'group-chat'].includes(next.native?.kind)) {
                     await readChatHeader(root, next.path, next.stamp, work);
                     next.impact = '只处理所选聊天文件。当前聊天需要先切换后才能删除。';
+                    if (isOrphanedCharacterChat(root, next.native)) {
+                        next.native.orphan = true;
+                        next.impact = '对应角色卡已不存在。只删除选中的聊天文件，当前聊天受保护。';
+                    }
                 }
                 if (next.native?.kind === 'world') {
                     await assertWorldUnreferenced(root, next, work, removingCards);
@@ -401,7 +424,7 @@ export function createResourceRoutes(router, {
                     next.impact = '仅删除这个 gzip 存档。保留同名普通聊天以及其余文件。';
                 }
             }
-            return savePlan(scope, [...entries.values()], 'manual', scope.roots);
+            return savePlan(scope, [...entries.values(), ...linkedWorlds.values()], 'manual', scope.roots);
         } finally { readers--; }
     });
 
@@ -441,7 +464,7 @@ export function createResourceRoutes(router, {
         const plan = readPlan(scope, body.plan);
         const state = plan.nativeRuns.get(body.key);
         const item = plan.entries.find(entry => keyFor(entry) === body.key);
-        if (!state?.ready || state.executed || state.receipt !== body.receipt || !['character', 'world'].includes(item?.native?.kind)) {
+        if (!state?.ready || state.executed || state.receipt !== body.receipt || !hasScopedNativeDelete(item?.native)) {
             throw new ResourceError(409, '当前删除操作无效或已执行');
         }
         if (writers.size) throw new ResourceError(429, '已有清理任务正在执行');
@@ -450,7 +473,12 @@ export function createResourceRoutes(router, {
         try {
             const root = getRoot(scope.roots, item.root);
             await checkNative(scope, item);
-            if (item.native.kind === 'world') await readBounded(() => assertWorldUnreferenced(root, item, signal));
+            if (item.native.kind === 'world') {
+                if (item.linkedCards && !item.linkedCards.some(key => plan.nativeRuns.get(key)?.mutation)) {
+                    throw new ResourceError(409, '关联角色卡尚未删除，已保留世界书');
+                }
+                await readBounded(() => assertWorldUnreferenced(root, item, signal));
+            }
             signal.throwIfAborted();
             if (plans.get(body.plan) !== plan) throw new ResourceError(409, '确认已取消，请重新检查');
             const removed = deleteConfirmed(root, item, 'manual', item.native.kind);
@@ -468,7 +496,7 @@ export function createResourceRoutes(router, {
         state.ready = false;
         const item = plan.entries.find(entry => keyFor(entry) === body.key);
         const root = getRoot(scope.roots, item.root);
-        const scoped = ['world', 'character'].includes(item.native.kind);
+        const scoped = hasScopedNativeDelete(item.native);
         const removed = scoped ? Boolean(state.mutation)
             : await resolveEntry(root, item.path).then(() => false, error => error.code === 'ENOENT');
         return { removed, size: removed ? item.size : 0, allocated: removed ? item.allocated : 0, cache: state.cache };

@@ -167,6 +167,10 @@ const server = createServer(async (request, response) => {
         if (endpoint === '/preview') {
             preview = [...rows, ...characters, ...worlds].filter(item => data.entries.some(entry => entry.path === item.path));
             if (preview.some(item => item.name === '权限示例.png')) return json({ ok: false, error: '服务端拒绝删除示例角色卡' }, 403);
+            const card = preview.find(item => item.name === '示范角色.png');
+            if (data.includeLinkedWorlds && card && !preview.includes(worlds[0])) {
+                preview.push({ ...worlds[0], linkedCards: [JSON.stringify([card.root, card.path])] });
+            }
             return json({ ok: true, plan: 'fixture-plan', entries: preview });
         }
         if (endpoint === '/native/prepare') {
@@ -356,7 +360,7 @@ try {
         await details.getByText('当前会话无法读取示例角色卡').waitFor();
         assert.equal(await denied.evaluate(element => element.classList.contains('is-selected')), true);
         assert.equal(await details.getByRole('button', { name: '重试' }).isVisible(), true);
-        await details.getByRole('button', { name: '仅删除角色卡' }).click();
+        await details.getByRole('button', { name: '删除角色卡' }).click();
         await details.getByText('服务端拒绝删除示例角色卡').waitFor();
         assert.equal(await page.getByRole('button', { name: '确认删除', exact: true }).count(), 0);
 
@@ -365,7 +369,7 @@ try {
         await details.getByRole('heading', { name: '关联聊天', exact: true }).waitFor();
         const select = target.locator('.cla-resource-file-name');
         assert.equal(await select.getAttribute('aria-pressed'), 'true');
-        await details.getByRole('button', { name: '仅删除角色卡' }).click();
+        await details.getByRole('button', { name: '删除角色卡' }).click();
         const confirmCard = page.getByRole('button', { name: '确认删除', exact: true });
         await confirmCard.waitFor();
         assert.equal(await confirmCard.isEnabled(), false);
@@ -499,6 +503,13 @@ async function appearanceSmoke(browser, url) {
         const inspector = page.locator('#cla-resource-inspector');
         const fits = () => page.locator('.cla-resource-content, .cla-resource-browser-scroll, .cla-resource-inspector')
             .evaluateAll(nodes => nodes.every(node => !node.clientWidth || node.scrollWidth <= node.clientWidth + 1));
+        const hasCustomArrows = comboboxes => comboboxes.evaluateAll(nodes => nodes.length > 0 && nodes.every(select => {
+            const icon = select.nextElementSibling;
+            const bounds = select.getBoundingClientRect();
+            const arrow = icon?.getBoundingClientRect();
+            return getComputedStyle(select).appearance === 'none' && arrow?.width > 0
+                && getComputedStyle(icon).pointerEvents === 'none' && arrow.right < bounds.right;
+        }));
         await page.getByRole('tab', { name: '小功能' }).click();
         await page.getByText('角色卡与世界书', { exact: true }).click();
         await page.getByRole('button', { name: '打开角色卡管理' }).click();
@@ -511,6 +522,12 @@ async function appearanceSmoke(browser, url) {
         await page.getByRole('button', { name: '文件列表', exact: true }).click();
         assert.equal(await page.locator('.cla-resource-file-list.is-grid').count(), 0);
         await page.getByRole('button', { name: '封面网格', exact: true }).click();
+        await page.getByLabel('排序与筛选', { exact: true }).click();
+        const filters = page.locator('.cla-resource-filter-menu').getByRole('combobox');
+        assert.equal(await filters.count(), 4);
+        assert.ok(await hasCustomArrows(filters));
+        await screenshot('filters');
+        await page.getByLabel('排序与筛选', { exact: true }).click();
 
         const search = page.getByRole('searchbox', { name: '搜索角色名或文件名' });
         await search.fill('书库演示');
@@ -537,18 +554,27 @@ async function appearanceSmoke(browser, url) {
             await page.keyboard.press('ArrowLeft');
             await page.keyboard.press('ArrowLeft');
         }
-        await inspector.getByRole('combobox', { name: '跳转角色详情' }).selectOption({ label: '备用开场白 1' });
+        const jump = inspector.getByRole('combobox', { name: '跳转角色详情' });
+        assert.ok(await hasCustomArrows(jump));
+        await jump.selectOption({ label: '备用开场白 1' });
         await inspector.getByText('另一段开场白', { exact: true }).waitFor();
         await inspector.getByRole('button', { name: '复制备用开场白 1' }).click();
         assert.equal(await page.evaluate(() => window.copiedText), '另一段开场白');
         await inspector.getByRole('heading', { name: '角色设定' }).scrollIntoViewIfNeeded();
         await screenshot('character');
 
-        await inspector.getByRole('button', { name: '删除角色卡及世界书' }).click();
+        await inspector.getByRole('button', { name: '删除角色卡' }).click();
         const confirmation = page.locator('.cla-resource-confirm');
         await confirmation.waitFor();
-        assert.equal(await confirmation.getByRole('checkbox', { name: '删除 示范角色.png' }).isDisabled(), true);
-        assert.equal(await confirmation.getByRole('checkbox', { name: '删除 示例世界书.json' }).isDisabled(), true);
+        const card = confirmation.getByRole('checkbox', { name: '删除 示范角色.png' });
+        const world = confirmation.getByRole('checkbox', { name: '同时删除主绑定世界书 示例世界书.json' });
+        assert.ok(await card.isChecked());
+        assert.equal(await world.isChecked(), false);
+        await world.check();
+        await confirmation.getByText(/选中 2 项 ·/).waitFor();
+        await card.uncheck();
+        assert.equal(await world.isChecked(), false);
+        assert.ok(await world.isDisabled());
         assert.equal(await confirmation.getByRole('button', { name: '确认删除', exact: true }).isDisabled(), true);
         await confirmation.getByRole('button', { name: '取消' }).click();
 
@@ -561,6 +587,7 @@ async function appearanceSmoke(browser, url) {
             assert.equal(await inspector.locator('.cla-resource-reader-text img').count(), 0);
             assert.ok(!requests.some(url => url.endsWith('/reader-image-must-not-load')));
         }
+        assert.ok(await hasCustomArrows(inspector.getByRole('combobox')));
         await inspector.getByRole('combobox', { name: '阅读排版' }).selectOption('large');
         await inspector.getByRole('combobox', { name: '第 2 条消息的回复版本' }).selectOption('0');
         await inspector.getByText('第一版正文', { exact: true }).waitFor();

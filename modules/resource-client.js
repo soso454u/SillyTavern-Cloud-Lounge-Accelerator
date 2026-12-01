@@ -57,8 +57,8 @@ export class ResourceClient {
         };
         // Remove selected chats before their card, and recheck worlds after cards.
         const characters = native.filter(item => item.native.kind === 'character');
-        const worlds = characters.length ? native.filter(item => item.native.kind === 'world') : [];
-        const ordinary = native.filter(({ native }) => native.kind !== 'character' && (!characters.length || native.kind !== 'world'));
+        const worlds = native.filter(item => item.native.kind === 'world' && (characters.length || item.linkedCards));
+        const ordinary = native.filter(item => item.native.kind !== 'character' && !worlds.includes(item));
         const runNative = async item => {
             signal.throwIfAborted();
             this.checkIdle();
@@ -114,18 +114,18 @@ export class ResourceClient {
         }
         const historyFailed = (result.failed || result.skipped) && (ordinary.some(item => ['chat', 'group-chat'].includes(item.native.kind))
             || direct.some(item => item.risk === 'archived-chat'));
-        let cardsRemoved = true;
+        const removedCards = new Set();
         for (const item of characters) {
             if (!historyFailed) {
-                if (!await runNative(item)) cardsRemoved = false;
+                if (await runNative(item)) removedCards.add(entryKey(item));
             } else {
-                cardsRemoved = false;
                 add({ success: 0, failed: 0, skipped: 1, size: 0, allocated: 0, issues: [{ path: item.path, reason: '所选聊天未全部删除，已保留角色卡' }] });
             }
         }
         for (const item of worlds) {
-            if (cardsRemoved) await runNative(item);
-            else add({ success: 0, failed: 0, skipped: 1, size: 0, allocated: 0, issues: [{ path: item.path, reason: '所选角色卡未全部删除，已保留世界书' }] });
+            const ready = item.linkedCards ? item.linkedCards.some(key => removedCards.has(key)) : removedCards.size === characters.length;
+            if (ready) await runNative(item);
+            else add({ success: 0, failed: 0, skipped: 1, size: 0, allocated: 0, issues: [{ path: item.path, reason: '关联角色卡未删除，已保留世界书' }] });
         }
         if (native.length) void this.request('/preview/cancel', { body: { plan }, keepalive: true }).catch(() => {});
         return result;

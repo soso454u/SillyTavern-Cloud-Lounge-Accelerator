@@ -2,7 +2,7 @@ import styles from '../resource.css';
 import { ResourceClient, backupUrl, entryKey, resourceFileUrl } from '../modules/resource-client.js';
 import { inspectResourceCaches, clearResourceCacheSelection } from '../modules/resource-cache.js';
 import { mountResourceDiagnostics } from './resource-diagnostics.js';
-import { button, check, date, element, icon, iconButton, note, number, pairs, size, toolbar } from './resource-elements.js';
+import { button, check, date, element, icon, iconButton, note, number, pairs, select, selectField, size, toolbar } from './resource-elements.js';
 import { ResourceDetails } from './resource-details.js';
 import { prepareNativeDelete, prepareNativeEdit } from '../modules/resource-native.js';
 import { copyDiagnosticText } from '../modules/interaction-diagnostics.js';
@@ -29,16 +29,6 @@ const UNAVAILABLE = '当前环境不支持';
 const CAN_DELETE = new Set(['safe', 'rebuild', 'backup', 'user-image']);
 const CATEGORY_COLORS = ['var(--SmartThemeQuoteColor)', 'var(--SmartThemeEmColor)', 'var(--SmartThemeBodyColor)'];
 
-function select(label, options) {
-    const control = element('select', null, 'cla-resource-select');
-    control.setAttribute('aria-label', label);
-    for (const [value, name] of options) {
-        const option = element('option', name);
-        option.value = value;
-        control.append(option);
-    }
-    return control;
-}
 function heading(title) { return element('h3', title); }
 
 export class ResourcePanel {
@@ -517,7 +507,7 @@ export class ResourcePanel {
         collections.id = 'cla-resource-navigation';
         const navigation = element('nav');
         navigation.setAttribute('aria-label', '资源分类');
-        collections.append(element('h3', '资源库'), roots, navigation);
+        collections.append(element('h3', '资源库'), selectField(roots), navigation);
         const navToggle = iconButton('资源导航', 'sidebar', () => {
             const open = workspace.classList.toggle('show-navigation');
             navToggle.setAttribute('aria-expanded', String(open));
@@ -559,7 +549,7 @@ export class ResourcePanel {
         const filterFields = element('div');
         for (const [label, control] of [['排序依据', sort], ['排序方向', order], ['文件大小', minimum], ['文件类型', category]]) {
             const field = element('label', label);
-            field.append(control);
+            field.append(selectField(control));
             filterFields.append(field);
         }
         filterMenu.append(filterLabel, filterFields);
@@ -1003,7 +993,7 @@ export class ResourcePanel {
             if (feedback) { feedback.hidden = false; feedback.textContent = '正在核对文件和删除范围…'; }
             this.client.checkIdle();
             const data = await this.client.request('/preview', {
-                body: { entries: entries.map(({ root, path, stamp }) => ({ root, path, stamp })) }, signal,
+                body: { entries: entries.map(({ root, path, stamp }) => ({ root, path, stamp })), includeLinkedWorlds: true }, signal,
             });
             if (!current()) return;
             if (feedback) feedback.hidden = true;
@@ -1028,7 +1018,7 @@ export class ResourcePanel {
         });
     }
 
-    showServerConfirmation(data, target, refresh, manual, { requiredCard, requiredWorld } = {}) {
+    showServerConfirmation(data, target, refresh, manual, { requiredCard } = {}) {
         if (!data.plan || !data.entries.length) {
             this.report('本次扫描未发现符合条件的文件。');
             return;
@@ -1051,10 +1041,12 @@ export class ResourcePanel {
         feedback.hidden = true;
         const list = element('div', null, 'cla-resource-confirm-list');
         for (const [index, item] of data.entries.entries()) {
-            const control = check(`删除 ${item.name}`, true);
-            control.disabled = [requiredCard, requiredWorld].some(required => required && entryKey(item) === entryKey(required));
+            const labelText = item.linkedCards ? `同时删除主绑定世界书 ${item.name}` : `删除 ${item.name}`;
+            const control = check(labelText, !item.linkedCards);
+            control.disabled = Boolean(requiredCard && entryKey(item) === entryKey(requiredCard));
             const label = element('label');
-            label.append(control, element('span', `${item.displayName ? item.displayName + ' · ' : ''}${this.rootName(item.root)}/${item.path} · ${size(item.size)} · ${RISKS[item.risk]}`));
+            const prefix = item.linkedCards ? '同时删除主绑定世界书 · ' : item.displayName ? item.displayName + ' · ' : '';
+            label.append(control, element('span', `${prefix}${this.rootName(item.root)}/${item.path} · ${size(item.size)} · ${RISKS[item.risk]}`));
             const row = element('div', null, 'cla-resource-confirm-row');
             row.append(label);
             if (item.impact) row.append(note(item.impact));
@@ -1076,7 +1068,9 @@ export class ResourcePanel {
             selected.set(entryKey(item), { item, control });
             control.addEventListener('change', update);
         }
-        const files = () => [...selected.values()].filter(({ control }) => control.checked).map(({ item }) => item);
+        const files = () => [...selected.values()]
+            .filter(({ item, control }) => control.checked && (!item.linkedCards || !control.disabled))
+            .map(({ item }) => item);
         const deleteButton = button('确认删除', () => this.run(async (signal, current) => {
             feedback.hidden = true;
             this.client.checkIdle();
@@ -1089,7 +1083,6 @@ export class ResourcePanel {
                 });
                 // Check the card can be removed before deleting any selected history.
                 if (requiredCard && entries.length > 1) await prepareNative(requiredCard.native);
-                if (requiredWorld) await prepareNative(requiredWorld.native, { removingAvatar: requiredCard.native.name });
                 const linkedCacheKeys = new Set(entries.map(entryKey).filter(key => caches.get(key)?.control.checked));
                 const result = await this.client.deleteItems(data.plan, entries, {
                     confirmUserData: verify.checked, confirmVectors: verifyVector.checked, linkedCacheKeys, signal, prepareNative,
@@ -1118,6 +1111,12 @@ export class ResourcePanel {
             } finally { update(); }
         }, { writing: true, onError: error => { feedback.hidden = false; feedback.textContent = error.message; } }));
         function update() {
+            for (const { item, control } of selected.values()) {
+                if (item.linkedCards) {
+                    control.disabled = !item.linkedCards.some(key => selected.get(key)?.control.checked);
+                    if (control.disabled) control.checked = false;
+                }
+            }
             const entries = files();
             const counted = [...entries];
             const chosen = new Set(entries.map(entryKey));
@@ -1143,8 +1142,7 @@ export class ResourcePanel {
             this.report('已取消删除');
         });
         deleteButton.classList.add('cla-resource-danger');
-        box.append(title, note(requiredWorld ? '先删除角色卡，再复核世界书引用。若复核失败，世界书会保留，结果会分别列出。'
-            : requiredCard ? '请核对角色卡、所选聊天及备份。'
+        box.append(title, note(requiredCard ? '请核对所选文件及备份。'
             : data.entries.some(item => item.native || item.risk === 'archived-chat') ? '只处理勾选的文件。用户数据删除后需要从备份恢复。'
                 : '可重建缓存下次访问可能重新生成。历史备份和上传图片删除后需要从备份恢复。'),
             list, totals, verifyLabel, vectorLabel, feedback, toolbar(cancel, deleteButton));

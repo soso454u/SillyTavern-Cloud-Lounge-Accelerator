@@ -89,6 +89,20 @@ dialog.popup.cla-resource-popup > .popup-body { min-height: 0; height: 100%; max
     margin: 0; padding: 0.3rem 0.55rem; border: 0 !important; border-radius: 8px;
     background: var(--cla-resource-sunken) !important; color: inherit; font: inherit; font-size: 0.76rem; box-shadow: none !important;
 }
+.cla-resource-dialog .cla-resource-select-field {
+    position: relative; display: inline-flex; min-width: 0; max-width: 100%; vertical-align: middle;
+}
+.cla-resource-dialog .cla-resource-select-field > select {
+    appearance: none; width: 100%; padding-inline-end: 1.9rem;
+}
+.cla-resource-dialog .cla-resource-select-field > .cla-ui-icon {
+    position: absolute; inset-inline-end: 0.55rem; top: 50%; transform: translateY(-50%);
+    width: 0.85rem; height: 0.85rem; stroke-width: 2; color: var(--cla-resource-muted); pointer-events: none;
+}
+@media (forced-colors: active) {
+    .cla-resource-dialog .cla-resource-select-field > select { appearance: auto; }
+    .cla-resource-dialog .cla-resource-select-field > .cla-ui-icon { display: none; }
+}
 .cla-resource-dialog .cla-resource-select option { color: var(--SmartThemeBodyColor); background: var(--cla-resource-surface); }
 .cla-resource-dialog .cla-resource-toolbar input[type=search] { flex: 1 1 9rem; }
 .cla-resource-dialog .cla-resource-workspace { display: grid; grid-template-columns: 10.75rem minmax(0, 1fr); min-width: 0; min-height: 0; }
@@ -97,8 +111,8 @@ dialog.popup.cla-resource-popup > .popup-body { min-height: 0; height: 100%; max
     padding: 1.15rem 0.65rem; background: var(--cla-resource-tint); border-inline-end: 1px solid var(--cla-resource-border);
 }
 .cla-resource-dialog .cla-resource-sidebar h3 { margin: 0 0 0.75rem 0.58rem; font-size: 0.73rem; color: var(--cla-resource-muted); }
-.cla-resource-dialog .cla-resource-sidebar > .cla-resource-select { width: 100%; margin-bottom: 0.75rem; }
-.cla-resource-dialog .cla-resource-sidebar.has-one-root > .cla-resource-select { display: none; }
+.cla-resource-dialog .cla-resource-sidebar > .cla-resource-select-field { width: 100%; margin-bottom: 0.75rem; }
+.cla-resource-dialog .cla-resource-sidebar.has-one-root > .cla-resource-select-field { display: none; }
 .cla-resource-dialog .cla-resource-sidebar nav { display: grid; gap: 0.12rem; }
 .cla-resource-dialog .cla-resource-sidebar nav .cla-resource-button {
     --cla-control-bg: transparent;
@@ -262,7 +276,8 @@ dialog.popup.cla-resource-popup > .popup-body { min-height: 0; height: 100%; max
 .cla-resource-dialog .cla-resource-reader-speaker time { font-size: 0.67rem; font-variant-numeric: tabular-nums; }
 .cla-resource-dialog .cla-resource-reader-speaker strong { color: var(--cla-resource-accent); }
 .cla-resource-dialog .cla-resource-reader-turn[data-role=user] .cla-resource-reader-speaker strong { color: inherit; }
-.cla-resource-dialog .cla-resource-reader-speaker select { min-height: 1.55rem; padding: 0.16rem 0.35rem; margin-inline-start: auto; font-size: 0.68rem; }
+.cla-resource-dialog .cla-resource-reader-speaker > .cla-resource-select-field { margin-inline-start: auto; }
+.cla-resource-dialog .cla-resource-reader-speaker .cla-resource-select-field > select { min-height: 1.55rem; padding-block: 0.16rem; font-size: 0.68rem; }
 .cla-resource-dialog .cla-resource-reader-text { font-size: 0.98rem; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cla-resource-dialog .cla-resource-reader-text:has(> *) { white-space: normal; }
 .cla-resource-dialog .cla-resource-reader[data-appearance=large] .cla-resource-reader-text { font-size: 1.2rem; }

@@ -1,7 +1,7 @@
 import { entryKey, resourceFileUrl } from '../modules/resource-client.js';
 import { copyDiagnosticText } from '../modules/interaction-diagnostics.js';
 import { mountResourceChatReader } from './resource-chat-reader.js';
-import { button, check, date, element, icon, iconButton, note, pairs, size, toolbar } from './resource-elements.js';
+import { button, check, date, element, icon, iconButton, note, pairs, select, selectField, size, toolbar } from './resource-elements.js';
 
 const FIELDS = {
     description: '角色描述', personality: '性格', scenario: '情景', first_mes: '开场白', mes_example: '对话示例',
@@ -212,7 +212,7 @@ export class ResourceDetails {
         const actions = toolbar(...(edit ? [edit] : []), copy, ...(supported ? [backup(item)] : []));
         actions.classList.add('cla-resource-detail-actions');
         if (this.panel.selectable(item)) {
-            const remove = iconButton(character ? '仅删除角色卡' : '删除文件', 'trash',
+            const remove = iconButton(character ? '删除角色卡' : '删除文件', 'trash',
                 () => this.panel.confirmFiles([item], this.host, back, { feedback: this.status }));
             remove.classList.add('cla-resource-danger');
             actions.append(remove);
@@ -229,7 +229,7 @@ export class ResourceDetails {
             return;
         }
         void this.request('/content', item, {}, data => {
-            if (data.type === 'character') this.character(body, data, actions);
+            if (data.type === 'character') this.character(body, data);
             else if (data.type === 'world') this.world(body, data);
             else mountResourceChatReader(this, body, data);
         });
@@ -251,16 +251,8 @@ export class ResourceDetails {
         return frame;
     }
 
-    character(target, data, actions) {
+    character(target, data) {
         const { item, card } = data;
-        const world = data.refs.find(reference => reference.source === '角色绑定')?.item;
-        if (item.native?.kind === 'character' && world?.native?.kind === 'world') {
-            const remove = button('删除角色卡及世界书', () => this.panel.confirmFiles(
-                [item, world], this.host, null, { requiredCard: item, requiredWorld: world, feedback: this.status },
-            ));
-            remove.classList.add('cla-resource-danger');
-            actions.append(remove);
-        }
         const image = element('img', null, 'cla-resource-avatar');
         image.alt = card.name || '角色头像';
         const hero = element('header', null, 'cla-resource-character-hero');
@@ -279,10 +271,8 @@ export class ResourceDetails {
         });
         image.src = resourceFileUrl('avatar', item);
         hero.append(image, info);
-        const jump = element('select', null, 'cla-resource-select');
-        jump.setAttribute('aria-label', '跳转角色详情');
-        jump.append(element('option', '跳转到…'));
-        target.append(hero, jump);
+        const jump = select('跳转角色详情', [['', '跳转到…']]);
+        target.append(hero, selectField(jump));
         const profile = element('section', null, 'cla-resource-detail-group');
         profile.append(element('h4', '角色设定'));
         const anchors = renderFields(profile, card);

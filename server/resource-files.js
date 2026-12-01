@@ -222,11 +222,23 @@ export async function listFiles(root, options, signal) {
 
 function confirmOrphan(root, rule, allowRecent = false) {
     if ((!rule?.old && !allowRecent) || !rule?.source) return false;
-    const relative = path.relative(root.path, rule.source);
-    const directory = verifyPathSync(root, relative.split(path.sep));
+    return sourceFileMissing(root, rule.source, rule.name);
+}
+
+function sourceFileMissing(root, source, name) {
+    if (!visibleName(name)) return false;
+    const relative = path.relative(root.path, source).split(path.sep).join('/');
+    const directory = verifyPathSync(root, parts(relative));
     if (!directory.stat.isDirectory()) return false;
-    try { lstatSync(path.join(directory.full, rule.name)); return false; }
+    try { lstatSync(path.join(directory.full, name)); return false; }
     catch (error) { return error?.code === 'ENOENT'; }
+}
+
+export function isOrphanedCharacterChat(root, action) {
+    const characters = root.directories?.characters;
+    if (action?.kind !== 'chat' || !characters || characters === root.path) return false;
+    try { return sourceFileMissing(root, characters, action.avatar); }
+    catch { return false; }
 }
 
 function verifyPathSync(root, segments) {
@@ -251,7 +263,11 @@ export function deleteConfirmed(root, entry, mode, expectedNative) {
         const previous = rulePath.stat;
         const vector = mode === 'manual' && entry.risk === 'vector' && isVectorIndex(root, entry.path, previous);
         const archive = mode === 'manual' && entry.risk === 'archived-chat' && archivedChat(root, entry.path, previous);
-        const native = expectedNative && nativeAction(root, entry.path, previous)?.kind === expectedNative;
+        const action = expectedNative ? nativeAction(root, entry.path, previous) : null;
+        const native = action?.kind === expectedNative && Boolean(action);
+        if (expectedNative === 'chat' && !isOrphanedCharacterChat(root, action)) {
+            return { skipped: '无法确认角色卡仍不存在，请刷新目录' };
+        }
         const rule = vector || archive || native ? { risk: entry.risk } : cleanupRule(root, entry.path, previous);
         if (!rule || (mode !== 'manual' && ['backup', 'user-image'].includes(rule.risk)) || stamp(previous) !== entry.stamp || (['safe', 'linked-cache'].includes(mode) && !confirmOrphan(root, rule, mode === 'linked-cache'))) return { skipped: '文件已变化或不符合清理条件' };
         let target = rulePath.full;

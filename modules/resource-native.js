@@ -109,7 +109,7 @@ export async function prepareNativeEdit(action, { scriptApi, checkIdle }) {
     throw new Error('酒馆未提供此项目的编辑入口');
 }
 
-export async function prepareNativeDelete(action, { scriptApi, checkIdle, getRequestHeaders, deletingCharacter, removingAvatar }) {
+export async function prepareNativeDelete(action, { scriptApi, checkIdle, getRequestHeaders, deletingCharacter }) {
     checkIdle();
     const { kind, name } = action;
     if (kind === 'chat' || kind === 'group-chat') {
@@ -119,6 +119,19 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
         };
         checkChat();
         if (kind === 'chat') {
+            if (action.orphan) {
+                const checkOrphan = () => {
+                    if (typeof scriptApi?.getCurrentChatId !== 'function') throw new Error('酒馆无法确认当前聊天');
+                    checkChat();
+                    if (indexFor(scriptApi, action.avatar) >= 0) throw new Error('酒馆列表仍有对应角色，请刷新后重新预览');
+                };
+                checkOrphan();
+                return async execute => {
+                    checkOrphan();
+                    await execute();
+                    await scriptApi.eventSource?.emit(scriptApi.event_types.CHAT_DELETED, name);
+                };
+            }
             const index = indexFor(scriptApi, action.avatar);
             if (index < 0 || typeof scriptApi.deleteCharacterChatByName !== 'function') throw new Error('酒馆无法确认此聊天关联的角色');
             return async () => {
@@ -172,11 +185,11 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
     if (kind === 'world') {
         const worldApi = await import('../../../../world-info.js');
         const { power_user } = await import('../../../../power-user.js');
-        const checkLiveReferences = (excludedAvatar) => {
+        const checkLiveReferences = () => {
             checkIdle();
             if (worldApi.selected_world_info?.includes(name) || scriptApi.chat_metadata?.world_info === name
                 || worldApi.world_info?.charLore?.some(row => row.extraBooks?.includes(name))
-                || scriptApi.characters?.some(character => character.data?.extensions?.world === name && (!excludedAvatar || character.avatar !== excludedAvatar))
+                || scriptApi.characters?.some(character => character.data?.extensions?.world === name)
                 || document.getElementById('character_world')?.value === name
                 || power_user?.persona_description_lorebook === name
                 || Object.values(power_user?.persona_descriptions ?? {}).some(persona => persona?.lorebook === name)) {
@@ -188,7 +201,7 @@ export async function prepareNativeDelete(action, { scriptApi, checkIdle, getReq
             }
             return true;
         };
-        checkLiveReferences(removingAvatar);
+        checkLiveReferences();
         return async execute => {
             checkLiveReferences();
             await execute();
