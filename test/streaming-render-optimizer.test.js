@@ -331,7 +331,7 @@ test('native autoscroll cannot indefinitely extend the post-gesture budget', asy
 });
 
 test('a render slower than the previous 125ms cap still gets idle time after it completes',async t=>{
-    const f=fixture(t,{cost:300});
+    const f=fixture(t,{cost:300, renderNodes:[{ nodeType: 3, length: 86518 }]});
     await f.token('slow',0); // finishes at 300; recovery is 600ms.
     await f.token('must skip',301);
     await f.token('still idle',899);
@@ -341,6 +341,7 @@ test('a render slower than the previous 125ms cap still gets idle time after it 
     const report=f.optimizer.getReport();
     assert.equal(report.maxPreviewMs,300);
     assert.equal(report.maxRecoveryMs,600);
+    assert.equal(f.samples,0,'render timing already provides the maximum needed recovery');
     assert.equal(report.skippedPreviews,2);
     await f.processor.finalizeIntermediaryMessage(7,'complete');
     assert.equal(f.renders.at(-1)[1],'complete');

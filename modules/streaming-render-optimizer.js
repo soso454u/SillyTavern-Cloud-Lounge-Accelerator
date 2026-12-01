@@ -99,6 +99,7 @@ export class StreamingRenderOptimizer {
         });
         this.interval = PREVIEW_INTERVAL_MS[profile];
         this.profile = profile;
+        this.maxComplexityInterval = getComplexityInterval({ tier: 'heavy' }, profile);
         this.report.profile = profile;
         for (const [name, handler] of [
             [this.eventTypes.STREAM_TOKEN_RECEIVED, this.onToken],
@@ -170,25 +171,23 @@ export class StreamingRenderOptimizer {
             finally { if (preview && epoch === state.epoch) state.previewPending = false; }
             if (preview && epoch === state.epoch && optimizer.current === state) {
                 state.messageId = messageId;
-                // Formatting time alone excludes subsequent browser layout and
-                // helper iframe work. Size the recovery from actual output too,
-                // including regex-inserted HTML that is absent from raw tokens.
-                let complexityInterval = 0;
-                try {
-                    const root = optimizer.document?.querySelector?.(`#chat .mes[mesid="${messageId}"] .mes_text`);
-                    const sample = measureRenderComplexity(root, optimizer.document);
-                    complexityInterval = getComplexityInterval(sample, optimizer.profile);
-                    optimizer.report.renderComplexity = sample;
-                } catch {
-                    // Optional sampling must never fail a native render.
-                }
                 const finishedAt = optimizer.now();
                 const cost = Math.max(0, finishedAt - now);
                 const interval = finishedAt < optimizer.scrollingUntil ? SCROLL_INTERVAL_MS : optimizer.interval;
-                const recovery = Math.max(interval, complexityInterval, Math.min(cost >= 1000 ? 4000 : 1000, cost * 2));
-                // Recovery starts AFTER native formatting finishes. A costly
-                // pass must never consume its own idle interval and immediately
-                // start another pass (the old start-time deadline did that).
+                let recovery = Math.max(interval, Math.min(cost >= 1000 ? 4000 : 1000, cost * 2));
+                // Inspect rendered HTML only if it could extend the recovery.
+                // Timing alone misses layout and content added by regex.
+                optimizer.report.renderComplexity = null;
+                if (recovery < optimizer.maxComplexityInterval) {
+                    try {
+                        const root = optimizer.document?.querySelector?.(`#chat .mes[mesid="${messageId}"] .mes_text`);
+                        const sample = measureRenderComplexity(root, optimizer.document);
+                        recovery = Math.max(recovery, getComplexityInterval(sample, optimizer.profile));
+                        optimizer.report.renderComplexity = sample;
+                    } catch {
+                        // Optional sampling must never fail a native render.
+                    }
+                }
                 state.nextAt = finishedAt + recovery;
                 // A task yield does not guarantee that the browser ran a frame.
                 // Do not pile another full-message replacement onto the same

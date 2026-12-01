@@ -136,6 +136,45 @@ test('character resource phases remain separate from CPU and server claims', () 
     assert.doesNotMatch(JSON.stringify(report), /private=true/);
 });
 
+test('manual capture records history loading and native swipe milestones without message data', () => {
+    const env = fixture();
+    const handlers = new Map();
+    const eventTypes = Object.fromEntries(['MORE_MESSAGES_LOADED', 'MESSAGE_SWIPED', 'CHAT_CHANGED'].map(name => [name, name]));
+    const eventSource = {
+        on: (name, callback) => handlers.set(name, callback),
+        removeListener: name => handlers.delete(name),
+    };
+    const frames = new Map();
+    let frame = 0;
+    env.windowRef.requestAnimationFrame = callback => { frames.set(++frame, callback); return frame; };
+    env.windowRef.cancelAnimationFrame = id => frames.delete(id);
+    const runFrames = () => {
+        const batch = [...frames.values()];
+        frames.clear();
+        for (const callback of batch) callback();
+    };
+    const diagnostics = new PerformanceDiagnostics(env.windowRef, { eventSource, eventTypes });
+    assert.equal(handlers.size, 0);
+    diagnostics.start();
+    env.advance(20);
+    env.documentListeners.get('click')({ target: { closest: selector => selector === '#show_more_messages' }, timeStamp: 20 });
+    env.advance(40);
+    handlers.get('MORE_MESSAGES_LOADED')();
+    env.advance(50);
+    handlers.get('MESSAGE_SWIPED')('private-message-id');
+    env.advance(55);
+    runFrames();
+    env.advance(65);
+    runFrames();
+    const report = diagnostics.stop();
+    assert.deepEqual(report.interactions, [
+        { operation: 'history-loaded', atMs: 20, domUpdateMs: 20, nextFrameMs: 45 },
+        { operation: 'message-swiped', atMs: 50, domUpdateMs: undefined, nextFrameMs: 15 },
+    ]);
+    assert.doesNotMatch(JSON.stringify(report), /private-message-id/);
+    assert.equal(handlers.size + frames.size + env.timers.size, 0);
+});
+
 test('long-frame diagnostics include safe function and code-offset attribution without source URLs', () => {
     const env = fixture();
     const diagnostics = new PerformanceDiagnostics(env.windowRef);

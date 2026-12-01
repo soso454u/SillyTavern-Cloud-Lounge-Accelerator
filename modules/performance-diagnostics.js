@@ -13,7 +13,7 @@ const DATA_OPERATIONS = new Map([
     ['/api/characters/create', 'character-create'], ['/api/characters/delete', 'character-delete'],
     ['/api/characters/duplicate', 'character-duplicate'], ['/api/characters/rename', 'character-rename'],
     ['/api/characters/edit-attribute', 'character-edit-attribute'],
-    ['/api/groups/all', 'group-list'], ['/api/worldinfo/import', 'world-import'],
+    ['/api/groups/all', 'group-list'], ['/api/chats/get', 'chat-get'], ['/api/worldinfo/import', 'world-import'],
     ['/api/worldinfo/get', 'world-get'], ['/api/settings/get', 'settings-list'],
 ]);
 
@@ -169,7 +169,7 @@ export class PerformanceDiagnostics {
             lifecycleStart: this.getLifecycleDiagnostics?.() || null,
             world: null, scroll: null, scrollTimer: null, timer: null, heapTimer: null,
             heapStages: [{ stage: 'start', atMs: 0, ...this.readHeap() }],
-            generations: [], generation: null, awaitingRendered: null, regenerateClickAt: null,
+            generations: [], generation: null, awaitingRendered: null, regenerateClickAt: null, historyClickAt: null,
         };
         const listen = (element, name, callback) => {
             if (!element) return;
@@ -199,6 +199,8 @@ export class PerformanceDiagnostics {
             if (event.target?.closest?.('#option_regenerate')) {
                 current.regenerateClickAt = this.eventTime(event);
                 this.record(current, 'interactions', { operation: 'regenerate-click', atMs: ms(current.regenerateClickAt - current.start) });
+            } else if (target?.closest?.('#show_more_messages')) {
+                current.historyClickAt = this.eventTime(event);
             } else if (event.target?.closest?.('#extensionsMenuButton, #extensions-settings-button .drawer-toggle')) {
                 this.afterFrame(current, 'extensions-toggle', this.eventTime(event));
             } else if (event.target?.closest?.('#ai-config-button .drawer-toggle, #completion_prompt_manager .prompt-manager-toggle-action')) {
@@ -230,6 +232,8 @@ export class PerformanceDiagnostics {
                 this.characterStage(current, operation, now);
                 if (name === 'CHARACTER_PAGE_LOADED' || name === 'CHARACTER_EDITOR_OPENED') {
                     this.afterFrame(current, `character-${operation}`, now);
+                } else if (name === 'CHAT_LOADED') {
+                    this.afterFrame(current, 'chat-loaded', now);
                 }
             });
         }
@@ -293,8 +297,15 @@ export class PerformanceDiagnostics {
             this.characterStage(current, 'chat-changed', this.performance.now());
             this.endGeneration(current, 'chat-changed');
             current.awaitingRendered = null;
-            current.regenerateClickAt = null;
+            current.regenerateClickAt = current.historyClickAt = null;
         });
+        listenEvent('MORE_MESSAGES_LOADED', () => {
+            const now = this.performance.now();
+            const intent = current.historyClickAt;
+            current.historyClickAt = null;
+            this.afterFrame(current, 'history-loaded', intent ?? now, intent === null ? undefined : now);
+        });
+        listenEvent('MESSAGE_SWIPED', () => this.afterFrame(current, 'message-swiped', this.performance.now()));
 
         listen(worldRoot, 'click', event => {
             const target = event.target;
