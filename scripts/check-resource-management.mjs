@@ -72,7 +72,7 @@ ${markdown ? '<script src="/fixture-showdown.js"></script>' : ''}<script>window.
 <div id="WorldInfo" class="closedDrawer"></div><button id="WIDrawerIcon" onclick="window.worldOpens=(window.worldOpens||0)+1;document.getElementById('WorldInfo').classList.remove('closedDrawer')">Native worlds</button>
 <select id="fixture-native-preset" hidden><option value="native-value">示例预设</option></select>
 <select id="world_editor_select" hidden><option value="">选择世界书</option><option value="0" selected>示例世界书</option></select>
-<div id="extensions_settings2"></div><div id="chat"><div class="mes" mesid="1">Fixture</div></div>
+<div id="extensions_settings2"></div><div id="world_info_pagination" hidden><select class="J-paginationjs-size-select"></select></div><div id="chat"><div class="mes" mesid="1">Fixture</div></div>
 <script type="module">
 import { SettingsPanel } from '/ui/panel.js';
 import { PerformanceDiagnostics } from '/modules/performance-diagnostics.js';
@@ -90,7 +90,7 @@ const cacheController = { findRegistration: async () => null, isOurs: () => fals
 const settings = {};
 window.settingsPanel = new SettingsPanel({
     settings, onSettingChange: async (key, value) => { settings[key] = value; }, getStatus: async () => ({}),
-    worldInfoPageSize: { read: async () => 25, set: async () => {} },
+    worldInfoPageSize: { read: async () => { window.worldInfoReads = (window.worldInfoReads ?? 0) + 1; return 25; } },
     resourceOptions: {
         openTransfer: async () => { window.transferOpens = (window.transferOpens ?? 0) + 1; },
         closeTransfer: () => {},
@@ -512,6 +512,15 @@ async function appearanceSmoke(browser, url) {
         page.on('request', request => requests.push(request.url()));
         await page.addInitScript(() => {
             Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedText = text; } } });
+            window.resourcePointerListeners = 0;
+            const add = document.addEventListener.bind(document);
+            document.addEventListener = (name, callback, options) => {
+                if (name === 'pointerdown' && options?.signal) {
+                    window.resourcePointerListeners++;
+                    options.signal.addEventListener('abort', () => { window.resourcePointerListeners--; }, { once: true });
+                }
+                return add(name, callback, options);
+            };
         });
         await page.goto(url + (light ? '/?light' : '/'));
         await page.addStyleTag({ content: '.menu_button,.text_pole{border:1px solid #8b998b!important;box-shadow:0 0 0 1px #8b998b!important} summary{list-style:disclosure-closed}' });
@@ -531,6 +540,19 @@ async function appearanceSmoke(browser, url) {
             return getComputedStyle(select).appearance === 'none' && arrow?.width > 0
                 && getComputedStyle(icon).pointerEvents === 'none' && arrow.right < bounds.right;
         }));
+        assert.equal(await page.locator('[data-cla-page] > *').count(), 0, 'startup mounts only settings navigation');
+        if (label === 'desktop-light') {
+            await page.getByRole('tab', { name: '聊天显示' }).click();
+            await page.locator('[data-cla-setting="worldInfoPageSize"]:enabled').waitFor();
+            assert.equal(await page.evaluate(() => window.worldInfoReads), 1);
+            await page.getByRole('tab', { name: '常用' }).click();
+            assert.equal(await page.locator('[data-cla-setting="worldInfoPageSize"]').count(), 0);
+            await page.locator('#world_info_pagination select').dispatchEvent('change');
+            assert.equal(await page.evaluate(() => window.worldInfoReads), 1, 'the native pager listener is gone when hidden');
+            assert.equal(await page.locator('[data-cla-advanced]').count(), 0, 'advanced rows wait for disclosure');
+            await page.getByText('高级信息', { exact: true }).click();
+            await page.locator('[data-cla-advanced="version"]').waitFor();
+        }
         await page.getByRole('tab', { name: '小功能' }).click();
         await page.getByText('角色卡与世界书', { exact: true }).click();
         await page.getByRole('button', { name: '打开角色卡管理' }).click();
@@ -647,8 +669,15 @@ async function appearanceSmoke(browser, url) {
         const summary = inspector.locator('.cla-resource-world-entry summary').first();
         await summary.waitFor();
         assert.equal(await summary.locator('.cla-resource-badge').textContent(), '启用');
+        const worldText = inspector.locator('.cla-resource-world-entry pre').first();
+        assert.equal(await worldText.count(), 0, 'collapsed entries have no text nodes or copy controls');
         await summary.click();
+        await worldText.waitFor();
         assert.ok(await inspector.getByText('保留世界书完整正文', { exact: true }).isVisible());
+        await summary.click();
+        await worldText.waitFor({ state: 'detached' });
+        await summary.click();
+        await worldText.waitFor();
         assert.ok(await fits(), label + ' world layout fits');
         await screenshot('world');
         await inspector.getByRole('button', { name: '删除文件' }).click();
@@ -696,7 +725,13 @@ async function appearanceSmoke(browser, url) {
         await page.waitForFunction(() => document.querySelector('.cla-resource-file img')?.naturalWidth > 0);
         await first.locator('.cla-resource-file-name').click();
         await page.waitForFunction(() => document.querySelector('.cla-resource-image-preview img')?.naturalWidth > 0);
+        await page.evaluate(() => { window.previousPreviewImage = document.querySelector('.cla-resource-image-preview img'); });
         await inspector.getByRole('button', { name: '关闭预览', exact: true }).click();
+        assert.ok(await page.evaluate(() => {
+            const image = window.previousPreviewImage;
+            delete window.previousPreviewImage;
+            return !image.isConnected && !image.hasAttribute('src') && image.onerror === null;
+        }), 'closing image preview detaches it and releases its source and callback');
         await page.getByRole('button', { name: '多选文件' }).click();
         await first.locator('.cla-resource-file-name').click();
         await page.locator('.cla-resource-file').nth(1).locator('.cla-resource-file-name').click();
@@ -749,6 +784,19 @@ async function appearanceSmoke(browser, url) {
         }
         await page.getByRole('button', { name: '关闭', exact: true }).click();
         await page.getByRole('dialog').waitFor({ state: 'detached' });
+        if (label === 'desktop-light') {
+            assert.equal(await page.evaluate(() => window.resourcePointerListeners), 0);
+            const open = page.getByRole('button', { name: '打开角色卡管理' });
+            for (let cycle = 0; cycle < 10; cycle++) {
+                await open.click();
+                await page.locator('.cla-resource-file').first().waitFor();
+                assert.equal(await page.evaluate(() => window.resourcePointerListeners), 1);
+                await page.getByRole('button', { name: '关闭', exact: true }).click();
+                await page.getByRole('dialog').waitFor({ state: 'detached' });
+                assert.equal(await page.evaluate(() => window.resourcePointerListeners), 0);
+                assert.equal(await page.locator('.cla-resource-dialog, .cla-resource-file').count(), 0);
+            }
+        }
         assert.deepEqual(errors, []);
         await page.close();
     }

@@ -35,27 +35,39 @@ function backup(item, endpoint = 'download') {
     return link;
 }
 
+const foldContents = new WeakMap();
+
 function plain(title, content) {
     const node = element('details', null, 'cla-resource-text');
     const summary = element('summary');
     summary.append(icon('chevron'), element('span', title));
-    const text = element('pre', content || '—');
-    node.append(summary, text);
+    node.append(summary);
+    foldContents.set(node, { title, content });
+    return node;
+}
+
+function syncFold(node) {
+    const field = foldContents.get(node);
+    if (!field) return;
+    if (!node.open) {
+        while (node.lastElementChild !== node.firstElementChild) node.lastElementChild.remove();
+        return;
+    }
+    if (node.childElementCount > 1) return;
+    const content = typeof field.content === 'function' ? field.content() : field.content;
+    node.append(element('pre', content || '—'));
     if (content) {
-        const copy = button('复制内容', () => {
-            void copyDiagnosticText(content).then(() => { copy.textContent = '已复制'; }, () => { copy.textContent = '复制失败'; });
-        });
-        copy.setAttribute('aria-label', '复制' + title);
-        copy.classList.add('cla-resource-field-copy');
+        const copy = element('button', '复制内容', 'cla-resource-button cla-resource-field-copy');
+        copy.type = 'button';
+        copy.setAttribute('aria-label', '复制' + field.title);
         node.append(copy);
     }
-    return node;
 }
 
 function renderEntries(root, entries) {
     for (const entry of entries) {
         const node = plain(entry.name || '未命名条目',
-            [entry.primary.length ? '关键词  ' + entry.primary.join('，') : '', entry.secondary.length ? '辅助关键词  ' + entry.secondary.join('，') : '',
+            () => [entry.primary.length ? '关键词  ' + entry.primary.join('，') : '', entry.secondary.length ? '辅助关键词  ' + entry.secondary.join('，') : '',
                 Object.entries(entry.conditions ?? {}).map(([key, value]) => (CONDITIONS[key] ?? key) + ' ' + (typeof value === 'boolean' ? value ? '是' : '否' : value)).join(' · '),
                 entry.content].filter(Boolean).join('\n\n'));
         node.classList.add('cla-resource-world-entry');
@@ -109,6 +121,30 @@ export class ResourceDetails {
     constructor(panel, host) {
         this.panel = panel;
         this.host = host;
+        this.events = new AbortController();
+        host.addEventListener('toggle', event => syncFold(event.target), { capture: true, signal: this.events.signal });
+        host.addEventListener('click', event => {
+            const copy = event.target.closest?.('.cla-resource-field-copy');
+            if (!copy) return;
+            void copyDiagnosticText(copy.previousElementSibling.textContent).then(
+                () => { if (copy.isConnected) copy.textContent = '已复制'; },
+                () => { if (copy.isConnected) copy.textContent = '复制失败'; },
+            );
+        }, { signal: this.events.signal });
+    }
+
+    releaseImage() {
+        if (!this.previewImage) return;
+        this.previewImage.onerror = null;
+        this.previewImage.removeAttribute('src');
+        this.previewImage = null;
+    }
+
+    destroy() {
+        this.events.abort();
+        this.releaseImage();
+        this.item = this.status = null;
+        this.host.replaceChildren();
     }
 
     renderEmpty() {
@@ -138,6 +174,7 @@ export class ResourceDetails {
         if (this.panel.work?.writing) return;
         this.panel.work?.abort();
         this.panel.work = null;
+        this.releaseImage();
         this.item = this.status = null;
         this.panel.fileWorkspace.classList.remove('has-selection', 'focus-inspector');
         this.panel.updateFileSelection();
@@ -170,6 +207,9 @@ export class ResourceDetails {
 
     open(item, back) {
         if (this.panel.work?.writing) return;
+        this.panel.work?.abort();
+        this.panel.work = null;
+        this.releaseImage();
         this.panel.removeConfirmation();
         const workspace = this.panel.fileWorkspace;
         const image = item.root === 'user' && item.category === 'images' && /\.(?:png|jpe?g|webp|gif|bmp|avif|apng)$/iu.test(item.name);
@@ -239,13 +279,15 @@ export class ResourceDetails {
     image(item) {
         const frame = element('div', null, 'cla-resource-image-preview');
         const load = () => {
-            const image = element('img');
+            this.releaseImage();
+            const image = this.previewImage = element('img');
             image.alt = item.name;
             image.decoding = 'async';
             frame.replaceChildren(image);
-            image.addEventListener('error', () => frame.replaceChildren(
-                note('图片无法读取。请刷新目录并检查服务端插件是否已更新。'), button('重试', load),
-            ), { once: true });
+            image.onerror = () => {
+                this.releaseImage();
+                frame.replaceChildren(note('图片无法读取。请刷新目录并检查服务端插件是否已更新。'), button('重试', load));
+            };
             image.src = resourceFileUrl('image', item);
         };
         load();
@@ -254,8 +296,9 @@ export class ResourceDetails {
 
     character(target, data) {
         const { item, card } = data;
-        const image = element('img', null, 'cla-resource-avatar');
+        const image = this.previewImage = element('img', null, 'cla-resource-avatar');
         image.alt = card.name || '角色头像';
+        image.decoding = 'async';
         const hero = element('header', null, 'cla-resource-character-hero');
         const info = element('div');
         const author = card.fields.creator;
@@ -265,11 +308,14 @@ export class ResourceDetails {
             ['格式', `PNG · ${format}`], ['大小', size(item.size)], ['修改时间', date(item.modified)],
             ...(author ? [['作者', author]] : []), ...(version ? [['版本', version]] : []),
         ]));
-        image.addEventListener('error', () => {
+        image.onerror = () => {
             const fallback = this.panel.options.scriptApi?.getThumbnailUrl?.('avatar', item.name);
             if (fallback && image.getAttribute('src') !== fallback) image.src = fallback;
-            else image.replaceWith(icon('characters'));
-        });
+            else {
+                this.releaseImage();
+                image.replaceWith(icon('characters'));
+            }
+        };
         image.src = resourceFileUrl('avatar', item);
         hero.append(image, info);
         const jump = select('跳转角色详情', [['', '跳转到…']]);
@@ -277,7 +323,11 @@ export class ResourceDetails {
         const profile = element('section', null, 'cla-resource-detail-group');
         profile.append(element('h4', '角色设定'));
         const anchors = renderFields(profile, card);
-        profile.querySelector('details')?.setAttribute('open', '');
+        const firstField = profile.querySelector('details');
+        if (firstField) {
+            firstField.open = true;
+            syncFold(firstField);
+        }
         target.append(profile);
         const reopen = () => this.open(item);
         if (card.embedded) {
@@ -322,7 +372,10 @@ export class ResourceDetails {
             const field = anchors[jump.selectedIndex - 1]?.[1];
             jump.selectedIndex = 0;
             if (!field) return;
-            if (field.tagName === 'DETAILS') field.open = true;
+            if (field.tagName === 'DETAILS') {
+                field.open = true;
+                syncFold(field);
+            }
             field.scrollIntoView({ block: 'start' });
             const focus = field.querySelector('summary, button');
             focus?.focus({ preventScroll: true });
@@ -415,6 +468,7 @@ export class ResourceDetails {
     }
 
     duplicates(item, back) {
+        this.releaseImage();
         const results = element('div'), comparison = element('div');
         let q = '';
         const load = page => this.request('/compare', item, { page, q }, data => {

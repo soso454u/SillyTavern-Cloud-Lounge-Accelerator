@@ -30,8 +30,10 @@ const editorStyles = `
 }
 `;
 
-export function ensureTransferEditorStyles() {
-    let style = document.getElementById('cla-transfer-editor-style');
-    if (!style) { style = document.createElement('style'); style.id = 'cla-transfer-editor-style'; document.head.append(style); }
-    if (style.textContent !== editorStyles) style.textContent = editorStyles;
+export function mountTransferEditorStyles() {
+    const style = document.createElement('style');
+    style.id = 'cla-transfer-editor-style';
+    style.textContent = editorStyles;
+    document.head.append(style);
+    return style;
 }

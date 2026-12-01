@@ -17,73 +17,86 @@ export function createAdvancedPanel({ onCopyDiagnostics = null, performanceDiagn
     details.className = 'cla-advanced';
     const summary = document.createElement('summary');
     summary.textContent = '高级信息';
-    const body = document.createElement('div');
-    body.className = 'cla-advanced-body';
-    body.append(
-        row('插件版本', 'version'),
-        row('页面缓存', 'cache'),
-        row('运行环境', 'compatibility'),
-        row('服务端插件', 'server'),
-        row('已缓存资源', 'entries'),
-        row('聊天优化', 'chat'),
-        row('界面操作', 'interaction'),
-        row('启动诊断', 'startupDiagnostic'),
-        row('交互诊断', 'interactionDiagnostic'),
-    );
-    if (performanceDiagnostics) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'menu_button cla-copy-diagnostics';
-        button.textContent = '记录 30 秒性能数据';
-        button.addEventListener('click', () => {
-            if (performanceDiagnostics.active) {
-                performanceDiagnostics.stop();
-            } else if (performanceDiagnostics.start(() => {
-                button.textContent = '重新记录 30 秒性能数据';
-            })) {
-                button.textContent = '结束性能记录';
-            }
-        });
-        body.append(button);
+    let body;
+    let status = {};
+    details.append(summary);
+    details.addEventListener('toggle', () => {
+        if (!details.open || body) return;
+        body = document.createElement('div');
+        body.className = 'cla-advanced-body';
+        body.append(
+            row('插件版本', 'version'),
+            row('页面缓存', 'cache'),
+            row('运行环境', 'compatibility'),
+            row('服务端插件', 'server'),
+            row('已缓存资源', 'entries'),
+            row('聊天优化', 'chat'),
+            row('界面操作', 'interaction'),
+            row('启动诊断', 'startupDiagnostic'),
+            row('交互诊断', 'interactionDiagnostic'),
+        );
+        if (performanceDiagnostics) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'menu_button cla-copy-diagnostics';
+            button.textContent = '记录 30 秒性能数据';
+            button.addEventListener('click', () => {
+                if (performanceDiagnostics.active) {
+                    performanceDiagnostics.stop();
+                } else if (performanceDiagnostics.start(() => {
+                    button.textContent = '重新记录 30 秒性能数据';
+                })) {
+                    button.textContent = '结束性能记录';
+                }
+            });
+            body.append(button);
+        }
+        if (typeof onCopyDiagnostics === 'function') {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'menu_button cla-copy-diagnostics';
+            button.textContent = '复制诊断';
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                try {
+                    await onCopyDiagnostics();
+                    globalThis.toastr?.success?.('诊断已复制，不包含消息正文、剪贴板内容或敏感 URL', '云酒馆加速器');
+                } catch (error) {
+                    globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), '云酒馆加速器');
+                } finally {
+                    button.disabled = false;
+                }
+            });
+            body.append(button);
+        }
+        details.append(body);
+        updateRows();
+    });
+
+    function updateRows() {
+        if (!body) return;
+        const values = {
+            version: CLIENT_VERSION,
+            cache: status.cache || '检测中…',
+            compatibility: status.compatibility || '正常',
+            server: status.server || '检测中…',
+            entries: Number.isFinite(status.entries) ? String(status.entries) : '—',
+            chat: status.chat || '自动',
+            interaction: status.interaction || '自动',
+            startupDiagnostic: status.startupDiagnostic || '等待启动数据',
+            interactionDiagnostic: status.interactionDiagnostic || '等待异常证据',
+        };
+        for (const [key, value] of Object.entries(values)) {
+            const target = body.querySelector(`[data-cla-advanced="${key}"]`);
+            if (target) target.textContent = value;
+        }
     }
-    if (typeof onCopyDiagnostics === 'function') {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'menu_button cla-copy-diagnostics';
-        button.textContent = '复制诊断';
-        button.addEventListener('click', async () => {
-            button.disabled = true;
-            try {
-                await onCopyDiagnostics();
-                globalThis.toastr?.success?.('诊断已复制，不包含消息正文、剪贴板内容或敏感 URL', '云酒馆加速器');
-            } catch (error) {
-                globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), '云酒馆加速器');
-            } finally {
-                button.disabled = false;
-            }
-        });
-        body.append(button);
-    }
-    details.append(summary, body);
 
     return {
         element: details,
-        update(status = {}) {
-            const values = {
-                version: CLIENT_VERSION,
-                cache: status.cache || '检测中…',
-                compatibility: status.compatibility || '正常',
-                server: status.server || '检测中…',
-                entries: Number.isFinite(status.entries) ? String(status.entries) : '—',
-                chat: status.chat || '自动',
-                interaction: status.interaction || '自动',
-                startupDiagnostic: status.startupDiagnostic || '等待启动数据',
-                interactionDiagnostic: status.interactionDiagnostic || '等待异常证据',
-            };
-            for (const [key, value] of Object.entries(values)) {
-                const target = body.querySelector(`[data-cla-advanced="${key}"]`);
-                if (target) target.textContent = value;
-            }
+        update(value = {}) {
+            status = value;
+            updateRows();
         },
     };
 }

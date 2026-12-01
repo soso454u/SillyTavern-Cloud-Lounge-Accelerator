@@ -176,6 +176,7 @@ export class ResourcePanel {
         this.removeConfirmation();
         this.tabCleanup?.();
         this.tabCleanup = null;
+        this.details?.destroy();
         this.details = null;
         this.selection.clear();
         this.selecting = false;
@@ -603,6 +604,23 @@ export class ResourcePanel {
         workspace.append(collections, panes);
         this.main.append(workspace);
         this.fileControls = { roots, query, collections, navigation, category, minimum, navToggle, filterMenu };
+        const { signal } = this.tabController;
+        const itemFor = control => this.fileResultData?.rows[control.closest('[data-cla-file-index]')?.dataset.claFileIndex];
+        this.fileRows.addEventListener('change', event => {
+            if (!event.target.matches('input[type="checkbox"]')) return;
+            const item = itemFor(event.target);
+            if (item) this.toggleSelection(item);
+        }, { signal });
+        this.fileRows.addEventListener('click', event => {
+            const action = event.target.closest('[data-cla-file-action]');
+            if (!action) return;
+            const item = itemFor(action);
+            if (!item) return;
+            if (action.dataset.claFileAction === 'copy') this.copyPath(item);
+            else if (item.directory) this.showFolder(item.path, item.root);
+            else if (this.selecting && this.selectable(item)) this.toggleSelection(item);
+            else this.details.select(item);
+        }, { signal });
         document.addEventListener('pointerdown', event => {
             if (!filterMenu.contains(event.target)) filterMenu.open = false;
             if (!search.contains(event.target)) suggestions.hidden = true;
@@ -902,9 +920,10 @@ export class ResourcePanel {
         this.fileRows.classList.toggle('is-grid', grid);
         this.releaseThumbnails();
 
-        for (const item of result.rows) {
+        for (const [index, item] of result.rows.entries()) {
             const row = element('article', null, 'cla-resource-file');
             row.dataset.path = item.path;
+            row.dataset.claFileIndex = index;
             row.classList.toggle('is-folder', item.directory);
             const character = !item.directory && item.category === 'characters' && item.name.endsWith('.png');
             const title = character ? names.get(item.name) || item.name.slice(0, -4) : item.name;
@@ -916,12 +935,8 @@ export class ResourcePanel {
 
             const checkbox = check('选择 ' + title, this.selection.has(key));
             checkbox.disabled = !this.selectable(item);
-            checkbox.addEventListener('change', () => this.toggleSelection(item));
-            const name = button('', () => {
-                if (item.directory) this.showFolder(item.path, item.root);
-                else if (this.selecting && this.selectable(item)) this.toggleSelection(item);
-                else this.details.select(item);
-            });
+            const name = button('');
+            name.dataset.claFileAction = 'open';
             name.title = item.name;
             name.setAttribute('aria-label', title);
             name.classList.add('cla-resource-file-name');
@@ -941,7 +956,9 @@ export class ResourcePanel {
             name.append(thumb, data);
             row.append(checkbox, name);
             if (item.directory) {
-                row.append(iconButton('复制 ' + item.name + ' 路径', 'copy', () => this.copyPath(item)));
+                const copy = iconButton('复制 ' + item.name + ' 路径', 'copy');
+                copy.dataset.claFileAction = 'copy';
+                row.append(copy);
             }
             fragment.append(row);
         }

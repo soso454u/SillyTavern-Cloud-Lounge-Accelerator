@@ -215,6 +215,23 @@ try{
     continue;
   }
   if(process.env.CLA_TRANSFER_SMOKE === '1') {
+    await field('kind').selectOption('character');
+    await selected('r1').waitFor();
+    const group = page.locator('.cla-transfer-source-list [data-cla-transfer-collection="社交动态"]');
+    const disclosure = group.locator('summary .cla-transfer-disclosure');
+    await press(group.locator('.cla-transfer-group-name'));
+    assert.ok(await selected('r1').isChecked());
+    await press(disclosure);
+    await selected('r1').waitFor({ state: 'detached' });
+    assert.equal(await group.locator('.cla-transfer-item').count(), 0, 'collapsed groups have no entry rows');
+    assert.equal(await page.evaluate(() => tools.renderedRows.source.has('r1')), false);
+    await press(disclosure);
+    await selected('r1').waitFor();
+    assert.ok(await selected('r1').isChecked(), 'selection survives unmount and reopen');
+    await press(selected('r1').locator('[data-cla-transfer-view]'));
+    await page.locator('#cla-transfer-editor-style').waitFor({ state: 'attached' });
+    await page.locator('dialog:has(#cla-transfer-editor) [data-editor-cancel]').click();
+    await page.locator('#cla-transfer-editor-style').waitFor({ state: 'detached' });
     await page.evaluate(()=>transferMenu.configure({transferWandShortcut:false}));
     assert.equal(await page.locator('#cla-transfer-menu').count(),0);
     assert.equal(await page.locator('.cla-transfer-tool').count(),1,'hiding shortcut leaves the window open');

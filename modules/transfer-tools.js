@@ -1,7 +1,7 @@
 export { default as transferStyles } from '../transfer.css';
 import { WORLD_FILTERS, PRESET_FILTERS, entryStatus, countReaderTokens, readerCopy } from '../utils/transfer-reader-stats.js';
 import { copyDiagnosticText } from './interaction-diagnostics.js';
-import { ensureTransferEditorStyles } from '../utils/transfer-editor-style.js';
+import { mountTransferEditorStyles } from '../utils/transfer-editor-style.js';
 import { PressSweepSelection } from '../utils/press-sweep-selection.js';
 import { TransferDrag } from '../utils/transfer-drag.js';
 import { TransferListFilter, transferPage } from '../utils/transfer-list-model.js';
@@ -589,7 +589,6 @@ export class TransferTools {
         for (const [name, members] of groups) {
             const details = node('details', undefined, 'cla-transfer-group'); details.dataset.claTransferCollection = name;
             const key = JSON.stringify([side, this.refFor(side)?.id, name]); details.open = this.groupOpen.get(key) !== false;
-            details.addEventListener('toggle', () => this.groupOpen.set(key, details.open));
             const summary = node('summary');
             const disclosure = node('span', '', 'cla-transfer-disclosure'); disclosure.setAttribute('aria-hidden', 'true');
             summary.prepend(disclosure);
@@ -615,7 +614,22 @@ export class TransferTools {
             handle.dataset.claTransferDrag = ''; handle.dataset.claTransferGroup = name; handle.dataset.claTransferSide = side;
             handle.setAttribute('aria-label', `拖动整个分组：${name}`); summary.append(handle);
             details.append(summary);
-            for (const item of members) details.append(this.renderItem(item, side));
+            const renderMembers = () => {
+                const rows = document.createDocumentFragment();
+                for (const item of members) rows.append(this.renderItem(item, side));
+                details.append(rows);
+            };
+            if (details.open) renderMembers();
+            details.addEventListener('toggle', () => {
+                if (!this.view || details.parentElement !== list) return;
+                this.groupOpen.set(key, details.open);
+                if (details.open) {
+                    if (details.childElementCount === 1) renderMembers();
+                } else {
+                    for (const { id } of members) this.renderedRows[side].delete(id);
+                    while (details.lastElementChild !== summary) details.lastElementChild.remove();
+                }
+            });
             fragment.append(details);
         }
         list.replaceChildren(fragment);
@@ -920,12 +934,12 @@ export class TransferTools {
         const valid = () => this.started && this.view === view && this.generation === generation
             && this.refFor(side)?.kind === ref.kind && this.refFor(side)?.id === ref.id;
         this.previewLoading = true; this.updateControls();
+        let editorStyle;
         try {
             const data = await this.repository.read(ref);
             if (!valid()) return;
             const entry = transferItems(ref.kind, data).find(item => item.id === id && !item.protected)?.value;
             if (!entry) throw new Error('条目已不存在，请重新加载两侧');
-            ensureTransferEditorStyles();
             const editor = node('div', undefined, 'cla-transfer-editor'); editor.id = 'cla-transfer-editor';
             editor.append(node('h3', '查看 / 编辑内容'), node('small', `${side === 'source' ? '来源' : '目标'}：${ref.label}`));
             const field = (title, name, value, multiline = false) => {
@@ -1022,10 +1036,12 @@ export class TransferTools {
             });
             this.preparePopup(popup, false);
             this.editorPopup = popup; this.updateControls();
+            editorStyle = mountTransferEditorStyles();
             this.editorClosed = popup.show();
             await this.editorClosed;
         } catch (error) { if (valid()) this.status.textContent = error.message; }
         finally {
+            editorStyle?.remove();
             this.previewLoading = false;
             if (this.view === view) this.updateControls();
         }
@@ -1033,7 +1049,6 @@ export class TransferTools {
 
     expandEditor(input, title, trigger) {
         if (this.closeExpandedEditor) return;
-        ensureTransferEditorStyles();
         const expandedInput = input.cloneNode(true), name = input.dataset.claTransferEdit;
         expandedInput.value = input.value; delete input.dataset.claTransferEdit;
         const dialog = node('dialog', undefined, 'cla-transfer-expanded');
@@ -1174,9 +1189,9 @@ export class TransferTools {
         this.status.textContent = '正在检查来源与目标…';
         try {
             const job = await this.service.prepare(kind, source, target, [...this.selectionFor(side)]);
+            if (!valid()) return;
             if (job.sourceHash !== fingerprint(side === 'source' ? this.sourceData : this.targetData)) throw new Error('来源已更改，请重新加载后选择');
             if (job.targetHash !== fingerprint(side === 'source' ? this.targetData : this.sourceData)) throw new Error('目标已更改，请重新加载两侧后操作');
-            if (!valid()) return;
             const positionText = kind === 'prompt' ? this.positionLabel(position, other) : '';
             const placement = positionText ? `\n${positionText}。` : '';
             const content = node('p', `将选中的 ${job.ids.length} 项${move ? '移动' : '复制'}：\n来源：${source.label}\n目标：${target.label}${placement}\n${move ? '目标保存成功后才移除来源。' : '来源内容保留。'}目标已有内容不会被覆盖。`);
@@ -1238,6 +1253,11 @@ export class TransferTools {
             [this.popup, this.windowClosed],
         ];
         this.view?.remove(); this.view = null;
+        this.list?.replaceChildren();
+        this.targetList?.replaceChildren();
+        this.renderedRows = this.renderedGroups = this.appliedSelection = null;
+        this.selected?.clear(); this.targetSelected?.clear(); this.groupOpen?.clear();
+        this.positionItems = this.positionTarget = null;
         for (const filter of Object.values(this.filters || {})) filter.clear();
         this.pagedLists?.clear(); this.pagers?.clear();
         this.sourceRendered = this.targetRendered = null;

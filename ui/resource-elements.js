@@ -33,7 +33,7 @@ export function selectField(control) {
 export function button(label, action) {
     const node = element('button', label, 'cla-resource-button');
     node.type = 'button';
-    node.addEventListener('click', action);
+    if (action) node.addEventListener('click', action);
     return node;
 }
 export function iconButton(label, symbol, action) {

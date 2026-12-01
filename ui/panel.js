@@ -64,14 +64,14 @@ function createTabs(pages, onActivate) {
     const tabs = document.createElement('div');
     tabs.className = 'cla-tabs';
     tabs.setAttribute('role', 'tablist');
-    const activate = key => {
+    const activate = (key, notify = true) => {
         for (const item of pages) {
             const active = item.key === key;
             item.button.classList.toggle('active', active);
             item.button.setAttribute('aria-selected', String(active));
             item.page.hidden = !active;
         }
-        onActivate?.(key);
+        if (notify) onActivate?.(key);
     };
     for (const item of pages) {
         const button = document.createElement('button');
@@ -83,7 +83,7 @@ function createTabs(pages, onActivate) {
         item.button = button;
         tabs.append(button);
     }
-    activate(pages[0].key);
+    activate(pages[0].key, false);
     return tabs;
 }
 
@@ -254,10 +254,8 @@ function createWorldInfoPageSizeSetting(controller) {
     } };
 }
 
-function createChatDisplayPage(settings, onSettingChange, worldInfoControl) {
-    const page = document.createElement('section');
-    page.className = 'cla-page cla-chat-display-page';
-    page.dataset.claPage = 'chat-display';
+function populateChatDisplayPage(page, settings, onSettingChange, worldInfoControl) {
+    page.classList.add('cla-chat-display-page');
 
     const heading = document.createElement('div');
     heading.className = 'cla-page-heading';
@@ -296,7 +294,6 @@ function createChatDisplayPage(settings, onSettingChange, worldInfoControl) {
     boundary.className = 'cla-setting-note';
     boundary.textContent = '仅调整页面显示数量，不影响聊天上下文、世界书条目内容及触发规则。聊天分页在下次打开聊天时生效。';
     page.append(heading, setting, worldInfoControl.element, boundary);
-    return page;
 }
 
 export class SettingsPanel {
@@ -316,12 +313,12 @@ export class SettingsPanel {
         this.advanced = null;
         this.performance = null;
         this.refreshPromise = null;
+        this.activePage = 'main';
     }
 
     mount() {
         if (this.root?.isConnected) return true;
-        if (this.root) this.performanceDiagnostics?.stop();
-        this.closeEntries();
+        if (this.root) this.remove();
         const host = document.querySelector('#extensions_settings2');
         if (!host) return false;
         document.getElementById(ROOT_ID)?.remove();
@@ -336,8 +333,13 @@ export class SettingsPanel {
         this.drawerIcon = title.querySelector('.inline-drawer-icon');
         // SillyTavern toggles the icon in its delegated document click handler.
         title.addEventListener('click', () => {
-            if (this.drawerIcon?.classList.contains('down')) void this.refresh({ opening: true });
-            else this.closeEntries();
+            if (this.drawerIcon?.classList.contains('down')) {
+                this.activatePage(this.activePage);
+                void this.refresh({ opening: true });
+            } else {
+                this.closeEntries();
+                this.stopChatDisplay();
+            }
         });
         const body = document.createElement('div');
         body.className = 'inline-drawer-content';
@@ -353,9 +355,45 @@ export class SettingsPanel {
         statusText.textContent = '运行正常';
         status.append(dot, statusText);
 
-        const mainPage = document.createElement('section');
-        mainPage.className = 'cla-page';
-        mainPage.dataset.claPage = 'main';
+        const pages = [['main', '常用'], ['chat-display', '聊天显示'], ['mini-features', '小功能']].map(([key, label]) => {
+            const page = document.createElement('section');
+            page.className = 'cla-page';
+            page.dataset.claPage = key;
+            return { key, label, page };
+        });
+        this.pages = new Map(pages.map(({ key, page }) => [key, page]));
+        this.activePage = 'main';
+        const tabs = createTabs(pages, key => {
+            this.activatePage(key);
+            if (key === 'main') void this.refresh();
+        });
+        content.append(status, tabs, ...pages.map(item => item.page));
+        body.append(content);
+        header.append(title, body);
+        root.append(header);
+        host.append(root);
+        this.root = root;
+        return true;
+    }
+
+    activatePage(key) {
+        if (this.activePage !== key) {
+            this.activePage = key;
+            if (key !== 'mini-features') this.closeEntries();
+            if (key !== 'chat-display') this.stopChatDisplay();
+        }
+        const page = this.pages.get(key);
+        if (page.firstChild) return;
+        if (key === 'main') this.mountMainPage(page);
+        else if (key === 'mini-features') this.mountMiniPage(page);
+        else {
+            this.worldInfoControl = createWorldInfoPageSizeSetting(this.worldInfoPageSize);
+            populateChatDisplayPage(page, this.settings, this.onSettingChange, this.worldInfoControl);
+            void this.worldInfoControl.refresh();
+        }
+    }
+
+    mountMainPage(mainPage) {
         mainPage.append(
             createSwitch('pageAcceleration', '页面加载加速', '让酒馆第二次打开更快', this.settings.pageAcceleration, this.onSettingChange),
             createSwitch('chatOptimization', '聊天与重美化优化', '减少长聊天、人物面板和复杂正则造成的卡顿', this.settings.chatOptimization, this.onSettingChange),
@@ -389,11 +427,9 @@ export class SettingsPanel {
             onCopyDiagnostics: this.onCopyDiagnostics, performanceDiagnostics: this.performanceDiagnostics,
         });
         mainPage.append(this.performance.element, actions, repairBox, this.advanced.element);
-        this.worldInfoControl?.dispose();
-        this.worldInfoControl = createWorldInfoPageSizeSetting(this.worldInfoPageSize);
-        const chatDisplayPage = createChatDisplayPage(this.settings, this.onSettingChange, this.worldInfoControl);
-        const miniPage = document.createElement('section');
-        miniPage.className = 'cla-page'; miniPage.dataset.claPage = 'mini-features';
+    }
+
+    mountMiniPage(miniPage) {
         for (const [key, title, description] of [
             ['regexCollections', '正则分类与多选', '直接在合集里勾选、按住名称划选和拖动归组'],
             ['presetEntryActions', '预设条目分类与操作', '多层文件夹、长按多选与原始顺序，以及行内新建与复制'],
@@ -410,25 +446,17 @@ export class SettingsPanel {
         miniPage.append(this.nativeEntry.element);
         if (this.resourceEntry) miniPage.append(this.resourceEntry.element);
         if (this.transferEntry) miniPage.append(this.transferEntry.element);
-        const pages = [
-            { key: 'main', label: '常用', page: mainPage },
-            { key: 'chat-display', label: '聊天显示', page: chatDisplayPage },
-            { key: 'mini-features', label: '小功能', page: miniPage },
-        ];
-        const tabs = createTabs(pages, key => { if (key !== 'mini-features') this.closeEntries(); });
-        content.append(status, tabs, mainPage, chatDisplayPage, miniPage);
-        body.append(content);
-        header.append(title, body);
-        root.append(header);
-        host.append(root);
-        this.root = root;
-        void this.worldInfoControl.refresh();
-        return true;
+    }
+
+    stopChatDisplay() {
+        if (!this.worldInfoControl) return;
+        this.worldInfoControl.dispose();
+        this.worldInfoControl = null;
+        this.pages.get('chat-display').replaceChildren();
     }
 
     refresh({ opening = false } = {}) {
-        if (!this.root || (!opening && this.drawerIcon?.classList.contains('down'))) return;
-        if (opening) void this.worldInfoControl?.refresh();
+        if (!this.root || this.activePage !== 'main' || (!opening && this.drawerIcon?.classList.contains('down'))) return;
         if (this.refreshPromise) return this.refreshPromise;
         const root = this.root;
         const promise = this.refreshStatus(root).finally(() => {
@@ -458,9 +486,10 @@ export class SettingsPanel {
         this.closeEntries();
         this.resourceEntry = this.nativeEntry = this.transferEntry = null;
         this.performanceDiagnostics?.stop();
-        this.worldInfoControl?.dispose();
-        this.worldInfoControl = null;
+        this.stopChatDisplay();
         this.root?.remove();
+        this.pages = null;
+        this.refreshPromise = null;
         this.root = this.drawerIcon = this.advanced = this.performance = null;
     }
 }
