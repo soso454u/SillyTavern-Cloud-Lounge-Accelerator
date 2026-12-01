@@ -64,12 +64,12 @@ test('settles a switched chat synchronously and stops on user input', () => {
         timers.delete(firstTimer[0]);
         firstTimer[1].callback();
         assert.deepEqual(scrollCalls, [{ waitForFrame: false }]);
-        assert.deepEqual(chatElement.scrollCalls, [[0, 2400]]);
+        assert.deepEqual(chatElement.scrollCalls, [], 'native auto-scroll and Waifu positioning own the scroll');
 
         chatElement.dispatch('click');
         for (const [, task] of [...timers]) task.callback();
         assert.equal(scrollCalls.length, 1);
-        assert.equal(chatElement.scrollCalls.length, 1);
+        assert.equal(chatElement.scrollCalls.length, 0);
         assert.equal(timers.size, 0);
         assert.equal(chatElement.listeners.size, 0);
     } finally {

@@ -180,8 +180,7 @@ export class ResourcePanel {
         this.selection.clear();
         this.selecting = false;
         this.fileWorkspace = this.fileScroll = this.fileBatch = this.fileResult = this.fileResultData = null;
-        this.thumbnailObserver?.disconnect();
-        this.thumbnailObserver = null;
+        this.releaseThumbnails();
         this.fileRows = this.fileCrumbs = this.fileCount = this.fileTitle = this.fileActions = this.filePaging = this.fileControls = null;
         this.renderedFolder = this.pendingAnchor = null;
     }
@@ -705,7 +704,7 @@ export class ResourcePanel {
         this.fileControls.query.value = '';
         this.fileScroll.scrollTop = 0;
         this.fileResult.replaceChildren();
-        this.thumbnailObserver?.disconnect();
+        this.releaseThumbnails();
         this.fileRows.replaceChildren();
         this.filePaging.replaceChildren();
         void this.loadFiles(this.fileControls.roots);
@@ -856,14 +855,16 @@ export class ResourcePanel {
             this.fileCrumbs.append(icon('chevron'), button(part, () => this.showFolder(parts.slice(0, index + 1).join('/'))));
         }
         const folder = this.directoryRows.get(state.root)?.find(item => item.path === state.path);
+        const characterFolder = this.inCharacterFolder();
         const preset = PRESET_TYPES.find(([, directory]) => directory === state.path);
         this.fileTitle.textContent = preset?.[2] ?? CATEGORIES[folder?.category]
-            ?? (this.inCharacterFolder() ? '角色卡' : parts.at(-1) || '全部文件');
+            ?? (characterFolder ? '角色卡' : parts.at(-1) || '全部文件');
         this.fileCount.textContent = `${number(result.total)} 项${result.partial ? ' · 部分结果' : ''}${result.incompleteSizes ? ' · 部分目录容量未算完' : ''}`;
         this.fileCount.title = `${number(result.files)} 个文件，${number(result.folders)} 个目录`;
         const gridToggle = iconButton('封面网格', 'grid', () => this.changeFileView('grid'));
         const listToggle = iconButton('文件列表', 'list', () => this.changeFileView('list'));
         for (const [control, mode] of [[gridToggle, 'grid'], [listToggle, 'list']]) {
+            control.dataset.characterView = mode;
             control.setAttribute('aria-pressed', String(this.characterView === mode));
         }
         const selectMode = iconButton(this.selecting ? '结束多选' : '多选文件', 'select', () => {
@@ -877,7 +878,7 @@ export class ResourcePanel {
         selectMode.setAttribute('aria-pressed', String(this.selecting));
         selectMode.disabled = !this.selecting && !result.files;
         const tools = [selectMode];
-        if (this.inCharacterFolder()) {
+        if (characterFolder) {
             const views = toolbar(gridToggle, listToggle);
             views.classList.add('cla-resource-views');
             tools.unshift(views);
@@ -891,15 +892,15 @@ export class ResourcePanel {
         const fragment = document.createDocumentFragment();
         const thumbs = new Map();
         const names = new Map();
-        if (this.inCharacterFolder()) {
+        if (characterFolder) {
+            const avatars = new Set(result.rows.filter(item => !item.directory).map(item => item.name));
             for (const character of this.options.scriptApi?.characters ?? []) {
-                if (character?.avatar && typeof character.name === 'string') names.set(character.avatar, character.name);
+                if (avatars.has(character?.avatar) && typeof character.name === 'string') names.set(character.avatar, character.name);
             }
         }
-        const grid = this.inCharacterFolder() && this.characterView === 'grid';
+        const grid = characterFolder && this.characterView === 'grid';
         this.fileRows.classList.toggle('is-grid', grid);
-        this.thumbnailObserver?.disconnect();
-        this.thumbnailObserver = null;
+        this.releaseThumbnails();
 
         for (const item of result.rows) {
             const row = element('article', null, 'cla-resource-file');
@@ -966,26 +967,35 @@ export class ResourcePanel {
         this.updateFileSelection();
     }
 
+    releaseThumbnails() {
+        this.thumbnailCleanup?.();
+        this.thumbnailCleanup = null;
+    }
+
     observeThumbnails(sources) {
         if (!sources.size) return;
-        const queue = new Set();
-        let active = 0;
-        const list = this.fileRows;
+        const queue = new Set(), loading = new Set();
+        let disposed = false;
         const load = () => {
-            if (this.thumbnailObserver !== observer || !list.isConnected) return;
+            if (disposed || !this.fileRows?.isConnected) return;
             for (const thumb of queue) {
-                if (active >= 2) break;
+                if (loading.size >= 2) break;
                 queue.delete(thumb);
                 observer.unobserve(thumb);
                 const { primary, fallback } = sources.get(thumb);
+                sources.delete(thumb);
                 const image = element('img');
                 image.alt = '';
                 image.decoding = 'async';
-                active++;
+                loading.add(image);
+                const finish = () => {
+                    image.onload = image.onerror = null;
+                    loading.delete(image);
+                    load();
+                };
                 image.onload = () => {
                     thumb.classList.add('has-image');
-                    active--;
-                    load();
+                    finish();
                 };
                 image.onerror = () => {
                     if (fallback && image.getAttribute('src') !== fallback) {
@@ -993,8 +1003,7 @@ export class ResourcePanel {
                         return;
                     }
                     image.remove();
-                    active--;
-                    load();
+                    finish();
                 };
                 thumb.append(image);
                 image.src = primary;
@@ -1002,21 +1011,36 @@ export class ResourcePanel {
         };
         const observer = new IntersectionObserver(entries => {
             for (const { target, isIntersecting } of entries) {
-                if (isIntersecting) queue.add(target);
+                if (isIntersecting && sources.has(target)) queue.add(target);
                 else queue.delete(target);
             }
             load();
         }, { root: this.fileScroll, rootMargin: '60px 0px' });
-        this.thumbnailObserver = observer;
+        this.thumbnailCleanup = () => {
+            disposed = true;
+            observer.disconnect();
+            for (const image of loading) {
+                image.onload = image.onerror = null;
+                image.removeAttribute('src');
+            }
+            loading.clear();
+            queue.clear();
+            sources.clear();
+        };
         for (const thumb of sources.keys()) observer.observe(thumb);
     }
 
     changeFileView(view) {
         if (this.characterView === view) return;
-        this.pendingAnchor = this.captureAnchor();
+        const anchor = this.captureAnchor();
         this.characterView = view;
-        this.renderFileRows(this.fileResultData, this.renderedFolder);
-        this.fileActions.querySelector(`[aria-label="${view === 'grid' ? '封面网格' : '文件列表'}"]`)?.focus({ preventScroll: true });
+        this.fileRows.classList.toggle('is-grid', view === 'grid');
+        for (const control of this.fileActions.querySelectorAll('[data-character-view]')) {
+            const selected = control.dataset.characterView === view;
+            control.setAttribute('aria-pressed', String(selected));
+            if (selected) control.focus({ preventScroll: true });
+        }
+        this.restoreAnchor(anchor);
     }
 
     toggleSelection(item) {

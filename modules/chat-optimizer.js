@@ -416,8 +416,8 @@ export class ChatOptimizer {
             }
             // Keep the settling frame fully owned here so a queued native rAF cannot
             // fire after MORE_MESSAGES_LOADED has cancelled the initial auto-scroll.
-            this.scrollToBottom?.({ waitForFrame: false });
-            chatElement.scrollTo?.(0, chatElement.scrollHeight);
+            if (this.scrollToBottom) this.scrollToBottom({ waitForFrame: false });
+            else chatElement.scrollTo?.(0, chatElement.scrollHeight);
         };
 
         for (const delay of [0, 80, 220, 500, 900]) schedule(snapToBottom, delay);

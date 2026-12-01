@@ -540,9 +540,11 @@ async function appearanceSmoke(browser, url) {
         assert.ok(await page.locator('.cla-resource-file-list.is-grid').isVisible());
         assert.ok(!requests.some(url => url.includes('/resources/content')), 'browsing covers does not read card details');
         await screenshot('resource');
+        await first.evaluate(row => { row.querySelector('img').dataset.claFixtureRetained = 'true'; });
         await page.getByRole('button', { name: '文件列表', exact: true }).click();
         assert.equal(await page.locator('.cla-resource-file-list.is-grid').count(), 0);
         await page.getByRole('button', { name: '封面网格', exact: true }).click();
+        assert.equal(await first.locator('img[data-cla-fixture-retained]').count(), 1, 'view switches preserve loaded cover nodes');
         const sort = page.getByRole('combobox', { name: '排序依据' });
         const order = page.getByRole('combobox', { name: '排序方向' });
         assert.ok(await hasCustomArrows(page.locator('.cla-resource-ordering').getByRole('combobox')));
