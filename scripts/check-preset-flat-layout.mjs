@@ -104,8 +104,10 @@ try {
   const continuation=settings.getByRole('checkbox',{name:'未分区条目自动接续',exact:true,includeHidden:true});
   const fitting=settings.getByRole('checkbox',{name:'缩小条目名称以显示全文',exact:true,includeHidden:true});
   const compact=settings.getByRole('checkbox',{name:'紧凑条目布局',exact:true,includeHidden:true});
+  const compactDensity=settings.getByRole('combobox',{name:'紧凑程度',exact:true,includeHidden:true});
   assert.equal(await continuation.isChecked(),false);assert.equal(await fitting.isChecked(),false);
   assert.equal(await compact.isChecked(),true);
+  assert.equal(await compactDensity.inputValue(),'medium');
   assert.equal(await page.locator('[data-cla-preset-standalone]:visible').count(),4);
   assert.equal(await row('x5').isVisible(),true,'standalone prompts remain visible beside collapsed groups');
   assert.equal(await row('x5').getAttribute('data-cla-preset-attached'),null);
@@ -118,6 +120,7 @@ try {
   const textStyle=()=>row('x2').locator('.prompt-manager-inspect-action').evaluate(n=>({size:parseFloat(getComputedStyle(n).fontSize),overflow:n.scrollWidth>n.clientWidth+1,nowrap:getComputedStyle(n).whiteSpace}));
   const controls=()=>row('x2').evaluate(n=>[...n.querySelectorAll('.drag-handle,.fa-asterisk,.prompt_manager_prompt_controls,.prompt_manager_prompt_tokens')].map(e=>[getComputedStyle(e).fontSize,e.getBoundingClientRect().width]));
   const density=()=>row('x2').evaluate(node=>{
+   node.getAnimations().forEach(animation=>animation.finish());
    const controls=node.querySelector('.prompt_manager_prompt_controls');
    const toggle=controls.querySelector('.prompt-manager-toggle-action');
    return {row:node.getBoundingClientRect().height,width:controls.getBoundingClientRect().width,
@@ -132,11 +135,26 @@ try {
   await compact.uncheck();
   const roomy=await density();
   assert.ok(roomy.width-tight.width>=8,JSON.stringify({tight,roomy}));
-  assert.ok(roomy.row-tight.row>=3&&roomy.row-tight.row<=8,JSON.stringify({tight,roomy}));
-  assert.equal(tight.toggle,mobile?42:30);
-  assert.equal(tight.gap,2);
+  assert.ok(roomy.row>tight.row,JSON.stringify({tight,roomy}));
+  assert.equal(tight.toggle,mobile?38:28);
+  assert.equal(tight.gap,1);
+  assert.equal(await compactDensity.isDisabled(),true);
   await compact.check();
+  assert.equal(await compactDensity.isDisabled(),false);
   assert.deepEqual(await density(),tight);
+  await compactDensity.selectOption('light');
+  const light=await density();
+  assert.ok(light.width>tight.width&&light.row>tight.row,JSON.stringify({light,tight}));
+  assert.ok(light.row-tight.row<=10,JSON.stringify({light,tight}));
+  await compactDensity.selectOption('tight');
+  const smallest=await density();
+  assert.ok(smallest.width<tight.width&&smallest.row<tight.row,JSON.stringify({smallest,tight}));
+  await page.evaluate(()=>{presetName='UI B';groups.render()});
+  assert.equal(await compactDensity.inputValue(),'medium');
+  await page.evaluate(()=>{presetName='UI A';groups.render()});
+  assert.equal(await compactDensity.inputValue(),'tight');
+  await settings.locator('summary').click();
+  await compactDensity.selectOption('medium');
   assert.equal(await row('x2').getAttribute('data-fixture-density'),'original','density changes retain the native row');
   const baseText=await textStyle(),baseControls=await controls();
   const shortSize=await row('x3').locator('.prompt-manager-inspect-action').evaluate(n=>getComputedStyle(n).fontSize);
@@ -144,6 +162,10 @@ try {
   await page.waitForFunction(()=>{const t=document.querySelector('[data-pm-identifier=x2] .prompt-manager-inspect-action');return !!t.style.fontSize&&t.scrollWidth<=t.clientWidth+1});
   assert.ok((await textStyle()).size<baseText.size);assert.equal((await textStyle()).nowrap,'nowrap');
   assert.deepEqual(await controls(),baseControls,'name fitting cannot resize icons, controls or token columns');
+  await compactDensity.selectOption('tight');
+  await page.waitForFunction(()=>{const t=document.querySelector('[data-pm-identifier=x2] .prompt-manager-inspect-action');return t.scrollWidth<=t.clientWidth+1});
+  await compactDensity.selectOption('medium');
+  await page.waitForFunction(()=>{const t=document.querySelector('[data-pm-identifier=x2] .prompt-manager-inspect-action');return t.scrollWidth<=t.clientWidth+1});
   assert.equal(await row('x3').locator('.prompt-manager-inspect-action').evaluate(n=>getComputedStyle(n).fontSize),shortSize);
   const fittedSize=(await textStyle()).size;
   await compact.uncheck();
@@ -160,6 +182,21 @@ try {
   await settings.locator('summary').click();await page.locator('#drawer').evaluate(n=>n.scrollTop=0);
   await page.waitForTimeout(260);
   await page.screenshot({path:`${process.env.CLA_PRESET_SCREENSHOT_PREFIX || '/tmp/cla-preset-flat'}-standalone-${mobile?'mobile':'desktop'}.png`,fullPage:true});
+  if(process.env.CLA_PRESET_LAYOUT_ONLY==='1'){
+   assert.equal(await page.evaluate(()=>snapshot()),core,'layout preferences preserve prompt content and order');
+   const layout=await row('x2').evaluate(node=>{
+    const name=node.querySelector('[data-pm-name]').getBoundingClientRect();
+    const controls=node.querySelector('.prompt_manager_prompt_controls').getBoundingClientRect();
+    const tokens=node.querySelector('.prompt_manager_prompt_tokens').getBoundingClientRect();
+    return {overlap:name.right>controls.left+1||controls.right>tokens.left+1,overflow:node.scrollWidth>node.clientWidth+1};
+   });
+   assert.equal(layout.overlap,false);assert.equal(layout.overflow,false);
+   await page.evaluate(()=>{actions.stop();guard.stop();tokens.stop();toggle.stop()});
+   assert.equal(await page.locator('.cla-preset-compact,[data-cla-preset-density]').count(),0);
+   assert.deepEqual(errors,[]);
+   console.log(`${mobile?'Mobile light':'Desktop dark'}: layout sizes, native row reuse, per-preset preferences, name fitting, cleanup passed. ${JSON.stringify({tight,light,smallest,roomy,layout})}`);
+   await page.close();continue;
+  }
   await settings.locator('summary').click();
   await continuation.check();
   assert.equal(await page.locator('[data-cla-preset-standalone]:visible').count(),1);

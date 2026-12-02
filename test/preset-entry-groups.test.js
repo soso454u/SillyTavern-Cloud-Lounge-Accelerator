@@ -110,9 +110,14 @@ test('continuation, name fitting and compact rows are independent preset display
     assert.equal(groups.meta(a).autoContinue, false); assert.equal(groups.meta(a).fitNames, false);
     groups.saveMeta(a, { ...groups.meta(a), autoContinue: true, fitNames: true });
     assert.equal(groups.meta(a).compactRows, true, 'existing presets get the compact layout');
-    groups.saveMeta(a, { autoContinue: false, compactRows: false });
+    assert.equal(groups.meta(a).compactDensity, 'medium');
+    groups.saveMeta(a, { autoContinue: false, compactRows: false, compactDensity: 'tight' });
     assert.equal(groups.meta(a).autoContinue, false); assert.equal(groups.meta(a).fitNames, true);
     assert.equal(groups.meta(a).compactRows, false);
+    assert.equal(groups.meta(a).compactDensity, 'tight');
+    assert.equal(groups.meta(b).compactDensity, 'medium');
+    groups.saveMeta(b, { compactDensity: 'invalid' });
+    assert.equal(groups.meta(b).compactDensity, 'medium');
     assert.equal(groups.meta(b).autoContinue, false); assert.equal(groups.meta(b).fitNames, false);
     assert.equal(groups.meta(b).compactRows, true);
     assert.equal(groups.extensionSettings[PRESET_GROUPS_KEY].schema, 5);
@@ -207,7 +212,7 @@ test('upgrading clears the old rule and manual grouping store once', () => {
 });
 
 test('rebuilding native rows in the same list releases removed row style references', () => {
-    const list = { isConnected: true, classList: { add() {}, toggle() {}, contains: () => false }, querySelectorAll: () => [], contains: () => false };
+    const list = { isConnected: true, dataset: {}, classList: { add() {}, toggle() {}, contains: () => false }, querySelectorAll: () => [], contains: () => false };
     const groups = new PresetEntryGroups({ host: { manager: { listElement: list } } });
     const context = { key: 'same-preset', order: [], prompts: [] };
     groups.key = context.key;
@@ -250,7 +255,7 @@ test('clearing a preset view releases toolbar children and their captured preset
     groups.clearDisplay = () => {};
     let removed = 0;
     groups.root = { remove() { removed++; } };
-    const fields = ['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'autoContinue', 'fitNames', 'compactRows', 'groupViewButton', 'rawViewButton'];
+    const fields = ['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'autoContinue', 'fitNames', 'compactRows', 'compactDensity', 'groupViewButton', 'rawViewButton'];
     const oldContext = { prompts: [{ content: 'old preset' }] };
     for (const field of fields) groups[field] = { listener: () => oldContext };
     groups.clear();

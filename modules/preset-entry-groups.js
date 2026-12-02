@@ -47,6 +47,7 @@ export class PresetEntryGroups {
             autoContinue: item?.autoContinue === true,
             fitNames: item?.fitNames === true,
             compactRows: item?.compactRows !== false,
+            compactDensity: ['light', 'medium', 'tight'].includes(item?.compactDensity) ? item.compactDensity : 'medium',
         };
     }
     saveMeta(context, meta, { expand } = {}) {
@@ -407,6 +408,7 @@ export class PresetEntryGroups {
             }
         }
         this.rowStyles.clear(); this.list?.classList.remove('cla-preset-grouped-list', 'cla-preset-readable', 'cla-preset-hide-markers', 'cla-preset-compact');
+        if (this.list) delete this.list.dataset.claPresetDensity;
         this.renderedLayout = this.renderedRows = this.renderedView = this.searchSnapshot = null;
     }
     watchStatus(list, context) {
@@ -451,7 +453,13 @@ export class PresetEntryGroups {
             this.updateFolds(ids);
         });
     }
-    renderToolbar(list, context, { showMarkers, automaticSubgroups, autoContinue, fitNames, compactRows }) {
+    applyCompactLayout({ compactRows, compactDensity }) {
+        this.list.classList.toggle('cla-preset-compact', compactRows);
+        this.list.dataset.claPresetDensity = compactDensity;
+        if (this.compactDensity) this.compactDensity.disabled = !compactRows;
+        this.nameFit?.invalidateLayout();
+    }
+    renderToolbar(list, context, { showMarkers, automaticSubgroups, autoContinue, fitNames, compactRows, compactDensity }) {
         if (!this.root || this.toolbarKey !== context.key) {
             this.root?.remove();
             this.toolbarKey = context.key;
@@ -510,7 +518,7 @@ export class PresetEntryGroups {
             for (const [key, label, title] of [
                 ['autoContinue', '未分区条目自动接续', '默认关闭；开启后接续上一分区，并随该分区折叠和整组操作'],
                 ['fitNames', '缩小条目名称以显示全文', '默认关闭；只缩小放不下的条目名称，保持单行，名称很长时文字会较小'],
-                ['compactRows', '紧凑条目布局', '收紧右侧操作间距和条目高度；取消勾选恢复原间距'],
+                ['compactRows', '紧凑条目布局', '收紧两侧留白和条目高度；下方可调整紧凑程度，取消勾选恢复原间距'],
             ]) {
                 const option = this.node('label', '', 'cla-preset-group-tools cla-preset-display-option'); option.title = title;
                 this[key] = this.node('input'); this[key].type = 'checkbox';
@@ -520,8 +528,7 @@ export class PresetEntryGroups {
                     this.run(() => {
                         this.saveMeta(ctx, { [key]: this[key].checked });
                         if (key === 'compactRows') {
-                            this.list.classList.toggle('cla-preset-compact', this.compactRows.checked);
-                            this.nameFit?.invalidateLayout();
+                            this.applyCompactLayout(this.meta(ctx));
                         } else {
                             this.render();
                         }
@@ -530,6 +537,19 @@ export class PresetEntryGroups {
                 });
                 option.append(this[key], this.node('span', label)); options.push(option);
             }
+            const densityOption = this.node('label', '', 'cla-preset-group-tools cla-preset-display-option');
+            this.compactDensity = this.select([['light', '轻度'], ['medium', '适中'], ['tight', '更紧凑']], '紧凑程度');
+            densityOption.title = '调整两侧留白、按钮大小和行高；名称字号由上方的全文显示选项单独控制';
+            this.listen(this.compactDensity, 'change', () => {
+                const ctx = this.context();
+                if (!currentScope() || !this.valid(ctx)) return;
+                this.run(() => {
+                    this.saveMeta(ctx, { compactDensity: this.compactDensity.value });
+                    this.applyCompactLayout(this.meta(ctx));
+                });
+                this.compactDensity.value = this.meta(ctx).compactDensity;
+            });
+            densityOption.append(this.node('span', '紧凑程度'), this.compactDensity); options.push(densityOption);
             const toggleAll = folded => {
                 if (currentScope()) this.setFold(this.context(), [...this.folderNodes.keys()], folded);
             };
@@ -547,7 +567,7 @@ export class PresetEntryGroups {
             }));
             this.feedback = this.node('small', '', 'cla-preset-group-feedback'); this.feedback.setAttribute('role', 'status');
             settings.append(bar, views, markerVisibility, automatic, ...options, tools); this.root.append(settings, this.feedback);
-            toolbarRecords.set(this.root, Object.fromEntries(['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'autoContinue', 'fitNames', 'compactRows', 'groupViewButton', 'rawViewButton', 'feedback'].map(key => [key, this[key]])));
+            toolbarRecords.set(this.root, Object.fromEntries(['search', 'statusFilter', 'showMarkers', 'automaticSubgroups', 'autoContinue', 'fitNames', 'compactRows', 'compactDensity', 'groupViewButton', 'rawViewButton', 'feedback'].map(key => [key, this[key]])));
         }
         const toolbarAnchor = list.parentElement?.querySelector('[class$="prompt_manager_header"]') || list;
         if (this.root.parentElement !== toolbarAnchor.parentElement || this.root.nextElementSibling !== toolbarAnchor) toolbarAnchor.before(this.root);
@@ -558,6 +578,8 @@ export class PresetEntryGroups {
         if (this.autoContinue.checked !== autoContinue) this.autoContinue.checked = autoContinue;
         if (this.fitNames.checked !== fitNames) this.fitNames.checked = fitNames;
         if (this.compactRows.checked !== compactRows) this.compactRows.checked = compactRows;
+        if (this.compactDensity.value !== compactDensity) this.compactDensity.value = compactDensity;
+        this.compactDensity.disabled = !compactRows;
         for (const [button, pressed] of [[this.groupViewButton, !this.rawOrder], [this.rawViewButton, this.rawOrder]]) {
             if (button.getAttribute('aria-pressed') !== String(pressed)) button.setAttribute('aria-pressed', String(pressed));
         }
@@ -705,6 +727,7 @@ export class PresetEntryGroups {
         }
         this.host.selection?.render(); this.watchStatus(list, context);
         list.classList.toggle('cla-preset-compact', meta.compactRows);
+        list.dataset.claPresetDensity = meta.compactDensity;
         this.configureNameFit(meta.fitNames);
     }
     syncSortable() {
@@ -882,7 +905,7 @@ export class PresetEntryGroups {
         this.folderNodes.clear(); this.rowMembership.clear(); this.rowStyles.clear();
         this.unassignedNodes.clear();
         this.list = this.root = this.feedback = null;
-        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.autoContinue = this.fitNames = this.compactRows = this.groupViewButton = this.rawViewButton = null;
+        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.autoContinue = this.fitNames = this.compactRows = this.compactDensity = this.groupViewButton = this.rawViewButton = null;
         this.renderedRows = this.renderedLayout = this.renderedView = this.searchSnapshot = null;
     }
     restoreView(bind = true) {
@@ -924,7 +947,7 @@ export class PresetEntryGroups {
         this.clearDisplay(); this.root?.remove(); this.root = null; this.toolbarKey = null; this.feedback = null;
         // These controls belong to the removed toolbar. Their listeners close
         // over its preset context; keeping even one child retains that tree.
-        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.autoContinue = this.fitNames = this.compactRows = this.groupViewButton = this.rawViewButton = null;
+        this.search = this.statusFilter = this.showMarkers = this.automaticSubgroups = this.autoContinue = this.fitNames = this.compactRows = this.compactDensity = this.groupViewButton = this.rawViewButton = null;
         for (const list of this.sortRecords.keys()) this.protectSortable(list, false);
         this.sortRecords.clear(); this.list = null;
         this.renderedRows = this.renderedLayout = this.renderedView = this.searchSnapshot = null;

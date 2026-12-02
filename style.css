@@ -1181,22 +1181,57 @@ body.cla-preset-drag-guard [id$="prompt_manager_list"] [data-pm-identifier][clas
 }
 
 #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact {
+    --cla-pm-drag: 1.5rem;
     --cla-pm-action: max(22px, 1.375rem);
+    --cla-pm-toggle: 26px;
+    --cla-pm-control-height: 28px;
+    --cla-pm-control-gap: 1px;
+    --cla-pm-token-min: 2.5ch;
+    --cla-pm-row-padding: 0.25em;
+    --cla-pm-row-margin: 0.3em;
+    --cla-pm-column-gap: 2px;
+    --cla-pm-icon-size: 0.95em;
+}
+#completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact[data-cla-preset-density="light"] {
+    --cla-pm-drag: 1.75rem;
     --cla-pm-toggle: 28px;
     --cla-pm-control-height: 30px;
     --cla-pm-control-gap: 2px;
+    --cla-pm-token-min: 3.5ch;
+    --cla-pm-row-padding: 0.375em;
+    --cla-pm-row-margin: 0.375em;
+    --cla-pm-column-gap: 3px;
+    --cla-pm-icon-size: 1em;
+}
+#completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact[data-cla-preset-density="tight"] {
+    --cla-pm-drag: 1.375rem;
+    --cla-pm-action: max(20px, 1.25rem);
+    --cla-pm-toggle: 24px;
+    --cla-pm-control-height: 26px;
+    --cla-pm-row-padding: 0.2em;
+    --cla-pm-row-margin: 0.25em;
+    --cla-pm-icon-size: 0.9em;
 }
 @media (pointer: coarse) {
     #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact {
         --cla-pm-action: max(24px, 1.375rem);
+        --cla-pm-toggle: 32px;
+        --cla-pm-control-height: 38px;
+    }
+    #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact[data-cla-preset-density="light"] {
         --cla-pm-toggle: 38px;
         --cla-pm-control-height: 42px;
+    }
+    #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact[data-cla-preset-density="tight"] {
+        --cla-pm-action: max(24px, 1.25rem);
+        --cla-pm-toggle: 30px;
+        --cla-pm-control-height: 36px;
     }
 }
 
 html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable
     > li:is(.completion_prompt_manager_list_head, .completion_prompt_manager_prompt[data-pm-identifier]) {
-    grid-template-columns: var(--cla-pm-drag) minmax(0, 1fr) var(--cla-pm-controls) minmax(3.5ch, max-content) !important;
+    grid-template-columns: var(--cla-pm-drag) minmax(0, 1fr) var(--cla-pm-controls) minmax(var(--cla-pm-token-min, 3.5ch), max-content) !important;
     grid-template-areas: none !important;
     align-items: center;
     gap: 4px !important;
@@ -1205,13 +1240,13 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 }
 html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact
     > li:is(.completion_prompt_manager_list_head, .completion_prompt_manager_prompt[data-pm-identifier]) {
-    column-gap: 3px !important;
+    column-gap: var(--cla-pm-column-gap) !important;
     padding-inline: 6px !important;
 }
 html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable.cla-preset-compact
     > li.completion_prompt_manager_prompt[data-pm-identifier] {
-    padding-block: 0.375em !important;
-    margin-block-end: 0.375em !important;
+    padding-block: var(--cla-pm-row-padding) !important;
+    margin-block-end: var(--cla-pm-row-margin) !important;
 }
 #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable
     > li[data-pm-identifier]:where(:not(.completion_prompt_manager_prompt_invisible, .cla-preset-fold-hidden, [hidden])) {
@@ -1299,6 +1334,7 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     > :is(.cla-preset-entry-more, .prompt-manager-detach-action, .prompt-manager-edit-action, .prompt-manager-toggle-action) {
     min-width: 0 !important;
     padding-inline: 0 !important;
+    font-size: var(--cla-pm-icon-size) !important;
 }
 #completion_prompt_manager #completion_prompt_manager_list.cla-preset-readable .prompt_manager_prompt_controls > span[class="fa-solid"]:empty {
     display: none !important;
