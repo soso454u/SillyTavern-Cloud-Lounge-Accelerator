@@ -220,7 +220,7 @@ test('a rejected obsolete import cannot stop a newly enabled instance', async ()
 test('whole-folder enable/disable saves once, preserves outside rows and rolls back failures', async () => {
     const f = fixture(); await f.adapter.start();
     let renders = 0; f.manager.render = () => renders++;
-    const record = { ids: ['custom', 'marker'] };
+    const record = { folder: { id: 'test-folder' }, ids: ['custom', 'marker'] };
     f.adapter.groups.getPresetName = () => 'A';
     const before = f.adapter.context().order;
     await f.adapter.groups.setFolderEnabled(f.adapter.groups.context(), record, false);
@@ -251,12 +251,110 @@ function stateRow(id, enabled = true) {
         querySelector: key => key === '.prompt_manager_prompt_tokens' ? cell : toggle };
 }
 
+test('folder restore returns the mixed state before a bulk action; repeated disable keeps the snapshot', async () => {
+    const f = fixture(); await f.adapter.start(); const groups = f.adapter.groups;
+    groups.getPresetName = () => 'A';
+    const context = groups.context(), order = context.order;
+    order[2].enabled = false;
+    const record = { folder: { id: 'mixed' }, ids: ['custom', 'marker'] };
+    const prompts = JSON.stringify(f.settings.prompts), other = JSON.stringify(f.settings.prompt_order[1]);
+    await groups.setFolderEnabled(context, record, false);
+    const saved = groups.folderRestoreState(context, record);
+    assert.deepEqual(saved, [['custom', true], ['marker', false]]);
+    await groups.setFolderEnabled(context, record, false);
+    assert.equal(groups.folderRestoreState(context, record), saved);
+    assert.equal(f.manager.saves, 1);
+    await groups.setFolderEnabled(context, record, null);
+    assert.deepEqual(order.map(item => item.enabled), [true, true, false]);
+    assert.equal(f.adapter.context().order, order);
+    assert.equal(groups.folderRestoreState(context, record), undefined);
+    await groups.setFolderEnabled(context, record, null);
+    assert.equal(f.manager.saves, 2);
+    assert.equal(f.manager.renders, undefined);
+    assert.equal(JSON.stringify(f.settings.prompts), prompts);
+    assert.equal(JSON.stringify(f.settings.prompt_order[1]), other);
+    await groups.setFolderEnabled(context, record, true);
+    await groups.setFolderEnabled(context, record, null);
+    assert.deepEqual(order.map(item => item.enabled), [true, true, false], 'bulk enable also restores the original mix');
+    await groups.setFolderEnabled(context, record, false);
+    f.adapter.stop();
+    assert.equal(groups.folderRestoreState(context, record), undefined, 'disabling the feature clears session undo');
+});
+
+test('failed folder restore rolls back rows and token caches, retaining the snapshot for retry', async () => {
+    const f = fixture(); await f.adapter.start(); const groups = f.adapter.groups;
+    groups.getPresetName = () => 'A'; const context = groups.context();
+    context.order[2].enabled = false;
+    const record = { folder: { id: 'mixed' }, ids: ['custom', 'marker'], more: { disabled: false } };
+    await groups.setFolderEnabled(context, record, false);
+    const saved = groups.folderRestoreState(context, record);
+    const rows = new Map([['custom', stateRow('custom', false)], ['marker', stateRow('marker', false)]]);
+    f.adapter.rows = () => rows;
+    const counts = { custom: 12, marker: 8 }; f.manager.tokenHandler = { getCounts: () => counts };
+    f.manager.saveServiceSettings = async () => { throw new Error('offline'); };
+    await assert.rejects(groups.setFolderEnabled(context, record, null), /offline/);
+    assert.deepEqual(context.order.map(item => item.enabled), [true, false, false]);
+    assert.deepEqual(counts, { custom: 12, marker: 8 });
+    assert.equal(rows.get('custom').classList.contains('completion_prompt_manager_prompt_disabled'), true);
+    assert.equal(rows.get('custom').toggle.classList.contains('fa-toggle-off'), true);
+    assert.equal(rows.get('custom').cell.innerHTML, '42');
+    assert.equal(record.more.disabled, false); assert.equal(f.adapter.busy, false);
+    assert.equal(groups.folderRestoreState(context, record), saved);
+    await assert.rejects(groups.setFolderEnabled(context, record, true), /offline/);
+    assert.equal(groups.folderRestoreState(context, record), saved, 'a failed bulk action cannot replace undo');
+    f.manager.saveServiceSettings = async () => f.manager.saves++;
+    await groups.setFolderEnabled(context, record, null);
+    assert.deepEqual(context.order.map(item => item.enabled), [true, true, false]);
+    assert.deepEqual(counts, { custom: null, marker: 8 }, 'restore only invalidates changed entries');
+    assert.equal(rows.get('custom').toggle.classList.contains('fa-toggle-on'), true);
+    assert.equal(rows.get('marker').cell.innerHTML, '42');
+    f.adapter.stop();
+});
+
+test('folder restore stays within its preset, character and current membership', async () => {
+    const f = fixture(); await f.adapter.start(); const groups = f.adapter.groups;
+    let name = 'A'; groups.getPresetName = () => name;
+    const context = groups.context(), record = { folder: { id: 'mixed' }, ids: ['custom', 'marker'] };
+    context.order[2].enabled = false;
+    await groups.setFolderEnabled(context, record, false);
+    name = 'B';
+    await groups.setFolderEnabled(groups.context(), record, null);
+    assert.deepEqual(context.order.map(item => item.enabled), [true, false, false]);
+    name = 'A'; f.manager.activeCharacter = { id: 2 };
+    await groups.setFolderEnabled(groups.context(), record, null);
+    await groups.setFolderEnabled(context, record, null);
+    assert.equal(f.settings.prompt_order[1].order[0].enabled, false);
+    f.manager.activeCharacter = { id: 1 };
+    context.order[2].enabled = true; // This entry has since left the group.
+    context.order.push({ identifier: 'added', enabled: false });
+    record.ids = ['custom', 'added'];
+    await groups.setFolderEnabled(groups.context(), record, null);
+    assert.deepEqual(context.order.map(item => item.enabled), [true, true, true, false]);
+    assert.equal(f.manager.saves, 2);
+    assert.equal(groups.folderRestoreState(context, record), undefined);
+    f.adapter.stop();
+});
+
+test('closing a drawer during folder save keeps undo; stopping the feature discards late undo', async () => {
+    for (const stop of [false, true]) {
+        const f = fixture(); await f.adapter.start(); const groups = f.adapter.groups;
+        groups.getPresetName = () => 'A';
+        const context = groups.context(), record = { folder: { id: 'group' }, ids: ['custom', 'marker'] };
+        const waiting = gate(); f.manager.saveServiceSettings = () => waiting.promise;
+        const saving = groups.setFolderEnabled(context, record, false);
+        if (stop) f.adapter.stop(); else f.adapter.active = false;
+        waiting.resolve(); await saving;
+        assert.equal(!!groups.folderRestoreState(context, record), !stop);
+        f.adapter.stop();
+    }
+});
+
 test('folder state updates only changed native rows/icons/cache slots and restores them on save failure', async () => {
     const f = fixture(); await f.adapter.start(); f.adapter.groups.getPresetName = () => 'A';
     const rows = new Map(['main', 'custom', 'marker'].map(id => [id, stateRow(id)]));
     f.adapter.rows = () => rows;
     const counts = { main: 9, custom: 42, marker: 8 }; f.manager.tokenHandler = { getCounts: () => counts };
-    const record = { ids: ['custom', 'marker'], more: { disabled: false } }, waiting = gate();
+    const record = { folder: { id: 'test-folder' }, ids: ['custom', 'marker'], more: { disabled: false } }, waiting = gate();
     f.manager.saveServiceSettings = () => { f.manager.saves++; return waiting.promise; };
     const attrs = new Map([['aria-disabled','true']]);
     const busyButton = { isConnected: true, disabled: true, tabIndex: -1, getAttribute: key => attrs.get(key), setAttribute: (key,value) => attrs.set(key,value) };

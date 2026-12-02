@@ -4,9 +4,9 @@
   "requires": [],
   "optional": [],
   "js": "dist/index.js",
-  "css": "dist/style.css?v=2.3.21",
+  "css": "dist/style.css?v=2.3.22",
   "author": "soso454u",
-  "version": "2.3.21",
+  "version": "2.3.22",
   "auto_update": true,
   "hooks": {
     "activate": "onActivate",

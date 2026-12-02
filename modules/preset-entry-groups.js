@@ -20,6 +20,9 @@ export class PresetEntryGroups {
         this.layoutCache = new PresetLayoutCache();
         this.boundControls = new Set();
         this.unassignedNodes = new Map();
+        // Session undo belongs to the native order array. Weak keys release
+        // obsolete presets; snapshots contain only identifiers and booleans.
+        this.folderRestore = new WeakMap();
     }
     start() {
         const saved = this.extensionSettings[PRESET_GROUPS_KEY];
@@ -248,22 +251,44 @@ export class PresetEntryGroups {
         if (!record?.element.isConnected || record.element.hidden || !this.valid(context)) return;
         this.run(() => {
             if (action === 'folder-enable' || action === 'folder-disable') return this.setFolderEnabled(context, record, action === 'folder-enable');
+            if (action === 'folder-restore') return this.setFolderEnabled(context, record, null);
             if (action === 'folder-create-child') return this.createSubgroup(context, record.folder.id);
             if (action === 'folder-rename') return this.renameFolder(record.folder);
             if (action === 'folder-remove') return this.removeGroup(record.folder);
         });
     }
+    folderRestoreState(context, record) {
+        return this.folderRestore.get(context.order)?.get(context.key)?.get(record.folder.id);
+    }
+    rememberFolderState(context, record, state) {
+        let scopes = this.folderRestore.get(context.order);
+        if (!scopes) this.folderRestore.set(context.order, scopes = new Map());
+        let folders = scopes.get(context.key);
+        if (!folders) scopes.set(context.key, folders = new Map());
+        if (state) folders.set(record.folder.id, state);
+        else folders.delete(record.folder.id);
+    }
     async setFolderEnabled(context, record, enabled) {
         if (!this.valid(context) || this.host.busy) return;
         if (this.host.isGenerating?.()) throw new Error('请先等待生成结束再切换整组条目');
+        const restoring = enabled === null;
+        const previousState = restoring ? this.folderRestoreState(context, record) : null;
+        if (restoring && !previousState) return;
         const ids = new Set(record.ids);
-        const changed = context.order.filter(item => ids.has(item.identifier) && !!item.enabled !== enabled);
-        if (!changed.length) return;
+        const members = context.order.filter(item => ids.has(item.identifier));
+        const target = new Map(restoring ? previousState : members.map(item => [item.identifier, enabled]));
+        const changed = members.filter(item => target.has(item.identifier) && !!item.enabled !== target.get(item.identifier));
+        if (!changed.length) {
+            if (restoring) this.rememberFolderState(context, record, null);
+            return;
+        }
+        const before = members.map(item => [item.identifier, !!item.enabled]);
+        const restoreStore = this.folderRestore;
         const manager = this.host.manager, counts = manager.tokenHandler?.getCounts?.();
         const rows = this.host.rows();
         const snapshots = changed.map(item => {
             const row = rows.get(item.identifier), cell = row?.querySelector('.prompt_manager_prompt_tokens');
-            return { item, previous: item.enabled, row, cell, html: cell?.innerHTML,
+            return { item, previous: item.enabled, next: target.get(item.identifier), row, cell, html: cell?.innerHTML,
                 value: cell?.getAttribute('data-pm-tokens'), raw: cell?.getAttribute('data-cla-preset-raw-tokens'),
                 hadCount: counts && Object.hasOwn(counts, item.identifier), count: counts?.[item.identifier] };
         });
@@ -281,23 +306,26 @@ export class PresetEntryGroups {
         try {
             // Keep both the array identity and native execution order. Only
             // changed entries and their native token cache slots are touched.
-            for (const { item, row, cell } of snapshots) {
-                item.enabled = enabled;
+            for (const { item, next, row, cell } of snapshots) {
+                item.enabled = next;
                 if (counts) counts[item.identifier] = null;
-                paint(row, enabled);
+                paint(row, next);
                 if (cell) {
                     cell.dataset.pmTokens = '-'; cell.textContent = '-';
                     cell.removeAttribute('data-cla-preset-raw-tokens');
                 }
             }
             await manager.saveServiceSettings();
+            // Closing the drawer during a save must not lose undo. A full
+            // feature stop replaces the store and rejects late completions.
+            if (this.folderRestore === restoreStore) this.rememberFolderState(context, record, restoring ? null : before);
         } catch (error) {
             const current = this.valid(context);
             const currentRows = current ? this.host.rows() : null;
             for (const saved of snapshots) {
                 const { item, previous, row, cell } = saved;
                 // A concurrent native edit/replacement owns its newer values.
-                if (context.holder.order !== context.order || item.enabled !== enabled) continue;
+                if (context.holder.order !== context.order || item.enabled !== saved.next) continue;
                 item.enabled = previous;
                 if (counts && manager.tokenHandler?.getCounts?.() === counts && counts[item.identifier] === null) {
                     if (saved.hadCount) counts[item.identifier] = saved.count;
@@ -333,6 +361,7 @@ export class PresetEntryGroups {
         };
         append('folder-enable', '整组启用');
         append('folder-disable', '整组禁用');
+        append('folder-restore', '恢复之前状态', !this.folderRestoreState(context, record));
         append('folder-create-child', '划出独立分区', record.ids.length < 2);
         append('folder-rename', '改名');
         append('folder-remove', '删除分组');
@@ -954,5 +983,5 @@ export class PresetEntryGroups {
         if (!preserveView) this.layoutCache.clear();
         if (!preserveView) this.key = null;
     }
-    stop() { this.clear(); }
+    stop() { this.clear(); this.folderRestore = new WeakMap(); }
 }

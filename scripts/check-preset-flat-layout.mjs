@@ -99,6 +99,31 @@ try {
   const settings=page.locator('.cla-preset-settings');
   assert.deepEqual(await page.locator('.cla-preset-fold-name').allTextContents(),['基础设定','角色设定','剧情设定']);
   assert.equal(await page.evaluate(()=>[...groups.folderNodes.values()].every(r=>r.ancestors.length===0)),true);
+  if(process.env.CLA_PRESET_RESTORE_ONLY==='1'){
+   await page.evaluate(async()=>{fixtureOrder.find(item=>item.identifier==='x3').enabled=false;await draw()});
+   const before=await page.evaluate(()=>snapshot());
+   const more=folder('基础设定').locator('[data-cla-preset-action="folder-menu"]');
+   const restore=page.getByRole('menuitem',{name:'恢复之前状态',exact:true});
+   await more.click();assert.equal(await restore.isDisabled(),true);
+   await page.getByRole('menuitem',{name:'整组禁用',exact:true}).click();
+   await page.waitForFunction(()=>!actions.busy);
+   assert.equal(await page.evaluate(()=>fixtureOrder.find(item=>item.identifier==='x2').enabled),false);
+   await more.click();assert.equal(await restore.isDisabled(),false);
+   await page.getByRole('menuitem',{name:'整组禁用',exact:true}).click();
+   await page.waitForFunction(()=>!actions.busy);
+   await page.evaluate(async()=>{await draw()});
+   await more.click();assert.equal(await restore.isDisabled(),false,'native list refresh preserves undo');
+   await page.screenshot({path:`${process.env.CLA_PRESET_SCREENSHOT_PREFIX || '/tmp/cla-preset-flat'}-restore-${mobile?'mobile':'desktop'}.png`});
+   await restore.click();await page.waitForFunction(()=>!actions.busy);
+   assert.equal(await page.evaluate(()=>snapshot()),before,'restore preserves the original mixed states, content and order');
+   assert.equal(await row('x2').locator('.prompt-manager-toggle-action').getAttribute('aria-pressed'),'true');
+   assert.equal(await row('x3').evaluate(node=>node.classList.contains('completion_prompt_manager_prompt_disabled')),true);
+   await more.click();assert.equal(await restore.isDisabled(),true,'successful restore consumes undo');
+   await page.evaluate(()=>{actions.stop();guard.stop();tokens.stop();toggle.stop()});
+   assert.deepEqual(errors,[]);
+   console.log(`${mobile?'Mobile':'Desktop'}: folder menu disable, repeated disable, native refresh and mixed-state restore passed.`);
+   await page.close();continue;
+  }
   const core=await page.evaluate(()=>snapshot());
   await settings.locator('summary').click();
   const continuation=settings.getByRole('checkbox',{name:'未分区条目自动接续',exact:true,includeHidden:true});
