@@ -171,6 +171,7 @@ export class RegexUiAdapter {
         this.autoCollapseCollections = true;
         this.openCollections = createDefaultOpenCollections();
         this.collectionGroups = [];
+        this.collectionMenu = null;
         this.reorderMode = false;
         this.lastSelectedRow = null;
         this.selectionGesture = null;
@@ -838,7 +839,10 @@ export class RegexUiAdapter {
                 const orderHandle = document.createElement('button');
                 orderHandle.type = 'button';
                 orderHandle.className = 'cla-regex-collection-order-handle';
-                orderHandle.textContent = '⠿';
+                const handleIcon = document.createElement('i');
+                handleIcon.className = 'fa-solid fa-grip-lines';
+                handleIcon.setAttribute('aria-hidden', 'true');
+                orderHandle.append(handleIcon);
                 orderHandle.title = '拖动调整合集位置，或把整个合集移到其他范围';
                 orderHandle.setAttribute('aria-label', `拖动调整合集位置：${collection}`);
                 const toggle = document.createElement('button');
@@ -847,12 +851,15 @@ export class RegexUiAdapter {
                 const arrow = document.createElement('span');
                 arrow.className = 'cla-regex-collection-arrow';
                 arrow.setAttribute('aria-hidden', 'true');
-                arrow.textContent = '▸';
+                arrow.classList.add('fa-solid', 'fa-chevron-right');
+                const folder = document.createElement('i');
+                folder.className = 'fa-solid fa-folder cla-regex-collection-folder';
+                folder.setAttribute('aria-hidden', 'true');
                 const name = document.createElement('span');
                 name.className = 'cla-regex-collection-name';
                 name.textContent = collection;
                 const count = document.createElement('small');
-                toggle.append(arrow, name, count);
+                toggle.append(arrow, folder, name, count);
                 toggle.addEventListener('click', () => {
                     if (this.openCollections.has(key)) this.openCollections.delete(key);
                     else this.openCollections.add(key);
@@ -871,6 +878,37 @@ export class RegexUiAdapter {
                     : createRegexAction('删除分组', 'fa-trash', 'cla-regex-collection-action cla-regex-collection-delete');
                 const actions = document.createElement('div');
                 actions.className = 'cla-regex-collection-actions';
+                const more = document.createElement('details');
+                more.className = 'cla-regex-collection-menu';
+                const summary = document.createElement('summary');
+                summary.className = 'cla-regex-collection-action';
+                summary.setAttribute('aria-label', `分组操作：${collection}`);
+                summary.title = '分组操作';
+                const dots = document.createElement('i');
+                dots.className = 'fa-solid fa-ellipsis';
+                dots.setAttribute('aria-hidden', 'true');
+                summary.append(dots);
+                more.append(summary, actions);
+                summary.addEventListener('click', event => {
+                    event.preventDefault();
+                    const opening = !more.open;
+                    this.closeCollectionMenu();
+                    if (!opening) return;
+                    more.open = true;
+                    this.collectionMenu = more;
+                    const box = summary.getBoundingClientRect();
+                    more.classList.toggle('cla-regex-menu-above', box.bottom + actions.offsetHeight + 8 > window.innerHeight);
+                });
+                more.addEventListener('keydown', event => {
+                    if (event.key === 'Escape' && more.open) {
+                        event.preventDefault(); event.stopPropagation();
+                        this.closeCollectionMenu(); summary.focus();
+                    }
+                });
+                actions.addEventListener('click', event => { if (event.target.closest('button')) this.closeCollectionMenu(); });
+                for (const [button, label] of [[selectAll, '选择此分组'], [rename, '重命名分组'], [remove, '删除分组']]) {
+                    if (button) button.append(document.createTextNode(label));
+                }
                 actions.append(selectAll, rename);
                 if (remove) actions.append(remove);
                 const form = document.createElement('form');
@@ -892,7 +930,8 @@ export class RegexUiAdapter {
                 form.append(input, submit, cancel);
                 const showRename = editing => {
                     form.hidden = !editing;
-                    orderHandle.hidden = toggle.hidden = actions.hidden = editing;
+                    this.closeCollectionMenu();
+                    orderHandle.hidden = toggle.hidden = more.hidden = editing;
                     if (editing) { input.focus(); input.select(); }
                 };
                 rename.addEventListener('click', () => showRename(true));
@@ -916,7 +955,7 @@ export class RegexUiAdapter {
                         showRename(false);
                     });
                 });
-                header.append(orderHandle, toggle, actions, form);
+                header.append(toggle, orderHandle, more, form);
                 // Headers have no script ID or native drag handle and cannot be saved
                 // as regexes. Grouped mode offers an explicit native-order view.
                 list.insertBefore(header, rows[0] || null);
@@ -929,7 +968,13 @@ export class RegexUiAdapter {
         }
     }
 
+    closeCollectionMenu() {
+        if (this.collectionMenu) this.collectionMenu.open = false;
+        this.collectionMenu = null;
+    }
+
     clearCollectionFolds() {
+        this.closeCollectionMenu();
         document.querySelectorAll('[data-cla-regex-fold]').forEach(header => header.remove());
         document.querySelectorAll('.cla-regex-grouped-list').forEach(list => list.classList.remove('cla-regex-grouped-list'));
         this.getRows().forEach(row => {
@@ -1091,6 +1136,7 @@ export class RegexUiAdapter {
     onClick(event) {
         if (!this.started || !(event.target instanceof Element)) return;
         const target = event.target;
+        if (this.collectionMenu && !this.collectionMenu.contains(target)) this.closeCollectionMenu();
         if (this.regexRoot && !this.regexRoot.contains(target)
             && !target.closest('.popup-button-ok, .cla-regex-organizer-toggle')) return;
         if (target.closest('.cla-regex-cancel-selection')) {

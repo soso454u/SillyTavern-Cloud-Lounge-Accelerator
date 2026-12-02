@@ -4,13 +4,17 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const adapterSource = await readFile(new URL('../modules/regex-ui-adapter.js', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../style.css', import.meta.url), 'utf8');
 const themeStyles = process.env.CLA_REGEX_THEME_CSS ? await readFile(process.env.CLA_REGEX_THEME_CSS,'utf8') : '';
 const server = createServer(async (request, response) => {
-    if (request.url === '/utils/press-sweep-selection.js' || request.url === '/utils/regex-collections.js') {
+    if (process.env.CLA_REGEX_ICON_ROOT && ['/css/fontawesome.min.css', '/css/solid.min.css', '/webfonts/fa-solid-900.woff2'].includes(request.url)) {
+        response.setHeader('Content-Type', request.url.endsWith('.css') ? 'text/css' : 'font/woff2');
+        response.end(await readFile(path.join(process.env.CLA_REGEX_ICON_ROOT, request.url)));
+    } else if (request.url === '/utils/press-sweep-selection.js' || request.url === '/utils/regex-collections.js') {
         response.setHeader('Content-Type','text/javascript'); response.end(await readFile(new URL('..'+request.url,import.meta.url),'utf8'));
     } else if (request.url === '/adapter.js') {
         response.setHeader('Content-Type', 'text/javascript');
@@ -46,10 +50,15 @@ try {
         ...(process.env.CLA_BROWSER_EXECUTABLE ? { executablePath: process.env.CLA_BROWSER_EXECUTABLE } : {}),
     });
     for (const viewport of [{ width: 1100, height: 1000 }, { width: 390, height: 844 }]) {
-        const page = await browser.newPage({ viewport });
+        const page = await browser.newPage({ viewport, hasTouch: viewport.width < 600, isMobile: viewport.width < 600 });
+        page.setDefaultTimeout(5000);
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.goto(`http://127.0.0.1:${server.address().port}`);
+        if (process.env.CLA_REGEX_ICON_ROOT) {
+            await page.addStyleTag({ url: '/css/fontawesome.min.css' });
+            await page.addStyleTag({ url: '/css/solid.min.css' });
+        }
         await page.addStyleTag({ content: `
             :root { --SmartThemeBodyColor: #333; }
             body { margin: 8px; font: 16px sans-serif; }
@@ -113,6 +122,60 @@ try {
         assert.equal(await page.locator('#a1').isVisible(), false);
         assert.equal(await page.locator('#plain').isVisible(), true);
         assert.equal(await page.locator('#player').isVisible(), false);
+        if (process.env.CLA_REGEX_APPEARANCE_ONLY === '1') {
+            await page.addStyleTag({content:'body{background:#faf7ef;color:#3e3b33;--SmartThemeBodyColor:#3e3b33;--SmartThemeBorderColor:#d9cdbc;--SmartThemeBlurTintColor:#faf7ef}#regex_container{max-width:620px}button,input{font:inherit}h3{margin:1em 0 .5em}'});
+            const header=page.locator('#saved_regex_scripts [data-cla-regex-fold="月下美化"]');
+            const more=header.locator('summary');
+            const before=await page.evaluate(()=>JSON.stringify(scripts));
+            const ids=await page.evaluate(()=>nativeIds());
+            await header.locator('.cla-regex-collection-toggle').click();
+            assert.equal(await page.locator('#a1').isVisible(),true);
+            await header.locator('.cla-regex-collection-toggle').click();
+            assert.equal(await page.locator('#a1').isVisible(),false);
+            await more.click();
+            assert.equal(await header.locator('.cla-regex-collection-rename').isVisible(),true);
+            await more.press('Escape');
+            assert.equal(await header.locator('.cla-regex-collection-menu').getAttribute('open'),null);
+            await more.click();await page.locator('h3').first().click();
+            assert.equal(await header.locator('.cla-regex-collection-menu').getAttribute('open'),null);
+            await more.click();
+            const nextMenu=page.locator('#saved_regex_scripts [data-cla-regex-fold="MEET"] summary');
+            await nextMenu.focus();await nextMenu.press('Enter');
+            assert.equal(await page.locator('.cla-regex-collection-menu[open]').count(),1);
+            await more.focus();await more.press('Enter');await header.getByRole('button',{name:'选择此分组',exact:true}).click();
+            assert.equal(await page.locator('#a1 .regex_bulk_checkbox').isChecked(),true);
+            assert.equal(await page.locator('#a2 .regex_bulk_checkbox').isChecked(),true);
+            await page.evaluate(()=>adapter.clearRowSelection());
+            const handle=header.locator('.cla-regex-collection-order-handle');
+            const handleBox=await handle.boundingBox();
+            await page.mouse.move(handleBox.x+handleBox.width/2,handleBox.y+handleBox.height/2);await page.mouse.down();
+            assert.equal(await page.evaluate(()=>adapter.groupDrag?.kind),'collection');
+            await page.mouse.up();
+            for(const width of [260,Math.min(620,viewport.width-16)]) {
+                await page.locator('#regex_container').evaluate((node,width)=>node.style.width=width+'px',width);
+                const geometry=await header.evaluate(node=>{
+                    const style=getComputedStyle(node),name=node.querySelector('.cla-regex-collection-name').getBoundingClientRect();
+                    const drag=node.querySelector('.cla-regex-collection-order-handle').getBoundingClientRect();
+                    return {border:style.borderTopWidth,radius:style.borderRadius,overlap:name.right>drag.left+1,overflow:node.scrollWidth>node.clientWidth+1};
+                });
+                assert.deepEqual(geometry,{border:'0px',radius:'0px',overlap:false,overflow:false});
+            }
+            await more.click();await header.locator('.cla-regex-collection-rename').click();
+            await header.locator('input[aria-label="分组新名称"]').fill('我的美化');
+            await header.locator('input[aria-label="分组新名称"]').press('Enter');
+            const renamed=page.locator('#saved_regex_scripts [data-cla-regex-fold="我的美化"]');
+            await renamed.waitFor();await renamed.locator('summary').click();
+            assert.equal(await renamed.locator('.cla-regex-collection-delete').isVisible(),true);
+            assert.equal(await page.evaluate(()=>JSON.stringify(scripts)),before);
+            assert.deepEqual(await page.evaluate(()=>nativeIds()),ids);
+            if(process.env.CLA_REGEX_SCREENSHOT_PREFIX)await page.screenshot({path:`${process.env.CLA_REGEX_SCREENSHOT_PREFIX}-${viewport.width}.png`,fullPage:true});
+            await page.evaluate(()=>adapter.stop());
+            assert.equal(await page.locator('.cla-regex-collection-header').count(),0);
+            assert.equal(await page.evaluate(()=>adapter.collectionMenu),null);
+            assert.deepEqual(errors,[]);
+            console.log(`${viewport.width}px: folder layout, fold, menu selection/rename/Escape/outside close, drag entrance, native order and cleanup passed.`);
+            await page.close();continue;
+        }
 
         const ungrouped = [
             ['saved_regex_scripts', 'plain'],
@@ -135,6 +198,7 @@ try {
         }
 
         const header = page.locator('#saved_regex_scripts [data-cla-regex-fold="月下美化"]');
+        await header.locator('summary').click();
         await header.getByRole('button', { name: '选择此分组' }).click();
         assert.equal(await page.locator('#a1 .regex_bulk_checkbox').isChecked(), true);
         assert.equal(await page.locator('#a2 .regex_bulk_checkbox').isChecked(), true);
@@ -192,6 +256,7 @@ try {
         await page.evaluate(()=>{adapter.clearRowSelection();adapter.setRowSelected(document.getElementById('a1'),true);adapter.setRowSelected(document.getElementById('a2'),true);adapter.moveSelectedToCollection('自建空组')});
         assert.deepEqual(await page.evaluate(()=>['a1','a2'].map(id=>document.getElementById(id).dataset.claRegexCollection)),['自建空组','自建空组']);
         const customName='自定义分组名字很长也应该自动换行不撑出边框';
+        await page.locator('#saved_regex_scripts [data-cla-regex-fold="自建空组"] summary').click();
         await page.locator('#saved_regex_scripts [data-cla-regex-fold="自建空组"] .cla-regex-collection-rename').click();
         await page.locator('.cla-regex-rename-form:not([hidden]) input').fill(customName);
         await page.locator('.cla-regex-rename-form:not([hidden]) input').press('Enter');
@@ -234,6 +299,7 @@ try {
             });
             assert.deepEqual(overflow,[],`controls fit a ${width}px sidebar / ${fontSize}px font at viewport ${viewport.width}px`);
             const customHeader=page.locator(`#saved_regex_scripts [data-cla-regex-fold="${customName}"]`);
+            await customHeader.locator('summary').click();
             await customHeader.locator('.cla-regex-collection-rename').click();
             const formOverflow=await customHeader.locator('.cla-regex-rename-form').evaluate(form=>{
                 const box=form.closest('.cla-regex-collection-header').getBoundingClientRect();
@@ -327,6 +393,7 @@ try {
         });
         await page.waitForFunction(() => document.querySelector('#scoped-plain').dataset.claRegexCollection === '手机工具');
         assert.equal(await page.locator('#saved_regex_scripts [data-cla-regex-fold="新分组2"]').count(), 1);
+        await page.locator('#saved_regex_scripts [data-cla-regex-fold="社交动态"] summary').click();
         await page.locator('#saved_regex_scripts [data-cla-regex-fold="社交动态"]')
             .getByRole('button', { name: '选择此分组' }).click();
         assert.equal(await page.locator('#a1 .regex_bulk_checkbox').isChecked(), true);
