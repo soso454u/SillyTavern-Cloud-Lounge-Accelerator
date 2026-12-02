@@ -480,6 +480,85 @@
     white-space: nowrap;
 }
 
+/* Keep native labels, controls and expand behavior in a lighter, tighter row. */
+#regex_container.cla-regex-collections-enabled .regex-script-label {
+    --cla-regex-action-width: 26px;
+    --cla-regex-action-height: 30px;
+    display: flex;
+    align-items: center !important;
+    gap: 4px !important;
+    min-height: 36px;
+    padding: 3px 4px !important;
+    margin-block: 0 !important;
+    border: 0 !important;
+    border-bottom: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor, currentColor) 65%, transparent) !important;
+    border-radius: 0 !important;
+    background: transparent;
+    box-shadow: none !important;
+    box-sizing: border-box;
+}
+#regex_container.cla-regex-collections-enabled .regex_script_name {
+    flex: 1 1 0;
+    font-size: inherit;
+    text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+#regex_container.cla-regex-collections-enabled .regex-script-label > .flex-container:last-child {
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 2px !important;
+}
+#regex_container.cla-regex-collections-enabled .regex-script-label :is(.menu_button, label.checkbox) {
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 var(--cla-regex-action-width);
+    width: var(--cla-regex-action-width) !important;
+    min-width: 0 !important;
+    height: var(--cla-regex-action-height);
+    min-height: 0;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 4px !important;
+    background: transparent;
+    box-shadow: none !important;
+    color: inherit;
+    font-size: 0.9em;
+    cursor: pointer;
+}
+#regex_container.cla-regex-collections-enabled .regex-script-label .menu_button:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--SmartThemeBodyColor, currentColor) 8%, transparent);
+}
+#regex_container.cla-regex-collections-enabled .regex-script-label label.regex_script_expand {
+    display: inline-flex;
+}
+#regex_container.cla-regex-collections-enabled .regex-script-label:has(input[name="regex_expand"]:checked) > .flex-container:last-child {
+    flex-wrap: wrap !important;
+    width: calc(4 * var(--cla-regex-action-width) + 6px);
+}
+#regex_container.cla-regex-collections-enabled .regex_script_buttons {
+    gap: 2px !important;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    order: 1;
+    flex: 1 0 100%;
+    max-width: 100%;
+}
+#regex_container.cla-regex-collections-enabled .regex-script-label > .regex_bulk_checkbox {
+    flex: 0 0 1em;
+    inline-size: 1em;
+    min-inline-size: 1em;
+    block-size: 1em;
+    margin-inline: 0 !important;
+}
+#regex_container.cla-regex-collections-enabled .regex-script-label:not(.cla-regex-grouped-row) > .cla-regex-group-handle { display: none; }
+@media (pointer: coarse) {
+    #regex_container.cla-regex-collections-enabled .regex-script-label {
+        --cla-regex-action-width: 30px;
+        --cla-regex-action-height: 36px;
+        min-height: 42px;
+    }
+}
+
 .cla-regex-organizer-hint,
 .cla-regex-group-manager small,
 [data-cla-regex-feedback] {
@@ -498,8 +577,8 @@
 }
 
 #regex_container .regex-script-label.cla-regex-selected {
-    outline: 1px solid color-mix(in srgb, #39c777 58%, transparent);
-    background: color-mix(in srgb, #39c777 10%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor, #39c777) 58%, transparent);
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #39c777) 10%, transparent);
 }
 
 #regex_container.cla-regex-collections-enabled .regex_script_name {
@@ -511,9 +590,9 @@
 }
 
 #regex_container .cla-regex-group-handle {
-    flex: 0 0 1.6em;
+    flex: 0 0 22px;
     align-self: center;
-    width: 1.6em;
+    width: 22px;
     min-width: 0 !important;
     padding: 0.15em !important;
     margin: 0 !important;

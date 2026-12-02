@@ -172,6 +172,8 @@ export class RegexUiAdapter {
         this.openCollections = createDefaultOpenCollections();
         this.collectionGroups = [];
         this.collectionMenu = null;
+        this.autoBulkEdit = null;
+        this.changingBulkEdit = false;
         this.reorderMode = false;
         this.lastSelectedRow = null;
         this.selectionGesture = null;
@@ -1040,6 +1042,11 @@ export class RegexUiAdapter {
         if (this.cancelSelectionButton) this.cancelSelectionButton.hidden = selected === 0;
         const counter = this.organizerRoot?.querySelector('[data-cla-regex-count]');
         if (counter) counter.textContent = `${visible} 条·已选 ${selected} 条`;
+        if (!selected && this.autoBulkEdit && !this.nameSelection?.gesture?.active) {
+            const input = this.autoBulkEdit;
+            this.autoBulkEdit = null;
+            if (input === document.querySelector('#regex_bulk_edit') && input.checked) this.changeBulkEdit(input, false);
+        }
     }
 
     toggleOrganizer() {
@@ -1054,8 +1061,16 @@ export class RegexUiAdapter {
     enableBulkEdit() {
         const bulkEdit = document.querySelector('#regex_bulk_edit');
         if (!bulkEdit || bulkEdit.checked) return;
-        bulkEdit.checked = true;
-        bulkEdit.dispatchEvent(new Event('change', { bubbles: true }));
+        this.autoBulkEdit = bulkEdit;
+        this.changeBulkEdit(bulkEdit, true);
+    }
+
+    changeBulkEdit(input, checked) {
+        this.changingBulkEdit = true;
+        try {
+            input.checked = checked;
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        } finally { this.changingBulkEdit = false; }
     }
 
     setRowSelected(row, selected, { notify = true } = {}) {
@@ -1312,6 +1327,7 @@ export class RegexUiAdapter {
     onChange(event) {
         if (!this.started) return;
         if (event.target?.matches?.('#regex_bulk_edit')) {
+            if (!this.changingBulkEdit) this.autoBulkEdit = null;
             if (!event.target.checked) {
                 this.nameSelection?.cancel(); this.finishPointerGesture(false);
                 this.clearRowSelection();

@@ -92,7 +92,7 @@ try {
         await page.evaluate(()=>adapter.selectVisibleRows(true));
         await cancelSelection.click();
         assert.equal(await page.locator('.regex_bulk_checkbox:checked,.cla-regex-selected').count(),0,'cancel clears checks and all row highlights');
-        assert.equal(await page.locator('#regex_bulk_edit').isChecked(),true,'cancel selection keeps the current bulk editing mode');
+        assert.equal(await page.locator('#regex_bulk_edit').isChecked(),false,'cancel selection exits automatically entered bulk mode');
         assert.equal(await cancelSelection.isVisible(),false);
         await page.evaluate(()=>adapter.selectVisibleRows(true));
         await page.locator('label[for="regex_bulk_edit"]').click();
@@ -104,9 +104,45 @@ try {
         await page.waitForFunction(()=>document.querySelectorAll('.cla-regex-selected').length===60);
         assert.equal(await page.locator('.cla-regex-selected').count(),60,'native property-only select-all synchronizes highlights');
         await cancelSelection.click();
+        assert.equal(await page.locator('#regex_bulk_edit').isChecked(),true,'explicitly enabled native bulk mode stays open');
         await page.evaluate(()=>{document.getElementById('GLOBAL-0').classList.add('cla-regex-selected');adapter.clearRowSelection();});
         assert.equal(await page.locator('.cla-regex-selected').count(),0,'clear also removes stale highlights from already unchecked rows');
         assert.equal(await page.evaluate(()=>JSON.stringify({data,writes,settingsSaves})),beforeSelection,'selection never saves or changes regex definitions');
+        if(process.env.CLA_REGEX_SELECTION_ONLY==='1') {
+            await page.locator('label[for="regex_bulk_edit"]').click();
+            const first=page.locator('#GLOBAL-0 .regex_script_name'),second=page.locator('#GLOBAL-1 .regex_script_name');
+            await first.click();assert.equal(await page.locator('#regex_bulk_edit').isChecked(),true);
+            await second.click();
+            await page.locator('#GLOBAL-0 .regex_bulk_checkbox').uncheck();
+            assert.equal(await page.locator('#regex_bulk_edit').isChecked(),true,'one remaining selection keeps auto bulk mode');
+            await page.locator('#GLOBAL-1 .regex_bulk_checkbox').uncheck();
+            assert.equal(await page.locator('#regex_bulk_edit').isChecked(),false,'last deselection exits auto bulk mode');
+            await first.click();await first.click();
+            assert.equal(await page.locator('#regex_bulk_edit').isChecked(),false,'name toggle also exits after deselection');
+            await page.evaluate(()=>adapter.selectVisibleRows(true));
+            await cancelSelection.click();
+            assert.equal(await page.locator('#regex_bulk_edit').isChecked(),false);
+            const selectionSession=touch?await page.context().newCDPSession(page):null;
+            for(let pass=0;pass<2;pass++) {
+                await first.scrollIntoViewIfNeeded();
+                const box=await first.boundingBox(),point={x:box.x+box.width/2,y:box.y+box.height/2};
+                if(touch) {
+                    await selectionSession.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...point,id:1}]});
+                    await page.waitForTimeout(480);
+                    await selectionSession.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+                } else {
+                    await page.mouse.move(point.x,point.y);await page.mouse.down();
+                    await page.mouse.move(point.x+10,point.y);await page.mouse.up();
+                }
+                assert.equal(await page.locator('#regex_bulk_edit').isChecked(),pass===0,'ending a sweep deselection exits auto bulk mode');
+            }
+            assert.equal(await page.evaluate(()=>JSON.stringify({data,writes,settingsSaves})),beforeSelection);
+            await page.evaluate(()=>adapter.stop());
+            assert.equal(await page.evaluate(()=>adapter.autoBulkEdit),null);
+            assert.deepEqual(errors,[]);
+            console.log(`${touch?'Touch':'Mouse'}: auto bulk exit on last checkbox/name/cancel; manual bulk ownership and no data writes passed.`);
+            await page.close();continue;
+        }
         const session=touch?await page.context().newCDPSession(page):null;
         async function pointer(type,x,y) {
             if(touch)await session.send('Input.dispatchTouchEvent',{type:{down:'touchStart',move:'touchMove',up:'touchEnd',cancel:'touchCancel'}[type],touchPoints:type==='up'||type==='cancel'?[]:[{x,y,id:1}]});

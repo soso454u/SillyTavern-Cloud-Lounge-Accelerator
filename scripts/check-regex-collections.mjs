@@ -9,6 +9,8 @@ import path from 'node:path';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const adapterSource = await readFile(new URL('../modules/regex-ui-adapter.js', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../style.css', import.meta.url), 'utf8');
+const nativeRowTemplate = process.env.CLA_REGEX_NATIVE_TEMPLATE ? await readFile(process.env.CLA_REGEX_NATIVE_TEMPLATE, 'utf8') : null;
+const nativeStyles = process.env.CLA_REGEX_NATIVE_CSS ? await readFile(process.env.CLA_REGEX_NATIVE_CSS, 'utf8') : '';
 const themeStyles = process.env.CLA_REGEX_THEME_CSS ? await readFile(process.env.CLA_REGEX_THEME_CSS,'utf8') : '';
 const server = createServer(async (request, response) => {
     if (process.env.CLA_REGEX_ICON_ROOT && ['/css/fontawesome.min.css', '/css/solid.min.css', '/webfonts/fa-solid-900.woff2'].includes(request.url)) {
@@ -67,10 +69,11 @@ try {
             .regex-script-label { display: flex; padding: 8px; gap: 8px; }
             .regex_script_name { flex: 1; }
             .menu_button { padding: 6px; }
+            ${nativeStyles}
             ${styles}
             ${themeStyles}
         ` });
-        await page.evaluate(async () => {
+        await page.evaluate(async nativeRowTemplate => {
             const { RegexUiAdapter } = await import('/adapter.js');
             const data = [
                 ['a1', '[月下美化]蓝色'],
@@ -81,11 +84,19 @@ try {
             ];
             document.body.innerHTML = `<div id="regex_container"><div class="regex_settings"><div class="inline-drawer-content">
                 <div class="flex-container"><label><input id="regex_bulk_edit" type="checkbox">批量编辑</label></div>
-                <h3>全局正则</h3><div id="saved_regex_scripts" class="flex-container flexFlowColumn"></div>
-                <h3>预设正则</h3><div id="saved_preset_scripts" class="flex-container flexFlowColumn"></div>
-                <h3>角色正则</h3><div id="saved_scoped_scripts" class="flex-container flexFlowColumn"></div>
+                <section id="global_scripts_block"><h3>全局正则</h3><div id="saved_regex_scripts" class="regex-script-container flex-container flexFlowColumn"></div></section>
+                <section id="preset_scripts_block"><h3>预设正则</h3><div id="saved_preset_scripts" class="regex-script-container flex-container flexFlowColumn"></div></section>
+                <section id="scoped_scripts_block"><h3>角色正则</h3><div id="saved_scoped_scripts" class="regex-script-container flex-container flexFlowColumn"></div></section>
             </div></div></div>`;
             function row(id, name) {
+                if (nativeRowTemplate) {
+                    const template=document.createElement('template');template.innerHTML=nativeRowTemplate;
+                    const row=template.content.firstElementChild;row.id=id;
+                    row.querySelector('.regex_script_name').textContent=name;
+                    const checkbox=row.querySelector('.disable_regex');checkbox.id=`disable-${id}`;
+                    row.querySelector('label.checkbox').htmlFor=checkbox.id;
+                    return row;
+                }
                 const element = document.createElement('div');
                 element.className = 'regex-script-label';
                 element.id = id;
@@ -114,7 +125,7 @@ try {
             if (!await adapter.start()) throw new Error('adapter startup failed');
             window.originalRows = data.map(([id]) => document.getElementById(id));
             window.nativeIds = () => [...globalList.children].map(node => node.id).filter(Boolean);
-        });
+        }, nativeRowTemplate);
         await page.waitForFunction(() => document.querySelector(".cla-regex-group-handle"));
         const initialIds = ['a1', 'b1', 'plain', 'a2', 'player'];
         assert.deepEqual(await page.evaluate(() => nativeIds()), initialIds);
@@ -122,6 +133,52 @@ try {
         assert.equal(await page.locator('#a1').isVisible(), false);
         assert.equal(await page.locator('#plain').isVisible(), true);
         assert.equal(await page.locator('#player').isVisible(), false);
+        if(process.env.CLA_REGEX_ROW_UI_ONLY==='1') {
+            await page.addStyleTag({content:'body{background:#faf7ef;color:#3e3b33;--SmartThemeBodyColor:#3e3b33;--SmartThemeBorderColor:#d9cdbc;--SmartThemeBlurTintColor:#faf7ef;--SmartThemeQuoteColor:#b4472e}#regex_container{max-width:620px}.flexnowrap{flex-wrap:nowrap}.menu_button{font:inherit;cursor:pointer}label{cursor:pointer}'});
+            await page.evaluate(()=>{
+                for(const group of adapter.collectionGroups)adapter.openCollections.add(group.key);
+                adapter.applyOrganizerFilters();
+                document.querySelector('#a1 .regex_script_name').textContent='生图助手显示锚点[IMG_GEN]，这是一个很长的正则名称';
+                scripts[0][0].scriptName=document.querySelector('#a1 .regex_script_name').textContent;
+                scripts[0].find(script=>script.id==='plain').disabled=true;
+                document.querySelector('#plain .disable_regex').checked=true;
+            });
+            await page.waitForFunction(()=>document.querySelector('#a1').dataset.claRegexCollection==='未分类');
+            const snapshot=await page.evaluate(()=>JSON.stringify(scripts));
+            const name=page.locator('#a1 .regex_script_name'),expand=page.locator('#a1 .regex_script_expand');
+            for(const width of [260,Math.min(620,viewport.width-16)]) {
+                await page.locator('#regex_container').evaluate((node,width)=>node.style.width=width+'px',width);
+                const geometry=await page.locator('#a1').evaluate(row=>{
+                    const name=row.querySelector('.regex_script_name').getBoundingClientRect(),actions=row.lastElementChild.getBoundingClientRect(),style=getComputedStyle(row);
+                    return {overlap:name.right>actions.left+1,overflow:row.scrollWidth>row.clientWidth+1,border:style.borderTopWidth,radius:style.borderRadius};
+                });
+                assert.deepEqual(geometry,{overlap:false,overflow:false,border:'0px',radius:'0px'});
+                await expand.click();
+                assert.equal(await page.locator('#a1 .cla-regex-copy').isVisible(),true);
+                assert.equal(await page.locator('#a1 .move_to_global').isVisible(),false,'native current-scope action stays hidden');
+                assert.equal(await page.locator('#a1').evaluate(row=>row.scrollWidth>row.clientWidth+1),false);
+                await expand.click();assert.equal(await page.locator('#a1 .cla-regex-copy').isVisible(),false);
+            }
+            await name.click();assert.equal(await page.locator('#regex_bulk_edit').isChecked(),true);
+            assert.equal(await page.locator('#a1 .regex_bulk_checkbox').isVisible(),true,JSON.stringify(await page.locator('#a1 .regex_bulk_checkbox').evaluate(input=>({checked:input.checked,display:getComputedStyle(input).display,rect:input.getBoundingClientRect().toJSON(),ancestors:[input.parentElement,input.parentElement.parentElement].map(n=>({hidden:n.hidden,display:getComputedStyle(n).display}))}))));
+            await page.locator('#a1 .regex_bulk_checkbox').uncheck();
+            assert.equal(await page.locator('#regex_bulk_edit').isChecked(),false);
+            assert.equal(await page.locator('#a1 .regex_bulk_checkbox').isVisible(),false);
+            assert.equal(await page.evaluate(()=>JSON.stringify(scripts)),snapshot);
+            await page.locator('#a1 .regex-toggle-on').click();await page.evaluate(()=>adapter.saveQueue);
+            assert.equal(await page.evaluate(()=>scripts[0].find(script=>script.id==='a1').disabled),true);
+            assert.equal(await page.locator('#a1 .regex-toggle-off').isVisible(),true);
+            await page.locator('#a1 .regex-toggle-off').click();await page.evaluate(()=>adapter.saveQueue);
+            assert.equal(await page.evaluate(()=>JSON.stringify(scripts)),snapshot);
+            await page.evaluate(()=>{window.edits=0;document.querySelector('#a1 .edit_existing_regex').addEventListener('click',()=>edits++)});
+            await page.locator('#a1 .edit_existing_regex').click();assert.equal(await page.evaluate(()=>edits),1);
+            if(process.env.CLA_REGEX_SCREENSHOT_PREFIX)await page.screenshot({path:`${process.env.CLA_REGEX_SCREENSHOT_PREFIX}-${viewport.width}.png`,fullPage:true});
+            await page.evaluate(()=>adapter.stop());
+            assert.equal(await page.locator('.cla-regex-collections-enabled,.cla-regex-group-handle').count(),0);
+            assert.deepEqual(errors,[]);
+            console.log(`${viewport.width}px: native row template, compact controls, expand/collapse, 260px geometry, select/auto exit, toggle/edit and cleanup passed.`);
+            await page.close();continue;
+        }
         if (process.env.CLA_REGEX_APPEARANCE_ONLY === '1') {
             await page.addStyleTag({content:'body{background:#faf7ef;color:#3e3b33;--SmartThemeBodyColor:#3e3b33;--SmartThemeBorderColor:#d9cdbc;--SmartThemeBlurTintColor:#faf7ef}#regex_container{max-width:620px}button,input{font:inherit}h3{margin:1em 0 .5em}'});
             const header=page.locator('#saved_regex_scripts [data-cla-regex-fold="月下美化"]');
