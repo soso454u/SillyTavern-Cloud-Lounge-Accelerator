@@ -1443,20 +1443,39 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 /* Management entries follow the active native theme and stay inside settings. */
 .cla-panel { container-type: inline-size; }
 .cla-panel .cla-ui-icon { width: 1.2rem; height: 1.2rem; flex: none; }
-.cla-panel [data-cla-page="mini-features"] { gap: 0.5rem; }
-.cla-panel [data-cla-page="mini-features"] > .cla-switch {
-    border: 1px solid var(--SmartThemeBorderColor, currentColor);
-    border-radius: 0.75rem;
-    padding: 0.6rem 0.75rem;
-    gap: 0.7rem;
+.cla-panel [data-cla-page="mini-features"] { gap: 0.4rem; }
+.cla-panel [data-cla-page="mini-features"] .cla-switch {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    background: color-mix(in srgb, var(--SmartThemeBlurTintColor, Canvas) 96%, var(--SmartThemeBodyColor, currentColor) 4%);
+    gap: 0.65rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0.25rem 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+.cla-panel [data-cla-page="mini-features"] .cla-switch > input[type="checkbox"] {
+    grid-area: 1 / 1;
+    inline-size: 1em;
+    block-size: 1em;
+    margin: 0;
+}
+.cla-panel [data-cla-page="mini-features"] .cla-switch > span {
+    grid-area: 1 / 2;
+    gap: 0.1rem;
+    overflow-wrap: anywhere;
+}
+.cla-panel [data-cla-page="mini-features"] .cla-switch > .cla-ui-icon {
+    display: none;
 }
 .cla-panel .cla-switch > span { flex: 1; }
 .cla-panel .cla-switch > .cla-ui-icon { color: var(--SmartThemeQuoteColor, currentColor); }
 .cla-panel .cla-management-group {
-    border: 1px solid var(--SmartThemeBorderColor, currentColor);
-    border-radius: 0.85rem;
+    border: 0;
+    border-top: 1px solid var(--SmartThemeBorderColor, currentColor);
+    border-radius: 0;
     padding: 0;
     margin-top: 0.35rem;
     min-width: 0;
@@ -1465,21 +1484,21 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 .cla-panel .cla-management-group > summary {
     display: flex;
     align-items: center;
-    gap: 0.7rem;
-    padding: 0.85rem;
+    gap: 0.55rem;
+    padding: 0.4rem 0;
     opacity: 1;
     list-style: none;
-    background: color-mix(in srgb, var(--SmartThemeBodyColor, currentColor) 5%, transparent);
+    background: none;
 }
 .cla-panel .cla-management-group > summary::-webkit-details-marker { display: none; }
-.cla-panel .cla-management-group > summary > .cla-ui-icon { color: var(--SmartThemeQuoteColor, currentColor); width: 1.5rem; height: 1.5rem; }
-.cla-panel .cla-management-group > summary > span:not(.cla-group-arrow) { flex: 1; min-width: 0; display: grid; gap: 0.2rem; }
+.cla-panel .cla-management-group > summary > .cla-ui-icon { color: var(--SmartThemeQuoteColor, currentColor); width: 1rem; height: 1rem; }
+.cla-panel .cla-management-group > summary > span:not(.cla-group-arrow) { flex: 1; min-width: 0; display: grid; gap: 0.1rem; }
 .cla-panel .cla-management-group > summary small { font-size: 0.75em; opacity: 0.7; line-height: 1.4; }
 .cla-panel .cla-group-arrow { width: 0.5rem; height: 0.5rem; border-inline-end: 1.5px solid currentColor; border-block-end: 1.5px solid currentColor; transform: rotate(45deg); margin: 0 0.3rem 0.2rem; transition: transform 150ms; }
 .cla-panel .cla-management-group[open] > summary { border-bottom: 1px solid var(--SmartThemeBorderColor, currentColor); }
 .cla-panel .cla-management-group[open] > summary .cla-group-arrow { transform: rotate(225deg); margin-bottom: 0; }
-.cla-panel .cla-management-group > .cla-advanced-body { padding: 0.8rem; gap: 0.7rem; }
-.cla-panel .cla-management-row { padding: 0.65rem; border: 1px solid var(--SmartThemeBorderColor, currentColor); border-radius: 0.7rem; }
+.cla-panel .cla-management-group > .cla-advanced-body { padding: 0.4rem 0; gap: 0.4rem; }
+.cla-panel .cla-management-row { padding: 0.2rem 0; border: 0; border-radius: 0; }
 .cla-panel .cla-management-row > .cla-switch { min-width: 0; }
 .cla-panel .cla-management-row .cla-switch > .cla-ui-icon { display: none; }
 .cla-panel .cla-management-group .menu_button {
@@ -1495,10 +1514,6 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     white-space: nowrap;
     word-break: keep-all;
     margin: 0;
-    padding: 0.45rem 0.75rem;
-    border-radius: 0.65rem;
-}
-@container (min-width: 680px) {
-    .cla-panel [data-cla-page="mini-features"] > .cla-switch > span { grid-template-columns: minmax(10rem, 0.8fr) minmax(0, 2fr); align-items: center; gap: 0.7rem; }
-    .cla-panel [data-cla-page="mini-features"] > .cla-switch small { border-inline-start: 1px solid var(--SmartThemeBorderColor, currentColor); padding-inline-start: 0.7rem; }
+    padding: 0.3rem 0.5rem;
+    border-radius: 0.35rem;
 }
