@@ -210,7 +210,10 @@ test('uses the server app signature without probing the authenticated root page'
     assert.equal(controller.readVersionSignature(), CLIENT_VERSION);
 });
 
-test('stop releases a pending worker message without waiting for its timeout', async () => {
+test('stop releases a pending worker message without waiting for its timeout', async t => {
+    const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { href: 'https://example.test/' } });
+    t.after(() => { if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation); else delete globalThis.location; });
     const controller = new CacheController();
     let sent;
     const requestSent = new Promise(resolve => { sent = resolve; });

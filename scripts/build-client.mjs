@@ -17,7 +17,7 @@ async function compactCss(file) {
 
 const result = await build({
     absWorkingDir: root,
-    entryPoints: { index: 'index.js' },
+    entryPoints: { index: 'index.js', 'notification-worker': 'notification-worker.js' },
     outdir: outputDirectory,
     bundle: true,
     splitting: true,

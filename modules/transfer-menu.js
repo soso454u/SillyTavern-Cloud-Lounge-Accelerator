@@ -30,6 +30,7 @@ export class TransferMenu {
     configure(settings) {
         this.shortcut = settings.transferWandShortcut === true;
         if (!this.shortcut) this.removeShortcut();
+        else if (this.started) this.start();
     }
 
     start() {

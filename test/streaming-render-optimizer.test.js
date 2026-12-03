@@ -498,3 +498,24 @@ test('touch drag and wheel retain scroll throttling without changing glass appea
         assert.deepEqual(f.themeWrites, []);
     }
 });
+
+test('scrolling and pointer activity skip complexity walks while final rendering stays immediate', async t => {
+    const f = fixture(t, { renderNodes: [{ nodeType: 1, nodeName: 'P' }], touch: true });
+    f.input('wheel', { target: chatTarget });
+    await f.token('during scroll', 1); assert.equal(f.samples, 0);
+    f.time = 500; f.input('pointerdown');
+    await f.token('during interaction', 501); assert.equal(f.samples, 0);
+    await f.processor.finalizeIntermediaryMessage(7, 'complete'); assert.equal(f.renders.at(-1)[2], true);
+    assert.equal(f.samples, 0);
+    await f.token('idle again', 2000); assert.equal(f.samples, 1);
+});
+
+test('scrolling reuses the numeric complexity budget for an already heavy message without another walk', async t => {
+    const f = fixture(t, { renderNodes: [{ nodeType: 3, length: 64000 }], touch: true });
+    await f.token('heavy content', 0); assert.equal(f.samples, 1);
+    f.time = 1000; f.input('wheel', { target: chatTarget });
+    await f.token('heavy while scrolling', 1001); assert.equal(f.samples, 1);
+    assert.equal(f.optimizer.report.renderComplexity.tier, 'heavy');
+    assert.equal(f.optimizer.current.nextAt, 1501);
+    await f.processor.finalizeIntermediaryMessage(7, 'final heavy'); assert.equal(f.optimizer.current.complexity, null);
+});

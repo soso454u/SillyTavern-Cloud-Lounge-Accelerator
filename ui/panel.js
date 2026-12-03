@@ -55,7 +55,7 @@ function createButton(label, icon, onClick, className = '') {
         } catch (error) {
             globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月 · 加速');
         } finally {
-            button.disabled = false;
+            button.disabled = button.dataset.claDisabled === 'true';
         }
     });
     return button;
@@ -385,7 +385,10 @@ export class SettingsPanel {
             if (key !== 'chat-display') this.stopChatDisplay();
         }
         const page = this.pages.get(key);
-        if (page.firstChild) return;
+        if (page.firstChild) {
+            if (key === 'mini-features') this.startNotificationStatus();
+            return;
+        }
         if (key === 'main') this.mountMainPage(page);
         else if (key === 'mini-features') this.mountMiniPage(page);
         else {
@@ -432,6 +435,8 @@ export class SettingsPanel {
     }
 
     mountMiniPage(miniPage) {
+        const grid = document.createElement('div'); grid.className = 'cla-mini-grid';
+        miniPage.append(grid);
         for (const [key, title, description] of [
             ['regexCollections', '正则分类与多选', '直接在合集里勾选、按住名称划选和拖动归组'],
             ['presetEntryActions', '预设条目分类与操作', '多层文件夹、长按多选与原始顺序，以及行内新建与复制'],
@@ -443,18 +448,20 @@ export class SettingsPanel {
             ['modelListPreview', '可用模型快速回显', '按端点和密钥分别短暂缓存最近列表；后台仍用原生连接刷新，首次访问需等待接口'],
             ['tavernHelperPagehideGuard', '酒馆助手页面返回保护', '实验性兼容；仅匹配已验证的酒馆助手 4.12.2 卸载回调，不匹配则自动跳过'],
             ['exportOptimization', '导出性能优化', '默认关闭；独立导出已保存角色卡，世界书须有当前编辑器完整数据入口'],
+            ['generationNotification', '生成完成系统通知', '切换到其他页面或应用后，AI 回复完成时发送浏览器系统通知。'],
             ['generationSound', '生成完成提示音', '默认关闭；正文结束且当前消息页面渲染稳定后提示一次，首次开启请点试听'],
         ]) {
             const toggle = createSwitch(key, title, description, this.settings[key], this.onSettingChange);
             const controls = this.createMiniControls(key);
-            if (!controls) { miniPage.append(toggle); continue; }
+            if (!controls) { grid.append(toggle); continue; }
             const item = document.createElement('div');
             item.className = 'cla-feature-item'; item.dataset.claFeature = key;
-            item.append(toggle, controls); miniPage.append(item);
+            item.append(toggle, controls); grid.append(item);
         }
         this.resourceEntry = this.resourceOptions ? createResourceEntry(this.resourceOptions) : null;
         this.nativeEntry = createCollectionManagementEntry(this.settings, this.onSettingChange, this.resourceEntry);
         this.transferEntry = this.resourceOptions ? createTransferEntry(this.settings, this.onSettingChange, this.resourceOptions) : null;
+        this.startNotificationStatus();
         miniPage.append(this.nativeEntry.element);
         if (this.resourceEntry) miniPage.append(this.resourceEntry.element);
         if (this.transferEntry) miniPage.append(this.transferEntry.element);
@@ -500,6 +507,20 @@ export class SettingsPanel {
             });
             volumeLabel.append(document.createTextNode('音量'), volume, value);
             controls.append(select, preview, volumeLabel);
+        } else if (key === 'generationNotification' && this.resourceOptions?.getNotificationStatus) {
+            const state = document.createElement('small');
+            state.className = 'cla-notification-status'; state.setAttribute('role', 'status');
+            this.notificationState = state;
+            this.notificationAuthorize = createButton('授权系统通知', 'fa-solid fa-bell', async () => {
+                await this.resourceOptions.requestNotificationPermission();
+                this.updateNotificationStatus();
+            }, 'cla-feature-action');
+            controls.append(this.notificationAuthorize, createButton('测试通知', 'fa-solid fa-paper-plane', async () => {
+                const result = await this.resourceOptions.testGenerationNotification();
+                this.updateNotificationStatus();
+                if (!result.ok) globalThis.toastr?.info?.(result.detail, 'CloudMoon · 云月 · 加速');
+            }, 'cla-feature-action'), state);
+            this.updateNotificationStatus();
         } else if (key === 'exportOptimization' && this.resourceOptions?.openExport) {
             controls.append(createButton('快速导出', 'fa-solid fa-arrow-up-right-from-square', async () => {
                 if (this.settings.exportOptimization !== true) {
@@ -512,6 +533,29 @@ export class SettingsPanel {
         return controls;
     }
 
+    updateNotificationStatus() {
+        if (!this.notificationState) return;
+        const status = this.resourceOptions.getNotificationStatus();
+        this.notificationState.textContent = `权限：${status.label}${status.detail ? ` · ${status.detail}` : ''}`;
+        this.notificationAuthorize.disabled = status.state !== 'default';
+        this.notificationAuthorize.dataset.claDisabled = String(status.state !== 'default');
+    }
+
+    startNotificationStatus() {
+        this.updateNotificationStatus();
+        if (!this.notificationState || this.notificationStatusListener) return;
+        this.notificationStatusListener = () => { if (!document.hidden) this.updateNotificationStatus(); };
+        window.addEventListener('focus', this.notificationStatusListener);
+        document.addEventListener('visibilitychange', this.notificationStatusListener);
+    }
+
+    stopNotificationStatus() {
+        if (!this.notificationStatusListener) return;
+        window.removeEventListener('focus', this.notificationStatusListener);
+        document.removeEventListener('visibilitychange', this.notificationStatusListener);
+        this.notificationStatusListener = null;
+    }
+
     stopChatDisplay() {
         if (!this.worldInfoControl) return;
         this.worldInfoControl.dispose();
@@ -520,6 +564,7 @@ export class SettingsPanel {
     }
 
     refresh({ opening = false } = {}) {
+        if (this.activePage === 'mini-features') this.updateNotificationStatus();
         if (!this.root || this.activePage !== 'main' || (!opening && this.drawerIcon?.classList.contains('down'))) return;
         if (this.refreshPromise) return this.refreshPromise;
         const root = this.root;
@@ -542,6 +587,7 @@ export class SettingsPanel {
     }
 
     closeEntries() {
+        this.stopNotificationStatus();
         this.resourceEntry?.close();
         this.transferEntry?.close();
     }
@@ -552,6 +598,7 @@ export class SettingsPanel {
         this.performanceDiagnostics?.stop();
         this.stopChatDisplay();
         this.root?.remove();
+        this.notificationState = this.notificationAuthorize = null;
         this.pages = null;
         this.refreshPromise = null;
         this.root = this.drawerIcon = this.advanced = this.performance = null;

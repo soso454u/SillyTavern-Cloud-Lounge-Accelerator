@@ -121,3 +121,26 @@ test('changing an entry preference configures the existing module without restar
     assert.deepEqual(configurations, [false, true, false]);
     assert.equal(f.events.filter(event => event === 'transferTools:start').length, 1);
 });
+
+test('unrelated settings and region events schedule no starts or configuration; only the changed output configures', async () => {
+    const f = fixture(); let scheduled = 0, configurations = 0;
+    const settings = normalizeSettings({});
+    f.modules.transferTools.configure = () => configurations++;
+    await f.features.apply(settings, { scheduleStart(callback) { scheduled++; return callback(); } });
+    const initial = scheduled;
+    for (let i = 0; i < 20; i++) await f.features.apply({ ...settings, generationSoundVolume: i });
+    assert.equal(scheduled, initial); assert.equal(configurations, 1);
+    await f.features.apply({ ...settings, transferWandShortcut: true });
+    assert.equal(scheduled, initial + 1); assert.equal(configurations, 2);
+});
+
+test('notification alone shares the sound factory; disabling one output keeps the same six listeners alive', async () => {
+    const f = fixture(); let starts = 0, stops = 0, configured = 0;
+    f.features.factories.generationSound = () => ({ start() { starts++; }, stop() { stops++; }, configure() { configured++; } });
+    const settings = normalizeSettings({ generationNotification: true });
+    await f.features.apply(settings);
+    await f.features.apply({ ...settings, generationSound: true });
+    await f.features.apply({ ...settings, generationSound: true, generationNotification: false });
+    assert.equal(starts, 1); assert.equal(stops, 0); assert.equal(configured, 3);
+    await f.features.apply(normalizeSettings({})); assert.equal(stops, 1);
+});

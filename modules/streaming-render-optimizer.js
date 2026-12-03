@@ -139,7 +139,7 @@ export class StreamingRenderOptimizer {
         if (!ownDescriptor && !Object.isExtensible(processor)) return;
         const state = {
             processor, ownDescriptor, original: processor.onProgressStreaming,
-            nextAt: -Infinity, messageId: null, previewPending: false, epoch: 0,
+            nextAt: -Infinity, messageId: null, complexity: null, previewPending: false, epoch: 0,
             frameId: null, frameStartedAt: 0, awaitingFrame: false,
         };
         const optimizer = this;
@@ -161,7 +161,7 @@ export class StreamingRenderOptimizer {
                 state.epoch++;
                 state.previewPending = false;
                 state.nextAt = -Infinity;
-                state.messageId = null;
+                state.messageId = null; state.complexity = null;
                 optimizer.cancelPendingFrame(state);
             }
             const epoch = state.epoch;
@@ -178,15 +178,22 @@ export class StreamingRenderOptimizer {
                 // Inspect rendered HTML only if it could extend the recovery.
                 // Timing alone misses layout and content added by regex.
                 optimizer.report.renderComplexity = null;
-                if (recovery < optimizer.maxComplexityInterval) {
+                if (recovery < optimizer.maxComplexityInterval && !optimizer.document?.hidden
+                    && finishedAt >= optimizer.scrollingUntil && finishedAt >= optimizer.interactingUntil) {
                     try {
                         const root = optimizer.document?.querySelector?.(`#chat .mes[mesid="${messageId}"] .mes_text`);
                         const sample = measureRenderComplexity(root, optimizer.document);
                         recovery = Math.max(recovery, getComplexityInterval(sample, optimizer.profile));
                         optimizer.report.renderComplexity = sample;
+                        state.complexity = { messageId, sample };
                     } catch {
                         // Optional sampling must never fail a native render.
                     }
+                } else if (state.complexity?.messageId === messageId) {
+                    // Retain numeric protection for an already-heavy message
+                    // without walking its DOM again during scrolling.
+                    recovery = Math.max(recovery, getComplexityInterval(state.complexity.sample, optimizer.profile));
+                    optimizer.report.renderComplexity = state.complexity.sample;
                 }
                 state.nextAt = finishedAt + recovery;
                 // A task yield does not guarantee that the browser ran a frame.

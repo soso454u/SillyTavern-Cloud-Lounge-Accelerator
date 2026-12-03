@@ -1,3 +1,4 @@
+import { GenerationNotification } from './generation-notification.js';
 import { MiniFeatures } from './mini-features.js';
 import { MiniFeatureRegions } from './mini-feature-regions.js';
 // Loaded after APP_READY so these dependencies cannot hold up extension activation.
@@ -43,12 +44,14 @@ export function createDeferredRuntime({
         regex: { refreshing: regexRefresh.refreshing, dirty: regexRefresh.dirty },
         preset: miniFeatures.modules.presetEntryActions?.getLifecycleDiagnostics() ?? null,
         miniFeatures: miniFeatures.getLifecycleDiagnostics(),
+        generationFeedback: miniFeatures.modules.generationSound?.getLifecycleDiagnostics() ?? null,
     });
     const performanceDiagnostics = new PerformanceDiagnostics(globalThis.window, {
         eventSource, eventTypes, scheduler,
         getLifecycleDiagnostics,
     });
     const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
+    const generationNotification = new GenerationNotification();
     const miniFeatures = new MiniFeatures({ regexUiAdapter, regions: new MiniFeatureRegions(), factories: {
         presetEntryActions: async () => {
             const { PresetEntryActions } = await import('./preset-entry-actions.js');
@@ -87,8 +90,8 @@ export function createDeferredRuntime({
             return new ExportOptimizer({ scriptApi, getRequestHeaders });
         },
         generationSound: async () => {
-            const { GenerationSound } = await import('./generation-sound.js');
-            return new GenerationSound({ eventSource, eventTypes, chat, getCurrentChatId,
+            const { GenerationFeedback } = await import('./generation-feedback.js');
+            return new GenerationFeedback({ notification: generationNotification, eventSource, eventTypes, chat, getCurrentChatId,
                 isGenerating, getStreamingProcessor });
         },
     } });
@@ -108,6 +111,9 @@ export function createDeferredRuntime({
                 closeTransfer: () => transferMenu.close(),
                 openExport: () => miniFeatures.modules.exportOptimization?.open(),
                 previewGenerationSound: () => miniFeatures.modules.generationSound?.preview(),
+                getNotificationStatus: () => generationNotification.status(),
+                requestNotificationPermission: () => generationNotification.requestPermission(),
+                testGenerationNotification: () => generationNotification.show({ test: true }),
                 setPresetDebug: enabled => miniFeatures.modules.presetEntryActions?.setDebug(enabled),
                 chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
                 cacheController: this.cacheController, performanceDiagnostics, scriptApi,

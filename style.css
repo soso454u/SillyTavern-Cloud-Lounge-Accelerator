@@ -1749,3 +1749,17 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     padding: 0.3rem 0.5rem;
     border-radius: 0.35rem;
 }
+
+/* Keep convenience switches compact; resource workspaces retain their width. */
+.cla-mini-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem 0.75rem;
+    container-type: inline-size;
+}
+.cla-mini-grid > *, .cla-mini-grid .cla-switch > span { min-width: 0; }
+.cla-mini-grid .cla-switch { align-content: start; overflow-wrap: anywhere; }
+.cla-panel .cla-notification-status { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; opacity: 0.8; }
+@container (max-width: 18em) {
+    .cla-mini-grid > * { grid-column: 1 / -1; }
+}

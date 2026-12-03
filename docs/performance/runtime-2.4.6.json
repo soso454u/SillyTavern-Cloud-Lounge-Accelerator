@@ -1,0 +1,405 @@
+{
+  "scope": "Isolated controller/UI fixture, not a real SillyTavern session or device benchmark",
+  "layout": [
+    {
+      "width": 1100,
+      "font": 16,
+      "twoColumns": true,
+      "overflow": false,
+      "gridWidth": 700,
+      "permission": "权限：已允许"
+    },
+    {
+      "width": 390,
+      "font": 16,
+      "twoColumns": true,
+      "overflow": false,
+      "gridWidth": 370,
+      "permission": "权限：已允许"
+    },
+    {
+      "width": 260,
+      "font": 16,
+      "twoColumns": false,
+      "overflow": false,
+      "gridWidth": 240,
+      "permission": "权限：已允许"
+    },
+    {
+      "width": 390,
+      "font": 28,
+      "twoColumns": false,
+      "overflow": false,
+      "gridWidth": 370,
+      "permission": "权限：已允许"
+    }
+  ],
+  "desktopNotification": {
+    "ok": true
+  },
+  "worker": {
+    "shown": {
+      "ok": true
+    },
+    "stored": 1,
+    "scope": "http://127.0.0.1:52287/dist/cloudmoon-notifications/",
+    "rootWorker": "http://127.0.0.1:52287/foreign.js",
+    "remaining": 0
+  },
+  "captures": [
+    {
+      "variant": "before",
+      "domStart": {
+        "nodes": 11,
+        "images": 0,
+        "iframes": 0
+      },
+      "report": {
+        "schema": 2,
+        "startedAt": "2026-12-03T12:45:59.477Z",
+        "sampledMs": 30004,
+        "supported": [
+          "longtask",
+          "long-animation-frame",
+          "resource"
+        ],
+        "interactions": [],
+        "pendingWorldOperation": null,
+        "pendingFrameSamples": 0,
+        "longTasks": [],
+        "longAnimationFrames": [],
+        "heapStages": [
+          {
+            "stage": "start",
+            "atMs": 0,
+            "support": "chromium-estimate",
+            "usedBytes": 4843672,
+            "allocatedBytes": 7245240,
+            "limitBytes": 4395630592
+          },
+          {
+            "stage": "10s",
+            "atMs": 10002,
+            "support": "chromium-estimate",
+            "usedBytes": 5599699,
+            "allocatedBytes": 8299803,
+            "limitBytes": 4395630592
+          },
+          {
+            "stage": "20s",
+            "atMs": 20004,
+            "support": "chromium-estimate",
+            "usedBytes": 5609451,
+            "allocatedBytes": 8299803,
+            "limitBytes": 4395630592
+          },
+          {
+            "stage": "end",
+            "atMs": 30003,
+            "support": "chromium-estimate",
+            "usedBytes": 3254851,
+            "allocatedBytes": 5116391,
+            "limitBytes": 4395630592
+          }
+        ],
+        "heapCoverage": "numeric snapshots during opt-in capture; no forced GC or retained heap objects",
+        "generations": [],
+        "unhandledRejections": [],
+        "resourceLifecycle": {
+          "scopedToOptInCapture": true,
+          "activeObservers": 0,
+          "pendingTimers": 0,
+          "queuedTasks": {
+            "pending": 0,
+            "pendingByPriority": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "inFlight": 0,
+            "frameRequested": false,
+            "flushing": false,
+            "hidden": false,
+            "visibilityListener": false
+          },
+          "start": {
+            "stopped": false,
+            "instantiated": [
+              "presetEntryActions",
+              "presetTokenPreview",
+              "transferTools",
+              "autoConnect",
+              "separatePresetConnection",
+              "modelListPreview"
+            ],
+            "regions": {
+              "chatHistoryBatch": false,
+              "secretKeyBatch": false,
+              "visibilityListener": true,
+              "observer": true
+            }
+          },
+          "end": {
+            "stopped": false,
+            "instantiated": [
+              "presetEntryActions",
+              "presetTokenPreview",
+              "transferTools",
+              "autoConnect",
+              "separatePresetConnection",
+              "modelListPreview",
+              "secretKeyBatch"
+            ],
+            "regions": {
+              "chatHistoryBatch": false,
+              "secretKeyBatch": false,
+              "visibilityListener": true,
+              "observer": true
+            }
+          }
+        },
+        "generationRequestTimings": [],
+        "worldBookResourceTimings": [],
+        "dataRequestTimings": [],
+        "characterOperations": [],
+        "characterTimingCoverage": {
+          "scope": "independent native events, file selection metadata and Resource Timing; no automatic request/event pairing",
+          "fileRead": "not-measured; selection does not read file contents",
+          "uploadAndServer": "combined with latency in requestToFirstByteMs; not separable",
+          "pngMetadata": "not-measured; native PNG import parses on server",
+          "jsonParse": "not-measured",
+          "conversionAndMerge": "not-measured",
+          "sharedArrayUpdate": "not-measured",
+          "currentCharacterRestore": "editor/chat event milestones only",
+          "groupProcessing": "group-list request only; CPU work not isolated",
+          "listDom": "native page-loaded milestone; not printCharacters duration",
+          "imageDecode": "not-measured",
+          "extensionWork": "long task/frame attribution when supported",
+          "frame": "two-rAF opportunity after native event; not proof of paint or image completion"
+        },
+        "dataTimingCoverage": "Resource Timing only; does not separate upload, server parsing, JSON processing, DOM rendering or image decoding",
+        "dropped": {}
+      },
+      "domEnd": {
+        "nodes": 11,
+        "images": 0,
+        "iframes": 0
+      },
+      "calls": {
+        "scheduled": 271,
+        "starts": 234,
+        "configures": 234
+      },
+      "lifecycleAfterStop": {
+        "stopped": true,
+        "instantiated": [
+          "presetEntryActions",
+          "presetTokenPreview",
+          "transferTools",
+          "autoConnect",
+          "separatePresetConnection",
+          "modelListPreview",
+          "secretKeyBatch"
+        ],
+        "regions": {
+          "chatHistoryBatch": false,
+          "secretKeyBatch": false,
+          "visibilityListener": false,
+          "observer": false
+        }
+      }
+    },
+    {
+      "variant": "after",
+      "domStart": {
+        "nodes": 11,
+        "images": 0,
+        "iframes": 0
+      },
+      "report": {
+        "schema": 2,
+        "startedAt": "2026-12-03T12:46:29.676Z",
+        "sampledMs": 30002,
+        "supported": [
+          "longtask",
+          "long-animation-frame",
+          "resource"
+        ],
+        "interactions": [],
+        "pendingWorldOperation": null,
+        "pendingFrameSamples": 0,
+        "longTasks": [],
+        "longAnimationFrames": [],
+        "heapStages": [
+          {
+            "stage": "start",
+            "atMs": 0,
+            "support": "chromium-estimate",
+            "usedBytes": 5164906,
+            "allocatedBytes": 6546446,
+            "limitBytes": 4395630592
+          },
+          {
+            "stage": "10s",
+            "atMs": 10001,
+            "support": "chromium-estimate",
+            "usedBytes": 3734143,
+            "allocatedBytes": 5132791,
+            "limitBytes": 4395630592
+          },
+          {
+            "stage": "20s",
+            "atMs": 20003,
+            "support": "chromium-estimate",
+            "usedBytes": 3741639,
+            "allocatedBytes": 5132791,
+            "limitBytes": 4395630592
+          },
+          {
+            "stage": "end",
+            "atMs": 30002,
+            "support": "chromium-estimate",
+            "usedBytes": 3748247,
+            "allocatedBytes": 5132791,
+            "limitBytes": 4395630592
+          }
+        ],
+        "heapCoverage": "numeric snapshots during opt-in capture; no forced GC or retained heap objects",
+        "generations": [],
+        "unhandledRejections": [],
+        "resourceLifecycle": {
+          "scopedToOptInCapture": true,
+          "activeObservers": 0,
+          "pendingTimers": 0,
+          "queuedTasks": {
+            "pending": 0,
+            "pendingByPriority": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "inFlight": 0,
+            "frameRequested": false,
+            "flushing": false,
+            "hidden": false,
+            "visibilityListener": false
+          },
+          "start": {
+            "stopped": false,
+            "instantiated": [
+              "presetEntryActions",
+              "presetTokenPreview",
+              "transferTools",
+              "autoConnect",
+              "separatePresetConnection",
+              "modelListPreview"
+            ],
+            "active": [
+              "presetEntryActions",
+              "presetTokenPreview",
+              "transferTools",
+              "autoConnect",
+              "separatePresetConnection",
+              "modelListPreview"
+            ],
+            "regions": {
+              "chatHistoryBatch": false,
+              "secretKeyBatch": false,
+              "visibilityListener": true,
+              "observer": true
+            }
+          },
+          "end": {
+            "stopped": false,
+            "instantiated": [
+              "presetEntryActions",
+              "presetTokenPreview",
+              "transferTools",
+              "autoConnect",
+              "separatePresetConnection",
+              "modelListPreview",
+              "secretKeyBatch"
+            ],
+            "active": [
+              "presetEntryActions",
+              "presetTokenPreview",
+              "transferTools",
+              "autoConnect",
+              "separatePresetConnection",
+              "modelListPreview"
+            ],
+            "regions": {
+              "chatHistoryBatch": false,
+              "secretKeyBatch": false,
+              "visibilityListener": true,
+              "observer": true
+            }
+          }
+        },
+        "generationRequestTimings": [],
+        "worldBookResourceTimings": [],
+        "dataRequestTimings": [],
+        "characterOperations": [],
+        "characterTimingCoverage": {
+          "scope": "independent native events, file selection metadata and Resource Timing; no automatic request/event pairing",
+          "fileRead": "not-measured; selection does not read file contents",
+          "uploadAndServer": "combined with latency in requestToFirstByteMs; not separable",
+          "pngMetadata": "not-measured; native PNG import parses on server",
+          "jsonParse": "not-measured",
+          "conversionAndMerge": "not-measured",
+          "sharedArrayUpdate": "not-measured",
+          "currentCharacterRestore": "editor/chat event milestones only",
+          "groupProcessing": "group-list request only; CPU work not isolated",
+          "listDom": "native page-loaded milestone; not printCharacters duration",
+          "imageDecode": "not-measured",
+          "extensionWork": "long task/frame attribution when supported",
+          "frame": "two-rAF opportunity after native event; not proof of paint or image completion"
+        },
+        "dataTimingCoverage": "Resource Timing only; does not separate upload, server parsing, JSON processing, DOM rendering or image decoding",
+        "dropped": {}
+      },
+      "domEnd": {
+        "nodes": 11,
+        "images": 0,
+        "iframes": 0
+      },
+      "calls": {
+        "scheduled": 19,
+        "starts": 18,
+        "configures": 18
+      },
+      "lifecycleAfterStop": {
+        "stopped": true,
+        "instantiated": [
+          "presetEntryActions",
+          "presetTokenPreview",
+          "transferTools",
+          "autoConnect",
+          "separatePresetConnection",
+          "modelListPreview",
+          "secretKeyBatch"
+        ],
+        "active": [],
+        "regions": {
+          "chatHistoryBatch": false,
+          "secretKeyBatch": false,
+          "visibilityListener": false,
+          "observer": false
+        }
+      }
+    }
+  ],
+  "limitations": [
+    "Controlled MiniFeatures/MiniFeatureRegions lifecycle fixture with lightweight module doubles; not real SillyTavern workload.",
+    "No model API calls; generation/history loading durations and iPhone behavior not measured.",
+    "Heap snapshots are browser estimates affected by GC; no memory reduction claim.",
+    "Notifications verified by browser onshow and SW getNotifications, not human observation of OS banners.",
+    "Only opt-in 30-second capture; no new persistent diagnostics."
+  ],
+  "baselineCommit": "2144d1471d87afc10b74801074bd2e5ee63bd898",
+  "operations": "Startup six always-enabled module doubles, 12 unrelated volume settings, 12 native-style secret popups opened and closed; existing FrameScheduler and PerformanceDiagnostics for each 30-second recording."
+}

@@ -38,7 +38,8 @@ test('manifest loads the published bundle and keeps optional runtime off the ini
     assert.equal(own.size, 2, 'activation downloads only entry and shared helpers');
     // The opt-in pagehide switch adds about 1 KB of lifecycle wiring over the
     // 49,713-byte 2.3.25 entry graph; its implementation stays in a lazy chunk.
-    assert.ok([...own.values()].reduce((sum, source) => sum + Buffer.byteLength(source), 0) < 51200);
+    // The independent notification preference adds less than 128 bytes here.
+    assert.ok([...own.values()].reduce((sum, source) => sum + Buffer.byteLength(source), 0) < 51328);
     assert.ok(![...own.keys()].some(path => path.includes('deferred-runtime')));
     assert.ok(![...own.keys()].some(path => path.includes('tavern-helper-pagehide-guard')));
     assert.ok(![...own.keys()].some(path => /export-optimizer|manual-|generation-sound/.test(path)));

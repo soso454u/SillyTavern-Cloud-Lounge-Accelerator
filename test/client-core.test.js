@@ -50,6 +50,7 @@ test('migrates legacy expert settings into three user-facing switches', () => {
         tavernHelperPagehideGuard: false,
         exportOptimization: false,
         generationSound: false,
+        generationNotification: false,
         generationSoundPreset: 'soft',
         generationSoundVolume: 100,
         separatePresetConnection: true,

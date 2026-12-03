@@ -1,3 +1,4 @@
+import { isCloudMoonWorker } from './worker-ownership.js';
 import { CLIENT_VERSION, connectionAllowsWarmup } from '../client-core.js';
 import { isIosFamily } from '../utils/device-profile.js';
 import { cancelIdle, requestIdle } from '../utils/feature-detection.js';
@@ -126,8 +127,7 @@ export class CacheController {
     }
 
     isOurs(registration) {
-        const worker = registration?.active || registration?.waiting || registration?.installing;
-        return Boolean(worker?.scriptURL?.includes(`${API_BASE}/service-worker.js`));
+        return isCloudMoonWorker(registration, location.href);
     }
 
     async register() {

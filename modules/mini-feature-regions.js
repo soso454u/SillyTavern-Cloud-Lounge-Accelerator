@@ -8,19 +8,21 @@ export class MiniFeatureRegions {
         this.onVisibility = () => this.refresh(true);
         this.onMutations = records => {
             if (records.some(record => record.type === 'attributes'
-                || [...record.removedNodes].some(node => node === this.history || node.contains?.(this.history) || node.contains?.(this.secret))
-                || [...record.addedNodes].some(node => node.matches?.('.popup, .secretKeyManager, #shadow_select_chat_popup')))) this.refresh(true);
+                || [...record.removedNodes].some(node => node === this.history || node === this.secret || node.contains?.(this.history) || node.contains?.(this.secret))
+                || [...record.addedNodes].some(node => node.matches?.('.popup, .secretKeyManager, #shadow_select_chat_popup')))) this.refresh(true, records.some(record => record.type === 'childList'));
         };
     }
 
     configure(settings) {
+        const unchanged = this.settings && ['chatHistoryBatch', 'secretKeyBatch'].every(key => this.settings[key] === settings[key]);
         this.settings = settings;
         if (settings.chatHistoryBatch === false && settings.secretKeyBatch === false) { this.stop(); return; }
-        if (!this.started) {
+        const starting = !this.started;
+        if (starting) {
             this.started = true;
             this.document.addEventListener('visibilitychange', this.onVisibility);
         }
-        this.refresh(false);
+        if (!unchanged || starting) this.refresh(false);
     }
 
     visible(root) {
@@ -33,28 +35,39 @@ export class MiniFeatureRegions {
         return true;
     }
 
-    refresh(notify) {
+    refresh(notify, rescan = true) {
         if (!this.started) return;
-        this.observer?.disconnect();
-        this.history = this.secret = null;
+        const previousHistory = this.history, previousSecret = this.secret;
         const next = { chatHistoryBatch: false, secretKeyBatch: false };
+        if (this.settings.chatHistoryBatch === false) this.history = null;
+        if (this.settings.secretKeyBatch === false) this.secret = null;
         if (!this.document.hidden) {
             if (this.settings.chatHistoryBatch !== false) {
-                this.history = this.document.getElementById('shadow_select_chat_popup') || this.document.getElementById('select_chat_popup');
+                if (rescan) this.history = this.document.getElementById('shadow_select_chat_popup') || this.document.getElementById('select_chat_popup');
                 next.chatHistoryBatch = this.visible(this.history);
             }
             if (this.settings.secretKeyBatch !== false) {
-                this.secret = this.document.querySelector('.secretKeyManager');
+                if (rescan) this.secret = this.document.querySelector('.secretKeyManager');
                 next.secretKeyBatch = this.visible(this.secret);
             }
+        }
+        if (this.document.hidden) {
+            this.observer?.disconnect(); this.observing = false;
+            this.history = this.secret = null;
+        } else if (!this.observing || previousHistory !== this.history || previousSecret !== this.secret) {
+            this.observer?.disconnect();
             const Observer = this.document.defaultView.MutationObserver;
             this.observer ??= new Observer(this.onMutations);
             this.observer.observe(this.document.body, { childList: true });
+            const ancestors = new Set();
             for (const root of [this.history, this.secret]) {
                 for (let node = root; node && node !== this.document.body; node = node.parentElement) {
-                    this.observer.observe(node, { attributes: true, attributeFilter: ['style', 'class', 'hidden', 'open'], childList: true });
+                    if (ancestors.has(node)) break;
+                    ancestors.add(node);
+                    this.observer.observe(node, { attributes: true, attributeFilter: ['style', 'class', 'hidden', 'open'], childList: node !== root });
                 }
             }
+            this.observing = true;
         }
         const changed = Object.keys(next).some(key => next[key] !== this.active[key]);
         this.active = next;
@@ -68,7 +81,8 @@ export class MiniFeatureRegions {
     }
 
     stop() {
-        this.started = false;
+        this.started = false; this.observing = false;
+        this.settings = null;
         this.observer?.disconnect();
         this.observer = this.history = this.secret = null;
         this.document.removeEventListener('visibilitychange', this.onVisibility);
