@@ -150,15 +150,14 @@ try {
             page.on('response', response => { if (response.status() >= 400) console.log('HTTP', response.status(), response.url()); });
             page.setDefaultTimeout(10000);
             await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.waitForFunction(() => window.ready, null, { timeout: 10000 });
-            await page.getByText('管理扩展', { exact: true }).click();
-            await page.locator('[data-cloudmoon-manual]').click();
+            await page.locator('.cla-overall-status .cla-manual-button').click();
             assert.equal(await page.locator('.cla-manual-content h3').textContent(), '简单说明书');
             assert.equal(await page.locator('.cla-manual-content p').count(), 7);
             await page.evaluate(() => manualPopup.completeCancelled());
             await page.evaluate(() => optimizer.open());
             for (const format of ['png', 'json']) {
                 const download = page.waitForEvent('download');
-                await page.getByText(`导出已保存角色卡 · ${format.toUpperCase()}`, { exact: true }).click();
+                await page.getByRole('button', { name: `导出已保存角色卡 · ${format.toUpperCase()}`, exact: true }).click();
                 await page.waitForFunction(() => !optimizer.job, null, { timeout: 5000 });
                 const file = await download; assert.equal(file.suggestedFilename(), `a.${format}`);
                 const bytes = await readFile(await file.path());

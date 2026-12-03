@@ -27,7 +27,7 @@ async function graph(entry, { staticOnly = false } = {}) {
 test('published client preserves native module locations across bundling', async () => {
     const [source, bundled] = await Promise.all([graph('index.js'), graph('dist/index.js')]);
     assert.deepEqual([...bundled.native].sort(), [...source.native].sort());
-    assert.ok(bundled.own.size <= 20, 'bound chunks including independent manual and export tools');
+    assert.ok(bundled.own.size <= 21, 'bound chunks including independent manual, export and sound tools');
 });
 
 test('manifest loads the published bundle and keeps optional runtime off the initial request path', async () => {
@@ -41,7 +41,7 @@ test('manifest loads the published bundle and keeps optional runtime off the ini
     assert.ok([...own.values()].reduce((sum, source) => sum + Buffer.byteLength(source), 0) < 51200);
     assert.ok(![...own.keys()].some(path => path.includes('deferred-runtime')));
     assert.ok(![...own.keys()].some(path => path.includes('tavern-helper-pagehide-guard')));
-    assert.ok(![...own.keys()].some(path => /export-optimizer|manual-/.test(path)));
+    assert.ok(![...own.keys()].some(path => /export-optimizer|manual-|generation-sound/.test(path)));
     const entry = own.get(manifest.js);
     assert.match(entry, /import\("\.\/tavern-helper-pagehide-guard-[^"/]+\.js"\)/);
     for (const hook of Object.values(manifest.hooks)) assert.match(entry, new RegExp(`\\b${hook}\\b`));
@@ -53,7 +53,7 @@ test('the ready runtime requests the transfer implementation only through a dyna
     assert.equal(ready.has('modules/transfer-menu.js'), true);
     assert.equal(ready.has('modules/transfer-tools.js'), false);
     assert.equal(full.has('modules/transfer-tools.js'), true);
-    for (const feature of ['preset-entry-actions', 'preset-token-preview', 'chat-history-batch', 'secret-key-batch', 'auto-connect', 'export-optimizer']) {
+    for (const feature of ['preset-entry-actions', 'preset-token-preview', 'chat-history-batch', 'secret-key-batch', 'auto-connect', 'export-optimizer', 'generation-sound']) {
         assert.equal(ready.has(`modules/${feature}.js`), false, `${feature} must wait for its own factory`);
         assert.equal(full.has(`modules/${feature}.js`), true);
     }

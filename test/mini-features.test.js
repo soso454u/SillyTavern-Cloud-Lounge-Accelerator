@@ -18,20 +18,22 @@ test('default startup enables tools even when all three performance switches are
  const f=fixture();await f.features.apply(normalizeSettings({pageAcceleration:false,chatOptimization:false,interactionOptimization:false}));
  assert.ok(Object.values(f.modules).every(module=>module.started));assert.equal(f.regexUiAdapter.started,true);
 });
-test('export tools stay unconstructed until opted in and stop independently', async () => {
-    const f = fixture(); let factories = 0, starts = 0, stops = 0;
-    f.features.factories.exportOptimization = async () => {
-        factories++;
-        return { start() { starts++; }, stop() { stops++; } };
-    };
-    const settings = normalizeSettings({});
-    await f.features.apply(settings);
-    assert.equal(factories, 0);
-    await f.features.apply({ ...settings, exportOptimization: true });
-    assert.equal(factories, 1); assert.equal(starts, 1);
-    await f.features.apply(settings);
-    assert.equal(stops, 1);
-    assert.ok(Object.values(f.modules).every(module => module.started));
+test('optional export and completion sound stay unconstructed until opted in and stop independently', async () => {
+    for (const key of ['exportOptimization', 'generationSound']) {
+        const f = fixture(); let factories = 0, starts = 0, stops = 0;
+        f.features.factories[key] = async () => {
+            factories++;
+            return { start() { starts++; }, stop() { stops++; } };
+        };
+        const settings = normalizeSettings({});
+        await f.features.apply(settings);
+        assert.equal(factories, 0);
+        await f.features.apply({ ...settings, [key]: true });
+        assert.equal(factories, 1); assert.equal(starts, 1);
+        await f.features.apply(settings);
+        assert.equal(stops, 1);
+        assert.ok(Object.values(f.modules).every(module => module.started));
+    }
 });
 test('turning one tool off leaves every other tool active',async()=>{
  const f=fixture(),settings=normalizeSettings({});await f.features.apply(settings);await f.features.apply({...settings,transferTools:false});

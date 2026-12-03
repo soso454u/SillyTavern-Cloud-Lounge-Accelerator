@@ -203,18 +203,23 @@ export class ExportOptimizer {
             add('p', '角色卡：仅导出服务器已保存版本，不包含未保存或正在保存的修改。请先保存并等待完成；需要带上当前修改时，用酒馆原生导出。');
             add('p', `打开窗口时选中的角色：${this.selectedAvatar() ?? '未选择'}。点击导出时会重新确认当前角色，处理中切换或编辑会取消。`);
             this.buttons = [];
-            const button = (label, callback) => {
-                const element = add('button', label); element.type = 'button'; element.className = 'menu_button';
+            const actions = add('div', ''); actions.className = 'cla-export-actions';
+            const button = (label, callback, accessibleLabel = label) => {
+                const element = this.w.document.createElement('button'); element.textContent = label;
+                element.setAttribute('aria-label', accessibleLabel);
+                element.type = 'button'; element.className = 'menu_button cla-export-button'; actions.append(element);
                 element.addEventListener('click', () => { void callback(); }); this.buttons.push(element);
             };
-            button('导出已保存角色卡 · PNG', () => this.exportCharacter('png'));
-            button('导出已保存角色卡 · JSON', () => this.exportCharacter('json'));
+            button('导出 PNG', () => this.exportCharacter('png'), '导出已保存角色卡 · PNG');
+            button('导出 JSON', () => this.exportCharacter('json'), '导出已保存角色卡 · JSON');
             const compatible = typeof worldApi?.getCloudMoonWorldInfoEditor === 'function';
-            add('p', compatible ? '世界书：从当前编辑器读取完整数据，大文件按需使用 Worker。' : '此版本未提供安全的世界书编辑器数据入口，继续使用原生导出。');
+            const worldNote = add('p', compatible ? '世界书：从当前编辑器读取完整数据，大文件按需使用 Worker。' : '此版本未提供安全的世界书编辑器数据入口，继续使用原生导出。');
+            actions.append(worldNote);
             button(compatible ? '导出当前完整世界书' : '使用原生世界书导出', () => this.exportWorld());
             this.status = add('p', '准备好后，点上面的按钮就好。'); this.status.setAttribute('role', 'status');
             this.links = add('div', '');
-            const popup = this.popup = new Popup(body, POPUP_TYPE.TEXT, '', { okButton: '关闭', wide: false });
+            const popup = this.popup = new Popup(body, POPUP_TYPE.TEXT, '', { okButton: '关闭', wide: false, leftAlign: true, allowVerticalScrolling: true });
+            popup.dlg.classList.add('cla-export-popup');
             void popup.show().finally(() => {
                 this.job?.abort.abort();
                 if (this.popup === popup) {

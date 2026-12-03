@@ -24,6 +24,45 @@
 .cla-overall-status > .cla-manual-button { margin-inline-start: auto; }
 .cla-overall-status > [data-cla-overall-status] { min-width: 0; }
 
+.cla-panel .cla-compact-button.menu_button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    justify-self: start;
+    width: max-content;
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    word-break: normal;
+    line-height: 1.35;
+}
+
+[data-cloudmoon-export] .cla-export-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+[data-cloudmoon-export] { min-width: 0; overflow-wrap: anywhere; }
+[data-cloudmoon-export] h3 { font-size: 1.1em; }
+[data-cloudmoon-export] .cla-export-actions > p { flex: 0 0 100%; min-width: 0; }
+
+[data-cloudmoon-export] .cla-export-button.menu_button {
+    flex: 1 1 12rem;
+    display: inline-flex;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    white-space: normal;
+    word-break: normal;
+    line-height: 1.4;
+}
+
+.popup.cla-export-popup {
+    max-height: calc(100dvh - 2rem);
+    min-height: 0;
+}
+
 .popup.cla-manual-popup {
     width: min(32rem, calc(100dvw - 2rem));
     max-height: min(36rem, calc(100dvh - 2rem));

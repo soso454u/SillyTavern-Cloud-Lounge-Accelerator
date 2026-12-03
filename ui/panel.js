@@ -1,5 +1,5 @@
 import { icon } from './resource-elements.js';
-import { ManualEntry, openManual } from './manual-entry.js';
+import { openManual } from './manual-entry.js';
 import { createAdvancedPanel } from './advanced-panel.js';
 import { createPerformancePanel } from './performance-panel.js';
 import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize } from '../client-core.js';
@@ -375,8 +375,6 @@ export class SettingsPanel {
         root.append(header);
         host.append(root);
         this.root = root;
-        this.manualEntry = new ManualEntry();
-        this.manualEntry.start();
         return true;
     }
 
@@ -445,14 +443,23 @@ export class SettingsPanel {
             ['modelListPreview', '可用模型快速回显', '按端点和密钥分别短暂缓存最近列表；后台仍用原生连接刷新，首次访问需等待接口'],
             ['tavernHelperPagehideGuard', '酒馆助手页面返回保护', '实验性兼容；仅匹配已验证的酒馆助手 4.12.2 卸载回调，不匹配则自动跳过'],
             ['exportOptimization', '导出性能优化', '默认关闭；独立导出已保存角色卡，世界书须有当前编辑器完整数据入口'],
+            ['generationSound', '生成完成提示音', '默认关闭；正文结束且当前消息页面渲染稳定后提示一次，首次开启请点试听'],
         ]) miniPage.append(createSwitch(key, title, description, this.settings[key], this.onSettingChange));
-        if (this.resourceOptions?.openExport) miniPage.append(createButton('打开快速导出', 'fa-solid fa-download', async () => {
+        if (this.resourceOptions?.previewGenerationSound) miniPage.append(createButton('试听提示音', 'fa-solid fa-volume-low', async () => {
+            if (this.settings.generationSound !== true) {
+                globalThis.toastr?.info?.('请先开启「生成完成提示音」。', 'CloudMoon · 云月 · 加速');
+                return;
+            }
+            const ready = await this.resourceOptions.previewGenerationSound();
+            if (!ready) globalThis.toastr?.info?.('浏览器暂时未允许声音，请在当前页面再点一次试听；静音或后台限制也可能影响播放。', 'CloudMoon · 云月 · 加速');
+        }, 'cla-compact-button'));
+        if (this.resourceOptions?.openExport) miniPage.append(createButton('快速导出', 'fa-solid fa-download', async () => {
             if (this.settings.exportOptimization !== true) {
                 globalThis.toastr?.info?.('先打开「导出性能优化」，再来这里导出哦。', 'CloudMoon · 云月 · 加速');
                 return;
             }
             await this.resourceOptions.openExport();
-        }));
+        }, 'cla-compact-button'));
         this.resourceEntry = this.resourceOptions ? createResourceEntry(this.resourceOptions) : null;
         this.nativeEntry = createCollectionManagementEntry(this.settings, this.onSettingChange, this.resourceEntry);
         this.transferEntry = this.resourceOptions ? createTransferEntry(this.settings, this.onSettingChange, this.resourceOptions) : null;
@@ -496,8 +503,6 @@ export class SettingsPanel {
     }
 
     remove() {
-        this.manualEntry?.stop();
-        this.manualEntry = null;
         this.closeEntries();
         this.resourceEntry = this.nativeEntry = this.transferEntry = null;
         this.performanceDiagnostics?.stop();

@@ -86,6 +86,11 @@ export function createDeferredRuntime({
             const { ExportOptimizer } = await import('./export-optimizer.js');
             return new ExportOptimizer({ scriptApi, getRequestHeaders });
         },
+        generationSound: async () => {
+            const { GenerationSound } = await import('./generation-sound.js');
+            return new GenerationSound({ eventSource, eventTypes, chat, getCurrentChatId,
+                isGenerating, getStreamingProcessor });
+        },
     } });
     return {
         miniFeatures,
@@ -102,6 +107,7 @@ export function createDeferredRuntime({
                 openTransfer: () => transferMenu.open(),
                 closeTransfer: () => transferMenu.close(),
                 openExport: () => miniFeatures.modules.exportOptimization?.open(),
+                previewGenerationSound: () => miniFeatures.modules.generationSound?.preview(),
                 setPresetDebug: enabled => miniFeatures.modules.presetEntryActions?.setDebug(enabled),
                 chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
                 cacheController: this.cacheController, performanceDiagnostics, scriptApi,
