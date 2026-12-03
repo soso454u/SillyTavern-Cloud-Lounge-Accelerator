@@ -49,6 +49,15 @@ async function fixture(t, previous) {
                 destroy() {}
             }
         `),
+        './modules/tavern-helper-pagehide-guard.js': stub(`
+            const {state} = globalThis.__claStartup;
+            state.guardLoads = (state.guardLoads || 0) + 1;
+            await state.guardGate;
+            export class TavernHelperPagehideGuard {
+                start() { state.guardStarts = (state.guardStarts || 0) + 1; return 'active'; }
+                stop() { state.guardStops = (state.guardStops || 0) + 1; }
+            }
+        `),
         './modules/deferred-runtime.js': stub(`
             const {state} = globalThis.__claStartup;
             state.deferredLoads++;
@@ -72,6 +81,7 @@ async function fixture(t, previous) {
                 };
             }
             export class SettingsPanel {
+                constructor(options) { state.changeSetting = options.onSettingChange; }
                 mount() {state.panels++; return true;}
                 refresh() {}
                 remove() {state.panels--;}
@@ -92,6 +102,57 @@ const oldSettings = {
     regexCollections:true,transferTools:true,presetEntryActions:true,presetTokenPreview:true,secretKeyBatch:true,chatHistoryBatch:true,
     autoConnect: true, chatPageSize: 5, settingsVersion: '2.1.30',
 };
+
+test('pagehide guard stays unloaded by default and toggles without restarting other modules', async t => {
+    const {plugin, state, events} = await fixture(t, oldSettings);
+    plugin.onActivate();
+    events.emit('ready');
+    await tick();
+    assert.equal(state.guardLoads, undefined);
+    const starts = () => [state.chatStarts, state.interactionStarts, state.cacheStarts,
+        state.batchStarts, state.secretStarts, state.autoStarts, state.transferStarts, state.codeObservationStarts];
+    const before = starts();
+    await state.changeSetting('tavernHelperPagehideGuard', true);
+    assert.equal(state.guardLoads, 1);
+    assert.equal(state.guardStarts, 1);
+    await state.changeSetting('tavernHelperPagehideGuard', false);
+    assert.equal(state.guardStops, 1);
+    await state.changeSetting('tavernHelperPagehideGuard', true);
+    assert.equal(state.guardStarts, 2);
+    assert.deepEqual(starts(), before);
+    await plugin.onDisable();
+    assert.equal(state.guardStops, 2);
+});
+
+test('pagehide guard enabled at startup waits for APP_READY and stops on disable', async t => {
+    const {plugin, state, events} = await fixture(t, { ...oldSettings, tavernHelperPagehideGuard: true });
+    plugin.onActivate();
+    events.emit('settings');
+    await tick();
+    assert.equal(state.guardLoads, undefined);
+    events.emit('ready');
+    await tick();
+    assert.equal(state.guardStarts, 1);
+    assert.equal(state.panels, 1);
+    await plugin.onDisable();
+    assert.equal(state.guardStops, 1);
+});
+
+test('pagehide guard pending import cannot revive after disable', async t => {
+    const {plugin, state, events} = await fixture(t, { ...oldSettings, tavernHelperPagehideGuard: true });
+    let release;
+    state.guardGate = new Promise(resolve => { release = resolve; });
+    plugin.onActivate();
+    events.emit('ready');
+    await tick();
+    assert.equal(state.guardLoads, 1);
+    await plugin.onDisable();
+    release();
+    await tick();
+    assert.equal(state.guardStarts, undefined);
+    assert.equal(state.cacheStarts, 0);
+    assert.equal(state.panels, 0);
+});
 
 test('activation avoids settings uploads and waits for a scheduled frame after APP_READY', async t => {
     const {plugin, state, events} = await fixture(t);

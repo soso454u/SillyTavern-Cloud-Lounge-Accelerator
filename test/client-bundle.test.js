@@ -36,10 +36,13 @@ test('manifest loads the published bundle and keeps optional runtime off the ini
     assert.equal(manifest.css, `dist/style.css?v=${manifest.version}`, 'upgrades must request the matching layout stylesheet');
     const { own } = await graph(manifest.js, { staticOnly: true });
     assert.equal(own.size, 2, 'activation downloads only entry and shared helpers');
-    // Bounded recent-chat snapshots add a small helper without another request.
-    assert.ok([...own.values()].reduce((sum, source) => sum + Buffer.byteLength(source), 0) < 50000);
+    // The opt-in pagehide switch adds about 1 KB of lifecycle wiring over the
+    // 49,713-byte 2.3.25 entry graph; its implementation stays in a lazy chunk.
+    assert.ok([...own.values()].reduce((sum, source) => sum + Buffer.byteLength(source), 0) < 51200);
     assert.ok(![...own.keys()].some(path => path.includes('deferred-runtime')));
+    assert.ok(![...own.keys()].some(path => path.includes('tavern-helper-pagehide-guard')));
     const entry = own.get(manifest.js);
+    assert.match(entry, /import\("\.\/tavern-helper-pagehide-guard-[^"/]+\.js"\)/);
     for (const hook of Object.values(manifest.hooks)) assert.match(entry, new RegExp(`\\b${hook}\\b`));
 });
 

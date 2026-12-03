@@ -439,6 +439,7 @@ export class SettingsPanel {
             ['autoConnect', '自动连接 API', '进入酒馆或切换密钥后连接一次；手动取消后不自动重试'],
             ['separatePresetConnection', '预设与 API 连接分离', '使用酒馆原生开关，切换普通预设时保留当前来源、URL 和模型；连接配置仍可主动切换密钥'],
             ['modelListPreview', '可用模型快速回显', '按端点和密钥分别短暂缓存最近列表；后台仍用原生连接刷新，首次访问需等待接口'],
+            ['tavernHelperPagehideGuard', '酒馆助手页面返回保护', '实验性兼容；仅匹配已验证的酒馆助手 4.12.2 卸载回调，不匹配则自动跳过'],
         ]) miniPage.append(createSwitch(key, title, description, this.settings[key], this.onSettingChange));
         this.resourceEntry = this.resourceOptions ? createResourceEntry(this.resourceOptions) : null;
         this.nativeEntry = createCollectionManagementEntry(this.settings, this.onSettingChange, this.resourceEntry);
