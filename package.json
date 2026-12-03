@@ -1,7 +1,7 @@
 {
   "name": "cloudmoon",
-  "version": "2.4.0",
-  "description": "CloudMoon · 云月 — optional page, chat, interaction and safe export tools for SillyTavern.",
+  "version": "2.4.1",
+  "description": "CloudMoon · 云月 · 加速 — optional page, chat, interaction and safe export tools for SillyTavern.",
   "author": "soso454u",
   "type": "module",
   "main": "server/index.js",

@@ -1,5 +1,5 @@
 export const MANUAL = [
-    ['先这样用就好', '宝宝，装好后先保持默认设置，刷新一次酒馆就可以啦。名字换成了 CloudMoon · 云月，原来的设置还在，不用重新配。'],
+    ['先这样用就好', '宝宝，装好后先保持默认设置，刷新一次酒馆就可以啦。名字换成了 CloudMoon · 云月 · 加速，原来的设置还在，不用重新配。'],
     ['想调哪里，点哪里', '「常用」里是页面、聊天和界面优化；「聊天显示」调整每页消息数；「小功能」里是分类、多选、连接、资源管理和条目转移。每个开关都可以单独关。'],
     ['角色卡快速导出', '先在原生角色编辑器保存，等保存完成，再开「小功能 → 导出性能优化 → 打开快速导出」。选 PNG 或 JSON 就好。这里导出服务器已保存的版本，不包含还没保存或还在保存的修改；需要带上当前修改时，请用酒馆原来的导出。'],
     ['世界书导出', '普通酒馆继续用世界书编辑器的原生导出，隐藏条目和其他分页也会带上。只有安装了可选的编辑器数据兼容补丁，云月才会优化当前完整数据；大文件按需交给 Worker，小文件直接导出。'],
@@ -17,5 +17,5 @@ export async function openManual() {
         const paragraph = document.createElement('p'); paragraph.textContent = text;
         body.append(heading, paragraph);
     }
-    return Popup.show.text('CloudMoon · 云月 · 简单说明书', body);
+    return Popup.show.text('CloudMoon · 云月 · 加速 · 简单说明书', body);
 }

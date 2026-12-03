@@ -13,7 +13,7 @@ ENABLE_CHAT_COMPRESSION=1
 
 usage() {
     cat <<'EOF'
-CloudMoon · 云月一键安装/更新器
+CloudMoon · 云月 · 加速一键安装/更新器
 
 用法：
   bash install.sh [SillyTavern 根目录] [性能选项]
@@ -38,7 +38,7 @@ die() {
 }
 
 info() {
-    printf '[CloudMoon · 云月] %s\n' "$*"
+    printf '[CloudMoon · 云月 · 加速] %s\n' "$*"
 }
 
 while (($# > 0)); do
@@ -180,11 +180,11 @@ update_config "$SILLYTAVERN_DIRECTORY/config.yaml"
 [[ -f "$UI_EXTENSION_DIRECTORY/manifest.json" ]] || die 'UI 扩展验证失败'
 
 printf '\n============================================================\n'
-printf 'CloudMoon · 云月已安装/更新完成。\n'
+printf 'CloudMoon · 云月 · 加速已安装/更新完成。\n'
 printf '\n已安装：\n  1. 服务端插件：%s\n  2. 全局 UI 扩展：%s\n' "$SERVER_PLUGIN_DIRECTORY" "$UI_EXTENSION_DIRECTORY"
 printf '\n多用户提示：全局 UI 扩展需使用酒馆管理员账号更新；普通账号只能更新自己的个人扩展。\n'
 printf '\n请继续完成：\n'
 printf '  1. 在 1Panel / Docker / 系统中重启 SillyTavern。\n'
 printf '  2. 用 HTTPS 域名，或在同机上用 localhost/127.0.0.1 访问。\n'
-printf '  3. 打开“扩展设置 → CloudMoon · 云月”，确认显示“已启用”。\n'
+printf '  3. 打开“扩展设置 → CloudMoon · 云月 · 加速”，确认显示“已启用”。\n'
 printf '============================================================\n'

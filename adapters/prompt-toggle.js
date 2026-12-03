@@ -1,6 +1,6 @@
 const TOGGLE_SELECTOR = '.prompt-manager-toggle-action';
 const ROW_SELECTOR = '[data-pm-identifier]';
-const LOG_PREFIX = '[CloudMoon · 云月]';
+const LOG_PREFIX = '[CloudMoon · 云月 · 加速]';
 const TOUCH_CLICK_SUPPRESS_MS = 900;
 const TAP_DISTANCE = 10;
 
@@ -180,12 +180,12 @@ export class PromptToggleAdapter {
             Promise.resolve(saving).catch(error => {
                 rollback();
                 console.error(LOG_PREFIX, '预设开关保存失败', error);
-                globalThis.toastr?.error?.('预设开关保存失败，已恢复原状态', 'CloudMoon · 云月');
+                globalThis.toastr?.error?.('预设开关保存失败，已恢复原状态', 'CloudMoon · 云月 · 加速');
             });
         } catch (error) {
             rollback();
             console.error(LOG_PREFIX, '预设开关保存失败', error);
-            globalThis.toastr?.error?.('预设开关保存失败，已恢复原状态', 'CloudMoon · 云月');
+            globalThis.toastr?.error?.('预设开关保存失败，已恢复原状态', 'CloudMoon · 云月 · 加速');
         }
         return true;
     }

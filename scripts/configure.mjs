@@ -11,7 +11,7 @@ function replaceTopLevelBoolean(content, key, enabled, lineEnding) {
         ));
     }
     return `${content.trimEnd()}${lineEnding}${lineEnding}`
-        + `# Enabled by CloudMoon · 云月 installer${lineEnding}${key}: ${value}${lineEnding}`;
+        + `# Enabled by CloudMoon · 云月 · 加速 installer${lineEnding}${key}: ${value}${lineEnding}`;
 }
 
 export function buildInstallerConfig(content, { keepAlive = false, lazyCharacters = false, chatCompression = true } = {}) {
@@ -25,7 +25,7 @@ export function buildInstallerConfig(content, { keepAlive = false, lazyCharacter
         if (hadFinalNewline) lines.pop();
         const performanceIndex = lines.findIndex(line => /^performance\s*:\s*(?:#.*)?$/.test(line));
         if (performanceIndex < 0) {
-            lines.push('', '# Enabled by CloudMoon · 云月 installer', 'performance:', '  lazyLoadCharacters: true');
+            lines.push('', '# Enabled by CloudMoon · 云月 · 加速 installer', 'performance:', '  lazyLoadCharacters: true');
         } else {
             let blockEnd = lines.length;
             for (let index = performanceIndex + 1; index < lines.length; index += 1) {
@@ -91,19 +91,19 @@ async function main() {
     });
 
     if (result.migrated > 0) {
-        console.log(`[CloudMoon · 云月] 已整理 ${result.migrated} 个旧备份到 ${result.backupDirectory}`);
+        console.log(`[CloudMoon · 云月 · 加速] 已整理 ${result.migrated} 个旧备份到 ${result.backupDirectory}`);
     }
     if (!result.changed) {
-        console.log('[CloudMoon · 云月] config.yaml 已是目标状态，跳过修改和备份');
+        console.log('[CloudMoon · 云月 · 加速] config.yaml 已是目标状态，跳过修改和备份');
         return;
     }
-    console.log(`[CloudMoon · 云月] 已保存修改前配置：${result.backup}`);
-    console.log('[CloudMoon · 云月] 已开启服务端插件');
+    console.log(`[CloudMoon · 云月 · 加速] 已保存修改前配置：${result.backup}`);
+    console.log('[CloudMoon · 云月 · 加速] 已开启服务端插件');
     if (options.keepAlive) {
-        console.log('[CloudMoon · 云月] 已开启 HTTP/HTTPS Keep-Alive；若出现 ECONNRESET 或连接中断，请在设置面板关闭');
+        console.log('[CloudMoon · 云月 · 加速] 已开启 HTTP/HTTPS Keep-Alive；若出现 ECONNRESET 或连接中断，请在设置面板关闭');
     }
-    if (options.lazyCharacters) console.log('[CloudMoon · 云月] 已开启 performance.lazyLoadCharacters');
-    if (options.chatCompression) console.log('[CloudMoon · 云月] 已开启大聊天保存请求压缩（256KB 起、无 8MB 上限）');
+    if (options.lazyCharacters) console.log('[CloudMoon · 云月 · 加速] 已开启 performance.lazyLoadCharacters');
+    if (options.chatCompression) console.log('[CloudMoon · 云月 · 加速] 已开启大聊天保存请求压缩（256KB 起、无 8MB 上限）');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

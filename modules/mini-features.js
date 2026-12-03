@@ -4,7 +4,7 @@ export class MiniFeatures {
     constructor({ factories, regexUiAdapter, regions = null }) {
         Object.assign(this, { factories, regexUiAdapter, regions }); this.modules = {}; this.queue = Promise.resolve(); this.generation = 0;
         if (regions) regions.onChange = () => { void this.apply(this.desired, this.startOptions).catch(error => {
-            if (error?.name !== 'AbortError') console.debug('[CloudMoon · 云月] 按需功能启动失败', error);
+            if (error?.name !== 'AbortError') console.debug('[CloudMoon · 云月 · 加速] 按需功能启动失败', error);
         }); };
     }
     apply(settings, { scheduleStart = callback => callback() } = {}) {

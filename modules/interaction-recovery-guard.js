@@ -1,4 +1,4 @@
-const LOG_PREFIX = '[CloudMoon · 云月]';
+const LOG_PREFIX = '[CloudMoon · 云月 · 加速]';
 const CLOSING_GRACE_MS = 900;
 const ORPHAN_LOADER_GRACE_MS = 1200;
 const EXPLICIT_BLOCKER_GRACE_MS = 450;

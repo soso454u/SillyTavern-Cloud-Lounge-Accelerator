@@ -10,7 +10,7 @@ const CONTROL_SELECTOR = [
     '#regex_preset_apply',
 ].join(',');
 
-const LOG_PREFIX = '[CloudMoon · 云月]';
+const LOG_PREFIX = '[CloudMoon · 云月 · 加速]';
 
 const REGEX_LISTS = '#saved_regex_scripts, #saved_scoped_scripts, #saved_preset_scripts';
 

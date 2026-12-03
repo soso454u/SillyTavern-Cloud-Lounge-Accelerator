@@ -22,7 +22,7 @@ if ($FastStart) {
 }
 
 function Write-Step([string]$Message) {
-    Write-Host "[CloudMoon · 云月] $Message" -ForegroundColor Cyan
+    Write-Host "[CloudMoon · 云月 · 加速] $Message" -ForegroundColor Cyan
 }
 
 function Test-SillyTavernRoot([string]$Candidate) {
@@ -116,11 +116,11 @@ if (-not (Test-Path -LiteralPath (Join-Path $UiExtensionDirectory 'manifest.json
 
 Write-Host ''
 Write-Host '============================================================' -ForegroundColor Green
-Write-Host 'CloudMoon · 云月已安装/更新完成。' -ForegroundColor Green
+Write-Host 'CloudMoon · 云月 · 加速已安装/更新完成。' -ForegroundColor Green
 Write-Host "`n已安装：`n  1. 服务端插件：$ServerPluginDirectory`n  2. 全局 UI 扩展：$UiExtensionDirectory"
 Write-Host "`n多用户提示：全局 UI 扩展需使用酒馆管理员账号更新；普通账号只能更新自己的个人扩展。"
 Write-Host "`n请继续完成："
 Write-Host '  1. 重启 SillyTavern。'
 Write-Host '  2. 用 HTTPS 域名，或在同机上用 localhost/127.0.0.1 访问。'
-Write-Host '  3. 打开“扩展设置 → CloudMoon · 云月”，确认显示“已启用”。'
+Write-Host '  3. 打开“扩展设置 → CloudMoon · 云月 · 加速”，确认显示“已启用”。'
 Write-Host '============================================================' -ForegroundColor Green

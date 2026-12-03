@@ -31,7 +31,7 @@ export class AutoConnectController {
             if (generation !== this.generation) return;
             if (typeof api.resolveSecretKey !== 'function') return;
             this.secretApi = api;
-        } catch (error) { console.debug('[CloudMoon · 云月] 自动连接不可用', error); return; }
+        } catch (error) { console.debug('[CloudMoon · 云月 · 加速] 自动连接不可用', error); return; }
         this.lastAttempt = null;
         this.started = true;
         const types = this.scriptApi.event_types || {};

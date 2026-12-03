@@ -152,7 +152,7 @@ try {
             await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.waitForFunction(() => window.ready, null, { timeout: 10000 });
             await page.getByText('管理扩展', { exact: true }).click();
             await page.locator('[data-cloudmoon-manual]').click();
-            assert.match(await page.locator('h2').textContent(), /CloudMoon · 云月/);
+            assert.match(await page.locator('h2').textContent(), /CloudMoon · 云月 · 加速/);
             await page.evaluate(() => manualBody.remove());
             await page.evaluate(() => optimizer.open());
             for (const format of ['png', 'json']) {

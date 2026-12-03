@@ -268,7 +268,7 @@ export class CacheController {
                 await this.message('WARM', { urls: this.collectWarmUrls() }, 30000);
                 if (generation === this.generation) localStorage.setItem(WARM_KEY, signature);
             } catch (error) {
-                if (generation === this.generation) console.debug('[CloudMoon · 云月] 自动预热未完成', error);
+                if (generation === this.generation) console.debug('[CloudMoon · 云月 · 加速] 自动预热未完成', error);
             }
         }, 2500);
     }

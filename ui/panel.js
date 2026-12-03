@@ -29,7 +29,7 @@ function createSwitch(key, title, description, checked, onChange) {
             await onChange(key, input.checked);
         } catch (error) {
             input.checked = !input.checked;
-            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
+            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月 · 加速');
         } finally {
             input.disabled = false;
         }
@@ -53,7 +53,7 @@ function createButton(label, icon, onClick, className = '') {
         try {
             await onClick();
         } catch (error) {
-            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
+            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月 · 加速');
         } finally {
             button.disabled = false;
         }
@@ -233,9 +233,9 @@ function createWorldInfoPageSizeSetting(controller) {
         try {
             const value = Number(select.value);
             await controller.write(value);
-            if (!disposed) globalThis.toastr?.success?.(`已改为每页渲染 ${value} 条世界书条目`, 'CloudMoon · 云月');
+            if (!disposed) globalThis.toastr?.success?.(`已改为每页渲染 ${value} 条世界书条目`, 'CloudMoon · 云月 · 加速');
         } catch (error) {
-            if (!disposed) globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
+            if (!disposed) globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月 · 加速');
         } finally {
             busy = false;
             if (!disposed) await refresh();
@@ -283,10 +283,10 @@ function populateChatDisplayPage(page, settings, onSettingChange, worldInfoContr
         try {
             await onSettingChange('chatPageSize', value);
             settings.chatPageSize = value;
-            globalThis.toastr?.success?.(`已改为每页渲染 ${value} 条消息，下次打开聊天时生效`, 'CloudMoon · 云月');
+            globalThis.toastr?.success?.(`已改为每页渲染 ${value} 条消息，下次打开聊天时生效`, 'CloudMoon · 云月 · 加速');
         } catch (error) {
             input.value = String(previous);
-            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
+            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月 · 加速');
         } finally {
             input.disabled = false;
         }
@@ -330,7 +330,7 @@ export class SettingsPanel {
         header.className = 'inline-drawer';
         const title = document.createElement('div');
         title.className = 'inline-drawer-toggle inline-drawer-header';
-        title.innerHTML = '<b>CloudMoon · 云月</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>';
+        title.innerHTML = '<b>CloudMoon · 云月 · 加速</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>';
         this.drawerIcon = title.querySelector('.inline-drawer-icon');
         // SillyTavern toggles the icon in its delegated document click handler.
         title.addEventListener('click', () => {
@@ -409,14 +409,14 @@ export class SettingsPanel {
         actions.append(createButton('重新渲染当前聊天', 'fa-solid fa-wand-magic-sparkles', async () => {
             const result = await this.onRerender();
             if (result.unavailable) {
-                globalThis.toastr?.warning?.('当前酒馆不支持局部刷新，已保留聊天；下次打开聊天时应用', 'CloudMoon · 云月');
+                globalThis.toastr?.warning?.('当前酒馆不支持局部刷新，已保留聊天；下次打开聊天时应用', 'CloudMoon · 云月 · 加速');
                 return;
             }
             if (result.cancelled || result.skipped) {
-                globalThis.toastr?.info?.('聊天状态已变化或正在生成，已停止本次刷新', 'CloudMoon · 云月');
+                globalThis.toastr?.info?.('聊天状态已变化或正在生成，已停止本次刷新', 'CloudMoon · 云月 · 加速');
                 return;
             }
-            globalThis.toastr?.success?.(`已刷新 ${result.completed || 0} 条消息`, 'CloudMoon · 云月');
+            globalThis.toastr?.success?.(`已刷新 ${result.completed || 0} 条消息`, 'CloudMoon · 云月 · 加速');
         }));
         const repairBox = document.createElement('div');
         repairBox.className = 'cla-repair';
@@ -424,7 +424,7 @@ export class SettingsPanel {
         repairText.textContent = '遇到显示异常？';
         repairBox.append(repairText, createButton('修复插件', 'fa-solid fa-screwdriver-wrench', async () => {
             const result = await this.onRepair();
-            globalThis.toastr?.success?.(`修复完成，已预热 ${result?.warmed || 0} 个资源`, 'CloudMoon · 云月');
+            globalThis.toastr?.success?.(`修复完成，已预热 ${result?.warmed || 0} 个资源`, 'CloudMoon · 云月 · 加速');
         }, 'cla-repair-button'));
         this.performance = createPerformancePanel(this.onPerformanceChange);
         this.advanced = createAdvancedPanel({
@@ -448,7 +448,7 @@ export class SettingsPanel {
         ]) miniPage.append(createSwitch(key, title, description, this.settings[key], this.onSettingChange));
         if (this.resourceOptions?.openExport) miniPage.append(createButton('打开快速导出', 'fa-solid fa-download', async () => {
             if (this.settings.exportOptimization !== true) {
-                globalThis.toastr?.info?.('先打开「导出性能优化」，再来这里导出哦。', 'CloudMoon · 云月');
+                globalThis.toastr?.info?.('先打开「导出性能优化」，再来这里导出哦。', 'CloudMoon · 云月 · 加速');
                 return;
             }
             await this.resourceOptions.openExport();

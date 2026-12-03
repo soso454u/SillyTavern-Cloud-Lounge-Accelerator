@@ -144,8 +144,8 @@ export class PointerDragEngine {
                 ? state.originalNextSibling
                 : null;
             this.list.insertBefore(state.item, originalReference);
-            console.error(`[CloudMoon · 云月] ${this.label}顺序保存失败`, error);
-            globalThis.toastr?.error?.(`${this.label}顺序保存失败，已恢复原顺序`, 'CloudMoon · 云月');
+            console.error(`[CloudMoon · 云月 · 加速] ${this.label}顺序保存失败`, error);
+            globalThis.toastr?.error?.(`${this.label}顺序保存失败，已恢复原顺序`, 'CloudMoon · 云月 · 加速');
         }
     }
 

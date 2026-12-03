@@ -73,7 +73,7 @@ export class TransferMenu {
             const tools = this.tools = new TransferTools(this.options);
             await tools.open();
         } catch (error) {
-            if (this.opening === open) globalThis.toastr?.error?.(error.message || '转移工具暂时不可用', 'CloudMoon · 云月');
+            if (this.opening === open) globalThis.toastr?.error?.(error.message || '转移工具暂时不可用', 'CloudMoon · 云月 · 加速');
         } finally {
             if (this.opening === open) {
                 this.opening = this.tools = null;

@@ -199,7 +199,7 @@ export class ExportOptimizer {
             const body = this.w.document.createElement('section');
             body.style.textAlign = 'start'; body.dataset.cloudmoonExport = '';
             const add = (tag, text) => { const element = this.w.document.createElement(tag); element.textContent = text; body.append(element); return element; };
-            add('h3', 'CloudMoon · 云月 · 快速导出');
+            add('h3', 'CloudMoon · 云月 · 加速 · 快速导出');
             add('p', '角色卡：仅导出服务器已保存版本，不包含未保存或正在保存的修改。请先保存并等待完成；需要带上当前修改时，用酒馆原生导出。');
             add('p', `打开窗口时选中的角色：${this.selectedAvatar() ?? '未选择'}。点击导出时会重新确认当前角色，处理中切换或编辑会取消。`);
             this.buttons = [];
