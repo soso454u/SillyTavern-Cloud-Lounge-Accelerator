@@ -42,7 +42,7 @@ export class SecretKeyBatchActions {
             this.secretApi = secretApi;
             this.popupApi = popupApi;
         } catch (error) {
-            console.debug('[Cloud Lounge Accelerator] 密钥批量操作不可用', error);
+            console.debug('[CloudMoon · 云月] 密钥批量操作不可用', error);
             return;
         }
         this.started = true;
@@ -273,9 +273,9 @@ export class SecretKeyBatchActions {
             const remaining = targets.length - completed;
             globalThis.toastr?.[remaining ? 'warning' : 'success']?.(
                 `已删除 ${completed} 个密钥${remaining ? `，剩余 ${remaining} 个未完成${failed ? '（删除未确认，请刷新列表后检查）' : '（操作已停止）'}` : ''}`,
-                '云酒馆加速器');
+                'CloudMoon · 云月');
         } catch {
-            globalThis.toastr?.error?.('批量删除未完成，请刷新密钥列表后检查', '云酒馆加速器');
+            globalThis.toastr?.error?.('批量删除未完成，请刷新密钥列表后检查', 'CloudMoon · 云月');
         } finally {
             this.busy = false;
             this.progress = '';

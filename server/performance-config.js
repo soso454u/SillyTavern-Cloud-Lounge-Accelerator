@@ -84,7 +84,7 @@ function findBlockEnd(lines, start, indent) {
 function ensurePerformanceBlock(lines) {
     let index = lines.findIndex(line => /^performance\s*:\s*(?:#.*)?$/.test(line));
     if (index >= 0) return index;
-    lines.push('', '# Managed by Cloud Lounge Accelerator', 'performance:');
+    lines.push('', '# Managed by CloudMoon · 云月', 'performance:');
     index = lines.length - 1;
     return index;
 }
@@ -97,7 +97,7 @@ function updateChatCompression(lines, enabled) {
 
     if (compressionIndex < 0) {
         const block = [
-            '  # Managed by Cloud Lounge Accelerator: compress large chat saves over the network',
+            '  # Managed by CloudMoon · 云月: compress large chat saves over the network',
             '  requestCompression:',
             `    enabled: ${enabled}`,
         ];
@@ -146,7 +146,7 @@ export function updatePerformanceSetting(content, setting, enabled) {
     if (setting === 'keepAlive') {
         const index = lines.findIndex(line => /^enableKeepAlive\s*:/.test(line));
         if (index >= 0) lines[index] = replaceBooleanLine(lines[index], 'enableKeepAlive', enabled);
-        else lines.push('', '# Managed by Cloud Lounge Accelerator', `enableKeepAlive: ${enabled}`);
+        else lines.push('', '# Managed by CloudMoon · 云月', `enableKeepAlive: ${enabled}`);
     } else if (setting === 'lazyCharacters') {
         const performanceIndex = ensurePerformanceBlock(lines);
         const blockEnd = findBlockEnd(lines, performanceIndex, 0);

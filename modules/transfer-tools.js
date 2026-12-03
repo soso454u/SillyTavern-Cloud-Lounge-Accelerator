@@ -174,7 +174,7 @@ export class TransferTools {
             this.windowClosed = popup.show();
             await this.windowClosed;
         } catch (error) {
-            if (this.started) globalThis.toastr?.error?.(error.message || '转移工具暂时不可用', '云酒馆加速器');
+            if (this.started) globalThis.toastr?.error?.(error.message || '转移工具暂时不可用', 'CloudMoon · 云月');
         } finally {
             await this.stop();
         }
@@ -1092,7 +1092,7 @@ export class TransferTools {
                 this.busy = false;
                 await this.chooseKind();
                 if (this.view === view) this.status.textContent = message;
-            } else globalThis.toastr?.success?.(message, '云酒馆加速器');
+            } else globalThis.toastr?.success?.(message, 'CloudMoon · 云月');
         } catch (error) {
             if (this.view === view) { this.status.textContent = `世界书删除未完成或未确认：${error.message}`; this.needsReview = true; }
         } finally { this.busy = false; if (this.view === view) this.updateControls(); }
@@ -1226,7 +1226,7 @@ export class TransferTools {
                     this.updateSelectionChecks();
                 }
             }
-            else globalThis.toastr?.success?.(message, '云酒馆加速器');
+            else globalThis.toastr?.success?.(message, 'CloudMoon · 云月');
         } catch (error) {
             const message = error.targetSaved ? `目标已经保存。来源移除未完成或未确认，请检查来源后再操作：${error.message}`
                 : `操作未完成，来源未主动移除；目标若有网络异常请先检查再重试：${error.message}`;
@@ -1234,7 +1234,7 @@ export class TransferTools {
                 this.status.textContent = message;
                 this.needsReview = true;
                 if (error.targetSaved) this.selectionFor(side).clear();
-            } else globalThis.toastr?.warning?.(message, '云酒馆加速器');
+            } else globalThis.toastr?.warning?.(message, 'CloudMoon · 云月');
         } finally {
             this.busy = false;
             if (this.view === view) this.updateControls();

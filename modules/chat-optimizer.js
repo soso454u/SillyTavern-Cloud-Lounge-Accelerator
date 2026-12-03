@@ -5,7 +5,7 @@ import {
 } from '../client-core.js';
 
 const CODE_SELECTOR = '.mes pre code';
-const LOG_PREFIX = '[Cloud Lounge Accelerator]';
+const LOG_PREFIX = '[CloudMoon · 云月]';
 const ORIGINAL_TRUNCATION_KEY = 'cloud-lounge-accelerator:original-chat-truncation';
 const MAX_HIGHLIGHT_CHARS = 20000;
 const CODE_SCAN_BATCH_SIZE = 160;

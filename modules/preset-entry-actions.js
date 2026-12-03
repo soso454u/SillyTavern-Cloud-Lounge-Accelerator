@@ -106,7 +106,7 @@ export class PresetEntryActions {
             return true;
         } catch (error) {
             if (generation !== this.generation) return false;
-            console.debug('[Cloud Lounge Accelerator] 预设条目工具不可用', error);
+            console.debug('[CloudMoon · 云月] 预设条目工具不可用', error);
             this.stop();
             return false;
         }
@@ -334,7 +334,7 @@ export class PresetEntryActions {
 
     openDraft(context, id, action) {
         if (!this.current(context) || this.busy || this.isGenerating()) {
-            globalThis.toastr?.info?.('请先等待生成结束再编辑条目', '云酒馆加速器');
+            globalThis.toastr?.info?.('请先等待生成结束再编辑条目', 'CloudMoon · 云月');
             return;
         }
         const source = id ? this.manager.getPromptById(id) : null;
@@ -371,13 +371,13 @@ export class PresetEntryActions {
         const draft = this.pending;
         if (!draft || this.busy) return;
         if (!this.current(draft.context) || this.isGenerating()) {
-            globalThis.toastr?.warning?.('预设已切换或正在生成，请返回原预设后重新新建；当前草稿未提交', '云酒馆加速器');
+            globalThis.toastr?.warning?.('预设已切换或正在生成，请返回原预设后重新新建；当前草稿未提交', 'CloudMoon · 云月');
             return;
         }
         const prompt = structuredClone(draft.prompt);
         this.manager.updatePromptWithPromptEditForm(prompt);
         if (!String(prompt.name || '').trim()) {
-            globalThis.toastr?.warning?.('请填写条目名称', '云酒馆加速器');
+            globalThis.toastr?.warning?.('请填写条目名称', 'CloudMoon · 云月');
             return;
         }
         const { context, anchor, before } = draft;
@@ -405,8 +405,8 @@ export class PresetEntryActions {
             }
             if (this.started && this.context()?.settings === context.settings && this.context()?.prompts.includes(prompt)) this.manager.render(false);
         } catch (error) {
-            console.error('[Cloud Lounge Accelerator] 新建预设条目保存失败', error);
-            globalThis.toastr?.error?.('保存失败，编辑框中的草稿已保留，请重试', '云酒馆加速器');
+            console.error('[CloudMoon · 云月] 新建预设条目保存失败', error);
+            globalThis.toastr?.error?.('保存失败，编辑框中的草稿已保留，请重试', 'CloudMoon · 云月');
         } finally { this.busy = false; if (this.started) this.decorate(); }
     }
 
@@ -436,8 +436,8 @@ export class PresetEntryActions {
                 this.manager.render(false);
             }
         } catch (error) {
-            console.error('[Cloud Lounge Accelerator] 删除预设条目保存失败', error);
-            globalThis.toastr?.error?.('条目保存失败，请检查当前列表后重试', '云酒馆加速器');
+            console.error('[CloudMoon · 云月] 删除预设条目保存失败', error);
+            globalThis.toastr?.error?.('条目保存失败，请检查当前列表后重试', 'CloudMoon · 云月');
         } finally { this.busy = false; if (this.started) this.decorate(); }
     }
 

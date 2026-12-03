@@ -1,4 +1,5 @@
 import { icon } from './resource-elements.js';
+import { ManualEntry, openManual } from './manual-entry.js';
 import { createAdvancedPanel } from './advanced-panel.js';
 import { createPerformancePanel } from './performance-panel.js';
 import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize } from '../client-core.js';
@@ -28,7 +29,7 @@ function createSwitch(key, title, description, checked, onChange) {
             await onChange(key, input.checked);
         } catch (error) {
             input.checked = !input.checked;
-            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), '云酒馆加速器');
+            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
         } finally {
             input.disabled = false;
         }
@@ -52,7 +53,7 @@ function createButton(label, icon, onClick, className = '') {
         try {
             await onClick();
         } catch (error) {
-            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), '云酒馆加速器');
+            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
         } finally {
             button.disabled = false;
         }
@@ -232,9 +233,9 @@ function createWorldInfoPageSizeSetting(controller) {
         try {
             const value = Number(select.value);
             await controller.write(value);
-            if (!disposed) globalThis.toastr?.success?.(`已改为每页渲染 ${value} 条世界书条目`, '云酒馆加速器');
+            if (!disposed) globalThis.toastr?.success?.(`已改为每页渲染 ${value} 条世界书条目`, 'CloudMoon · 云月');
         } catch (error) {
-            if (!disposed) globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), '云酒馆加速器');
+            if (!disposed) globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
         } finally {
             busy = false;
             if (!disposed) await refresh();
@@ -282,10 +283,10 @@ function populateChatDisplayPage(page, settings, onSettingChange, worldInfoContr
         try {
             await onSettingChange('chatPageSize', value);
             settings.chatPageSize = value;
-            globalThis.toastr?.success?.(`已改为每页渲染 ${value} 条消息，下次打开聊天时生效`, '云酒馆加速器');
+            globalThis.toastr?.success?.(`已改为每页渲染 ${value} 条消息，下次打开聊天时生效`, 'CloudMoon · 云月');
         } catch (error) {
             input.value = String(previous);
-            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), '云酒馆加速器');
+            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
         } finally {
             input.disabled = false;
         }
@@ -329,7 +330,7 @@ export class SettingsPanel {
         header.className = 'inline-drawer';
         const title = document.createElement('div');
         title.className = 'inline-drawer-toggle inline-drawer-header';
-        title.innerHTML = '<b>云酒馆加速器</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>';
+        title.innerHTML = '<b>CloudMoon · 云月</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>';
         this.drawerIcon = title.querySelector('.inline-drawer-icon');
         // SillyTavern toggles the icon in its delegated document click handler.
         title.addEventListener('click', () => {
@@ -368,11 +369,14 @@ export class SettingsPanel {
             if (key === 'main') void this.refresh();
         });
         content.append(status, tabs, ...pages.map(item => item.page));
+        content.prepend(createButton('说明书 · 先看这里', 'fa-solid fa-book-open', openManual));
         body.append(content);
         header.append(title, body);
         root.append(header);
         host.append(root);
         this.root = root;
+        this.manualEntry = new ManualEntry();
+        this.manualEntry.start();
         return true;
     }
 
@@ -405,14 +409,14 @@ export class SettingsPanel {
         actions.append(createButton('重新渲染当前聊天', 'fa-solid fa-wand-magic-sparkles', async () => {
             const result = await this.onRerender();
             if (result.unavailable) {
-                globalThis.toastr?.warning?.('当前酒馆不支持局部刷新，已保留聊天；下次打开聊天时应用', '云酒馆加速器');
+                globalThis.toastr?.warning?.('当前酒馆不支持局部刷新，已保留聊天；下次打开聊天时应用', 'CloudMoon · 云月');
                 return;
             }
             if (result.cancelled || result.skipped) {
-                globalThis.toastr?.info?.('聊天状态已变化或正在生成，已停止本次刷新', '云酒馆加速器');
+                globalThis.toastr?.info?.('聊天状态已变化或正在生成，已停止本次刷新', 'CloudMoon · 云月');
                 return;
             }
-            globalThis.toastr?.success?.(`已刷新 ${result.completed || 0} 条消息`, '云酒馆加速器');
+            globalThis.toastr?.success?.(`已刷新 ${result.completed || 0} 条消息`, 'CloudMoon · 云月');
         }));
         const repairBox = document.createElement('div');
         repairBox.className = 'cla-repair';
@@ -420,7 +424,7 @@ export class SettingsPanel {
         repairText.textContent = '遇到显示异常？';
         repairBox.append(repairText, createButton('修复插件', 'fa-solid fa-screwdriver-wrench', async () => {
             const result = await this.onRepair();
-            globalThis.toastr?.success?.(`修复完成，已预热 ${result?.warmed || 0} 个资源`, '云酒馆加速器');
+            globalThis.toastr?.success?.(`修复完成，已预热 ${result?.warmed || 0} 个资源`, 'CloudMoon · 云月');
         }, 'cla-repair-button'));
         this.performance = createPerformancePanel(this.onPerformanceChange);
         this.advanced = createAdvancedPanel({
@@ -440,7 +444,15 @@ export class SettingsPanel {
             ['separatePresetConnection', '预设与 API 连接分离', '使用酒馆原生开关，切换普通预设时保留当前来源、URL 和模型；连接配置仍可主动切换密钥'],
             ['modelListPreview', '可用模型快速回显', '按端点和密钥分别短暂缓存最近列表；后台仍用原生连接刷新，首次访问需等待接口'],
             ['tavernHelperPagehideGuard', '酒馆助手页面返回保护', '实验性兼容；仅匹配已验证的酒馆助手 4.12.2 卸载回调，不匹配则自动跳过'],
+            ['exportOptimization', '导出性能优化', '默认关闭；独立导出已保存角色卡，世界书须有当前编辑器完整数据入口'],
         ]) miniPage.append(createSwitch(key, title, description, this.settings[key], this.onSettingChange));
+        if (this.resourceOptions?.openExport) miniPage.append(createButton('打开快速导出', 'fa-solid fa-download', async () => {
+            if (this.settings.exportOptimization !== true) {
+                globalThis.toastr?.info?.('先打开「导出性能优化」，再来这里导出哦。', 'CloudMoon · 云月');
+                return;
+            }
+            await this.resourceOptions.openExport();
+        }));
         this.resourceEntry = this.resourceOptions ? createResourceEntry(this.resourceOptions) : null;
         this.nativeEntry = createCollectionManagementEntry(this.settings, this.onSettingChange, this.resourceEntry);
         this.transferEntry = this.resourceOptions ? createTransferEntry(this.settings, this.onSettingChange, this.resourceOptions) : null;
@@ -484,6 +496,8 @@ export class SettingsPanel {
     }
 
     remove() {
+        this.manualEntry?.stop();
+        this.manualEntry = null;
         this.closeEntries();
         this.resourceEntry = this.nativeEntry = this.transferEntry = null;
         this.performanceDiagnostics?.stop();

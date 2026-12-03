@@ -1,0 +1,32 @@
+--- a/public/scripts/world-info.js
++++ b/public/scripts/world-info.js
+@@ -86,6 +86,13 @@
+     saveSettings();
+ }, debounce_timeout.relaxed);
+ const sortFn = (a, b) => b.order - a.order;
++// Optional CloudMoon export bridge: the same live object as native export.
++// No cache reads, disk reads, cloning, saving or changes to native handlers.
++let cloudMoonWorldInfoEditor = null;
++export function getCloudMoonWorldInfoEditor() {
++    return cloudMoonWorldInfoEditor;
++}
++
+ let updateEditor = (navigation, flashOnNav = true) => { console.debug('Triggered WI navigation', navigation, flashOnNav); };
+
+ // Do not optimize. updateEditor is a function that is updated by the displayWorldEntries with new data.
+@@ -2308,6 +2315,7 @@
+
+ //MARK: displayWorldEntries
+ async function displayWorldEntries(name, data, navigation = navigation_option.none, flashOnNav = true) {
++    cloudMoonWorldInfoEditor = null;
+     updateEditor = async (navigation, flashOnNav = true) => await displayWorldEntries(name, data, navigation, flashOnNav);
+
+     const worldEntriesList = $('#world_popup_entries_list');
+@@ -2624,6 +2632,7 @@
+             download(jsonValue, fileName, 'application/json');
+         }
+     });
++    cloudMoonWorldInfoEditor = { schema: 1, name, data };
+
+     $('#world_duplicate').off('click').on('click', async () => {
+         // Find current name for the world selected

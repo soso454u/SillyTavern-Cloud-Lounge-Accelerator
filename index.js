@@ -17,7 +17,7 @@ import { getLegacyChatTruncation, normalizeSettings } from './settings.js';
 import { FrameScheduler } from './utils/scheduler.js';
 
 const MODULE_ID = 'cloud_lounge_accelerator';
-const LOG_PREFIX = '[Cloud Lounge Accelerator]';
+const LOG_PREFIX = '[CloudMoon · 云月]';
 const PANEL_RETRY_LIMIT = 24;
 
 let settings = null;
@@ -275,9 +275,9 @@ async function changeTavernHelperPagehideGuard(enabled, current, notify = true) 
     }
     if (notify) {
         if (status === 'active') {
-            globalThis.toastr?.success?.('酒馆助手页面返回保护已生效', '云酒馆加速器');
+            globalThis.toastr?.success?.('酒馆助手页面返回保护已生效', 'CloudMoon · 云月');
         } else {
-            globalThis.toastr?.info?.('未找到受支持的酒馆助手卸载回调，已安全跳过；可完整刷新后重试。', '云酒馆加速器');
+            globalThis.toastr?.info?.('未找到受支持的酒馆助手卸载回调，已安全跳过；可完整刷新后重试。', 'CloudMoon · 云月');
         }
     }
 }

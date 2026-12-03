@@ -51,7 +51,7 @@ export class ChatHistoryBatchActions {
             this.groupApi = groupApi;
             this.popupApi = popupApi;
         } catch (error) {
-            console.debug('[Cloud Lounge Accelerator] 聊天批量操作不可用', error);
+            console.debug('[CloudMoon · 云月] 聊天批量操作不可用', error);
             return;
         }
         this.started = true;
@@ -277,7 +277,7 @@ export class ChatHistoryBatchActions {
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 } catch (error) {
                     failed++;
-                    console.debug('[Cloud Lounge Accelerator] 聊天删除未确认', error);
+                    console.debug('[CloudMoon · 云月] 聊天删除未确认', error);
                     // A transport error can be ambiguous; leave this and all unattempted rows intact.
                     stopped = true;
                     break;
@@ -293,12 +293,12 @@ export class ChatHistoryBatchActions {
                 const event = this.scriptApi.event_types?.[scope.group ? 'GROUP_CHAT_DELETED' : 'CHAT_DELETED'];
                 if (event) {
                     try { await this.scriptApi.eventSource?.emit(event, fileId(name)); }
-                    catch (error) { console.debug('[Cloud Lounge Accelerator] 删除通知失败', error); }
+                    catch (error) { console.debug('[CloudMoon · 云月] 删除通知失败', error); }
                 }
             }
             const remaining = names.length - completed;
             const message = `已删除 ${completed} 条聊天记录${remaining ? `，剩余 ${remaining} 条未删除${failed ? '（请求失败）' : stopped ? '（操作已停止）' : ''}` : ''}`;
-            globalThis.toastr?.[remaining ? 'warning' : 'success']?.(message, '云酒馆加速器');
+            globalThis.toastr?.[remaining ? 'warning' : 'success']?.(message, 'CloudMoon · 云月');
         } catch (error) {
             globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), '批量删除聊天');
         } finally {
@@ -310,7 +310,7 @@ export class ChatHistoryBatchActions {
                     });
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 } catch (error) {
-                    console.debug('[Cloud Lounge Accelerator] 群聊列表保存失败', error);
+                    console.debug('[CloudMoon · 云月] 群聊列表保存失败', error);
                     globalThis.toastr?.error?.('聊天文件已删除，但群聊列表未保存成功，请刷新后检查', '批量删除聊天');
                 }
             }

@@ -55,7 +55,7 @@ test('only status 200 responses without authentication challenges are cacheable'
 test('worker never intercepts navigation and sends credentials for static fetches', () => {
     const source = createServiceWorkerSource();
     assert.doesNotThrow(() => new Function(source));
-    assert.match(source, new RegExp(`Cloud Lounge Accelerator ${ACCELERATOR_VERSION.replaceAll('.', '\\.')}`));
+    assert.match(source, new RegExp(`CloudMoon · 云月 ${ACCELERATOR_VERSION.replaceAll('.', '\\.')}`));
     assert.match(source, /if \(event\.request\.mode === 'navigate'\) return;/);
     assert.doesNotMatch(source, /handleNavigation/);
     assert.doesNotMatch(source, /respondWith\(handleNavigation/);

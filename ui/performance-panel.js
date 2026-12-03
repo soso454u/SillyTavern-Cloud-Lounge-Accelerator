@@ -46,11 +46,11 @@ function createOption(option, onChange) {
                 result.changed
                     ? `config.yaml 已安全保存（备份：${result.backup}），重启 SillyTavern 后生效`
                     : '配置已经是这个状态，无需修改',
-                '云酒馆加速器',
+                'CloudMoon · 云月',
             );
         } catch (error) {
             input.checked = !enabled;
-            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), '云酒馆加速器');
+            globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
         } finally {
             input.disabled = false;
         }

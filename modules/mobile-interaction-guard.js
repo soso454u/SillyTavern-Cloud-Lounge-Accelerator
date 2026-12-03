@@ -1,6 +1,6 @@
 import { isTouchEnvironment as detectTouchEnvironment } from '../utils/device-profile.js';
 
-const LOG_PREFIX = '[Cloud Lounge Accelerator]';
+const LOG_PREFIX = '[CloudMoon · 云月]';
 
 export function isTouchEnvironment({ navigatorRef = globalThis.navigator, matchMedia = globalThis.matchMedia } = {}) {
     return detectTouchEnvironment({ navigatorRef, matchMediaRef: matchMedia });
@@ -77,7 +77,7 @@ export class MobileInteractionGuard {
     notifyRecovered(reason) {
         const message = '检测到后台快捷回复仍在运行，已展开控制窗口';
         console.info(LOG_PREFIX, message, reason);
-        globalThis.toastr?.info?.(message, '云酒馆加速器', { timeOut: 2600 });
+        globalThis.toastr?.info?.(message, 'CloudMoon · 云月', { timeOut: 2600 });
         this.onRecovered?.({ reason: '快捷回复窗口', blocker: 'dialog.popup', count: 1 });
     }
 

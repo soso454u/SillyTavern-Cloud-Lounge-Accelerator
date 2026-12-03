@@ -1,0 +1,55 @@
+{
+  "plugin": "CloudMoon · 云月",
+  "version": "2.4.0",
+  "date": "2026-12-03",
+  "fixture": "Isolated macOS Chromium and WebKit, 390px viewport; not a real iOS device or live user server.",
+  "nativeSource": "SillyTavern 1.19.0; unchanged native export handler, PNG parser/encoder and private-field cleanup with fixture routing.",
+  "measurement": "One 22,067,723-byte world per engine. Main time is synchronous UI-thread work; total time includes worker startup. Not a claim of faster total download.",
+  "checks": [
+    "PNG chara and ccv3 metadata",
+    "unchanged avatar IDAT",
+    "embedded world and custom extension fields",
+    "native private-field cleanup",
+    "draft preservation",
+    "current unsaved/hidden/paginated world content",
+    "Worker byte equality",
+    "character/world cancellation",
+    "native fallback and disable cleanup",
+    "extension manager manual",
+    "optional bridge apply/reverse and live-data identity"
+  ],
+  "metrics": [
+    {
+      "engine": "Chromium",
+      "bytes": 22067723,
+      "nativeMainMs": 35.59999996423721,
+      "workerMainMs": 6.199999988079071,
+      "workerTotalMs": 43.69999998807907
+    },
+    {
+      "engine": "WebKit",
+      "bytes": 22067723,
+      "nativeMainMs": 32,
+      "workerMainMs": 5,
+      "workerTotalMs": 33
+    }
+  ],
+  "requests": [
+    {
+      "format": "png",
+      "avatar_url": "a.png"
+    },
+    {
+      "format": "json",
+      "avatar_url": "a.png"
+    },
+    {
+      "format": "png",
+      "avatar_url": "a.png"
+    },
+    {
+      "format": "json",
+      "avatar_url": "a.png"
+    }
+  ]
+}

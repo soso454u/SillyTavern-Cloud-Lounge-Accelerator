@@ -642,7 +642,7 @@ export class InteractionDiagnostics {
             events: this.events.slice(-PERSISTED_EVENT_LIMIT),
         };
         storageWrite(this.storage, report);
-        console.info('[Cloud Lounge Accelerator] 交互诊断已保存', {
+        console.info('[CloudMoon · 云月] 交互诊断已保存', {
             kind: report.kind,
             target: report.pointer?.target,
         });

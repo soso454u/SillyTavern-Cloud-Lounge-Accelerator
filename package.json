@@ -1,7 +1,7 @@
 {
-  "name": "sillytavern-cloud-lounge-accelerator",
-  "version": "2.3.26",
-  "description": "A safe page, chat, and interaction accelerator for cloud-hosted SillyTavern instances.",
+  "name": "cloudmoon",
+  "version": "2.4.0",
+  "description": "CloudMoon · 云月 — optional page, chat, interaction and safe export tools for SillyTavern.",
   "author": "soso454u",
   "type": "module",
   "main": "server/index.js",

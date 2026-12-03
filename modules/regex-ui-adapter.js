@@ -201,7 +201,7 @@ export class RegexUiAdapter {
             if (generation !== this.generation) return false;
             Object.assign(this, { engine, popupApi, scriptApi });
         } catch (error) {
-            console.debug('[Cloud Lounge Accelerator] 正则界面最小刷新适配不可用', error);
+            console.debug('[CloudMoon · 云月] 正则界面最小刷新适配不可用', error);
             return false;
         }
         this.autoCollapseCollections = true;
@@ -1142,8 +1142,8 @@ export class RegexUiAdapter {
         const generation = this.generation;
         const run = () => this.started && generation === this.generation ? task() : undefined;
         this.saveQueue = this.saveQueue.then(run, run).catch(error => {
-            console.error('[Cloud Lounge Accelerator] 正则保存适配失败', error);
-            globalThis.toastr?.error?.(`操作未完成：${error.message || '请检查连接后重试'}`, '云酒馆加速器');
+            console.error('[CloudMoon · 云月] 正则保存适配失败', error);
+            globalThis.toastr?.error?.(`操作未完成：${error.message || '请检查连接后重试'}`, 'CloudMoon · 云月');
         });
         return this.saveQueue;
     }
@@ -1229,7 +1229,7 @@ export class RegexUiAdapter {
             if (!previous) return;
             const draft = readEditorDraft(editor, context.id, previous);
             if (!draft.scriptName) {
-                globalThis.toastr?.error?.('正则名称不能为空', '云酒馆加速器');
+                globalThis.toastr?.error?.('正则名称不能为空', 'CloudMoon · 云月');
                 return;
             }
             const busyEditors = this.busyEditors;
@@ -1238,7 +1238,7 @@ export class RegexUiAdapter {
             const key=this.editorDraftKey(context);
             const entry={popupInstance,editor,context,draft,generation:this.generation};
             // Native closing begins on the click, independently of the write queue/network.
-            entry.closing=Promise.resolve(popupInstance.completeCancelled()).catch(error=>console.debug('[Cloud Lounge Accelerator] 编辑器关闭失败',error));
+            entry.closing=Promise.resolve(popupInstance.completeCancelled()).catch(error=>console.debug('[CloudMoon · 云月] 编辑器关闭失败',error));
             this.pendingEditorWrites.set(key,entry);
             this.failedEditorDrafts.set(key,entry);
             if(this.editorDraftKey(this.editorContext)===key)this.editorContext=null;
@@ -1636,7 +1636,7 @@ export class RegexUiAdapter {
         this.failedEditorDrafts.delete(this.editorDraftKey(context));
         void popupInstance.show().catch(error=>{
             if (this.started && generation === this.generation) this.failedEditorDrafts.set(this.editorDraftKey(context),entry);
-            console.debug('[Cloud Lounge Accelerator] 草稿恢复窗口不可用',error);
+            console.debug('[CloudMoon · 云月] 草稿恢复窗口不可用',error);
         });
         return true;
     }
@@ -1943,7 +1943,7 @@ export class RegexUiAdapter {
         if (context.scopeKey !== undefined && context.scopeKey !== this.getCollectionContext(context.typeKey)) throw new Error('预设或角色已切换，请重新打开编辑器');
         const draft = capturedDraft || readEditorDraft(editor, context.id, scripts[index]);
         if (!draft.scriptName) {
-            globalThis.toastr?.error?.('正则名称不能为空', '云酒馆加速器');
+            globalThis.toastr?.error?.('正则名称不能为空', 'CloudMoon · 云月');
             return;
         }
         const changed = JSON.stringify(scripts[index]) !== JSON.stringify(draft);
@@ -1964,7 +1964,7 @@ export class RegexUiAdapter {
         if (checkbox) checkbox.checked = Boolean(draft.disabled);
         if (!closed && capturedDraft && JSON.stringify(readEditorDraft(editor, context.id, draft)) !== JSON.stringify(draft)) {
             if (changed) this.onSaved?.();
-            globalThis.toastr?.info?.('上一版已保存，窗口中还有新的修改，请再次保存', '云酒馆加速器');
+            globalThis.toastr?.info?.('上一版已保存，窗口中还有新的修改，请再次保存', 'CloudMoon · 云月');
             return;
         }
         // Start native closing before scheduling expensive chat impact work.

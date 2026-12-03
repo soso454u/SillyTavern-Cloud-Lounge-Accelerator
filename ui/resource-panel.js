@@ -1330,7 +1330,7 @@ export class ResourcePanel {
         target.replaceChildren(toolbar(button('刷新浏览器缓存', inspect)),
             pairs([['站点使用量估计', size(data.estimate?.usage)], ['站点配额估计', size(data.estimate?.quota)]]));
         if (!data.supported) { target.append(note('当前环境无法读取 Cache Storage。')); return; }
-        if (!data.groups.length) { target.append(note('加速器暂无静态资源缓存。')); return; }
+        if (!data.groups.length) { target.append(note('云月暂无静态资源缓存。')); return; }
         if (data.partial) target.append(note('达到读取上限，显示部分结果。'));
         const rows = element('div', null, 'cla-resource-confirm-list');
         const choices = data.groups.map(group => {

@@ -82,6 +82,10 @@ export function createDeferredRuntime({
             const { ModelListPreview } = await import('./connection-tools.js');
             return new ModelListPreview({ scriptApi });
         },
+        exportOptimization: async () => {
+            const { ExportOptimizer } = await import('./export-optimizer.js');
+            return new ExportOptimizer({ scriptApi, getRequestHeaders });
+        },
     } });
     return {
         miniFeatures,
@@ -97,6 +101,7 @@ export function createDeferredRuntime({
             return {
                 openTransfer: () => transferMenu.open(),
                 closeTransfer: () => transferMenu.close(),
+                openExport: () => miniFeatures.modules.exportOptimization?.open(),
                 setPresetDebug: enabled => miniFeatures.modules.presetEntryActions?.setDebug(enabled),
                 chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
                 cacheController: this.cacheController, performanceDiagnostics, scriptApi,

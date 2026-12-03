@@ -30,8 +30,8 @@ async function readPerformanceResponse() {
 
 export const info = Object.freeze({
     id: 'cloud-lounge-accelerator',
-    name: '云酒馆加速器',
-    description: 'Safely caches SillyTavern static startup resources for faster repeat visits.',
+    name: 'CloudMoon · 云月',
+    description: 'CloudMoon · 云月 — optional static resource caching and resource tools for SillyTavern.',
 });
 
 /**

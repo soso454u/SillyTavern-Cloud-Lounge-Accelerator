@@ -60,9 +60,9 @@ export function createAdvancedPanel({ onCopyDiagnostics = null, performanceDiagn
                 button.disabled = true;
                 try {
                     await onCopyDiagnostics();
-                    globalThis.toastr?.success?.('诊断已复制，不包含消息正文、剪贴板内容或敏感 URL', '云酒馆加速器');
+                    globalThis.toastr?.success?.('诊断已复制，不包含消息正文、剪贴板内容或敏感 URL', 'CloudMoon · 云月');
                 } catch (error) {
-                    globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), '云酒馆加速器');
+                    globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月');
                 } finally {
                     button.disabled = false;
                 }

@@ -26,7 +26,7 @@ const result = await build({
     minify: true,
     charset: 'utf8',
     legalComments: 'inline',
-    banner: { js: `/* Cloud Lounge Accelerator ${version} | AGPL-3.0-only | Source: ../index.js */` },
+    banner: { js: `/* CloudMoon · 云月 ${version} | AGPL-3.0-only | Source: ../index.js */` },
     chunkNames: '[name]-[hash]',
     write: false,
     metafile: analyze,

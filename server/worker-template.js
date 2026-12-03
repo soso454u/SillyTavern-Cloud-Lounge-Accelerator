@@ -1,4 +1,4 @@
-export const ACCELERATOR_VERSION = '2.3.26';
+export const ACCELERATOR_VERSION = '2.4.0';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
 
@@ -47,7 +47,7 @@ export function isCacheableResponseMetadata({ status, type = 'basic', headers = 
 }
 
 export function createServiceWorkerSource() {
-    return `/* Cloud Lounge Accelerator ${ACCELERATOR_VERSION} */
+    return `/* CloudMoon · 云月 ${ACCELERATOR_VERSION} */
 'use strict';
 
 const VERSION = ${JSON.stringify(ACCELERATOR_VERSION)};

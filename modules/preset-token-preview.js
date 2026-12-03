@@ -88,7 +88,7 @@ export class PresetTokenPreview {
             this.document.addEventListener('compositionend', this.onComposition);
             return true;
         } catch (error) {
-            console.debug('[Cloud Lounge Accelerator] 预设实时 token 不可用', error);
+            console.debug('[CloudMoon · 云月] 预设实时 token 不可用', error);
             this.stop(); return false;
         }
     }

@@ -1,12 +1,14 @@
 {
-  "display_name": "云酒馆加速器",
+  "display_name": "CloudMoon · 云月",
+  "description": "让页面、聊天和常用操作轻一点；内置简单说明书，功能可独立关闭。",
+  "homePage": "https://github.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator",
   "loading_order": -900,
   "requires": [],
   "optional": [],
   "js": "dist/index.js",
-  "css": "dist/style.css?v=2.3.26",
+  "css": "dist/style.css?v=2.4.0",
   "author": "soso454u",
-  "version": "2.3.26",
+  "version": "2.4.0",
   "auto_update": true,
   "hooks": {
     "activate": "onActivate",
