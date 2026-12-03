@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     exportOptimization: false,
     generationSound: false,
     generationSoundPreset: 'soft',
+    generationSoundVolume: 100,
     autoConnect: true,
     separatePresetConnection: true,
     modelListPreview: true,
@@ -25,6 +26,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
     settingsVersion: CLIENT_VERSION,
 });
 
+export function normalizeGenerationSoundVolume(value) {
+    return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
+}
+
 export function normalizeSettings(value) {
     const source = value && typeof value === 'object' ? value : {};
     return {
@@ -35,6 +40,7 @@ export function normalizeSettings(value) {
         exportOptimization: source.exportOptimization === true,
         generationSound: source.generationSound === true,
         generationSoundPreset: ['soft', 'bell', 'short', 'chime'].includes(source.generationSoundPreset) ? source.generationSoundPreset : 'soft',
+        generationSoundVolume: normalizeGenerationSoundVolume(source.generationSoundVolume),
         autoConnect: source.autoConnect !== false,
         separatePresetConnection: source.separatePresetConnection !== false,
         modelListPreview: source.modelListPreview !== false,

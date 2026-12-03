@@ -73,6 +73,10 @@
     line-height: 1.4;
 }
 
+.cla-panel .cla-sound-volume { display: flex; align-items: center; gap: 0.4em; flex-wrap: wrap; max-width: 100%; min-width: 0; font-size: 0.85em; }
+.cla-panel .cla-sound-volume input[type="range"] { width: 8em; max-width: 100%; min-width: 0; margin: 0; }
+.cla-panel .cla-sound-volume output { min-width: 3.5em; font-variant-numeric: tabular-nums; }
+
 [data-cloudmoon-export] .cla-export-actions {
     display: flex;
     flex-wrap: wrap;

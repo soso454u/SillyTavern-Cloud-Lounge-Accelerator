@@ -484,7 +484,22 @@ export class SettingsPanel {
                 if (!ready) globalThis.toastr?.info?.('浏览器暂时未允许声音，请在当前页面再点一次试听；静音或后台限制也可能影响播放。', 'CloudMoon · 云月 · 加速');
             }, 'cla-feature-action');
             preview.setAttribute('aria-label', '试听提示音');
-            controls.append(select, preview);
+            const volumeLabel = document.createElement('label'); volumeLabel.className = 'cla-sound-volume';
+            const volume = document.createElement('input'); volume.type = 'range';
+            volume.min = '0'; volume.max = '100'; volume.step = '1';
+            volume.value = String(this.settings.generationSoundVolume ?? 100);
+            volume.setAttribute('aria-label', '提示音音量');
+            const value = document.createElement('output');
+            const updateVolume = () => { value.textContent = `${volume.value}%`; volume.setAttribute('aria-valuetext', `${volume.value}%`); };
+            updateVolume(); volume.addEventListener('input', updateVolume);
+            volume.addEventListener('change', async () => {
+                const previous = this.settings.generationSoundVolume ?? 100; volume.disabled = true;
+                try { await this.onSettingChange('generationSoundVolume', Number(volume.value)); }
+                catch (error) { volume.value = String(previous); updateVolume(); globalThis.toastr?.error?.(error.message, 'CloudMoon · 云月 · 加速'); }
+                finally { volume.disabled = false; }
+            });
+            volumeLabel.append(document.createTextNode('音量'), volume, value);
+            controls.append(select, preview, volumeLabel);
         } else if (key === 'exportOptimization' && this.resourceOptions?.openExport) {
             controls.append(createButton('快速导出', 'fa-solid fa-arrow-up-right-from-square', async () => {
                 if (this.settings.exportOptimization !== true) {

@@ -14,9 +14,12 @@ export class GenerationSound {
         Object.assign(this, { eventSource, eventTypes, chat, getCurrentChatId, isGenerating, getStreamingProcessor, w: windowRef });
         this.bindings = []; this.voices = new Set();
         this.preset = 'soft';
+        this.volume = 100;
     }
     configure(settings) {
         this.preset = Object.hasOwn(TONES, settings.generationSoundPreset) ? settings.generationSoundPreset : 'soft';
+        const volume = settings.generationSoundVolume;
+        this.volume = Number.isFinite(volume) ? Math.round(Math.max(0, Math.min(100, volume))) : 100;
     }
     start() {
         if (this.started) return;
@@ -116,15 +119,20 @@ export class GenerationSound {
         // A very fast reply may finish before preview's notes have ended.
         // Replace those notes instead of losing the real completion cue.
         if (this.voices.size) this.silence();
+        if (this.volume === 0) return true;
         try {
+            // Bell sustains two overlapping notes; reserve headroom for their sum.
+            const peak = (this.preset === 'bell' ? 0.48 : 0.85) * this.volume / 100;
             for (const [frequency, delay, duration] of TONES[this.preset]) {
                 const oscillator = context.createOscillator(), gain = context.createGain();
                 const start = context.currentTime + delay;
                 oscillator.type = 'sine'; oscillator.frequency.value = frequency;
                 gain.gain.setValueAtTime(0, start);
-                // Boost the whole envelope 5x, retaining headroom for overlapping notes.
-                gain.gain.linearRampToValueAtTime(0.6, start + 0.015);
-                gain.gain.exponentialRampToValueAtTime(0.005, start + duration - 0.01);
+                gain.gain.linearRampToValueAtTime(peak, start + 0.015);
+                // Hold the note before fading: a brief peak alone sounds too quiet.
+                gain.gain.setValueAtTime(peak, start + duration * 0.65);
+                gain.gain.exponentialRampToValueAtTime(0.005 * this.volume / 100, start + duration - 0.01);
+                gain.gain.linearRampToValueAtTime(0, start + duration);
                 oscillator.connect(gain); gain.connect(context.destination);
                 const voice = { oscillator, gain }; this.voices.add(voice);
                 oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); this.voices.delete(voice); };
