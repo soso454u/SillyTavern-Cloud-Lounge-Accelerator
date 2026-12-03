@@ -23,6 +23,19 @@ test('completion sound defaults off and requires an explicit boolean',()=>{
     assert.equal(DEFAULT_SETTINGS.generationSound,false);
     for(const value of [undefined,1,'true',false])assert.equal(normalizeSettings({generationSound:value}).generationSound,false);
     assert.equal(normalizeSettings({generationSound:true}).generationSound,true);
+    assert.equal(DEFAULT_SETTINGS.generationSoundPreset,'soft');
+    for(const preset of ['soft','bell','short','chime'])assert.equal(normalizeSettings({generationSoundPreset:preset}).generationSoundPreset,preset);
+    for(const value of [undefined,'unknown','__proto__',true])assert.equal(normalizeSettings({generationSoundPreset:value}).generationSoundPreset,'soft');
+});
+
+test('changing the selected tone reuses the live controller without altering its listeners or session',t=>{
+    const f=fixture(t);f.sound.start();f.emit('GENERATION_STARTED','normal',{},false);
+    const session=f.sound.session, bindings=f.sound.bindings.length;
+    for(const preset of ['bell','short','chime','soft']){
+        f.sound.configure(normalizeSettings({generationSoundPreset:preset}));
+        assert.equal(f.sound.preset,preset);assert.equal(f.sound.session,session);assert.equal(f.sound.bindings.length,bindings);
+    }
+    f.sound.configure({generationSoundPreset:'__proto__'});assert.equal(f.sound.preset,'soft');
 });
 
 test('streaming/nonstreaming event orders both wait for final render, DOM quiet and two paints, then notify once',t=>{

@@ -24,17 +24,53 @@
 .cla-overall-status > .cla-manual-button { margin-inline-start: auto; }
 .cla-overall-status > [data-cla-overall-status] { min-width: 0; }
 
-.cla-panel .cla-compact-button.menu_button {
+.cla-panel .cla-feature-item { display: grid; min-width: 0; gap: 0.1rem; }
+.cla-panel .cla-feature-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.6rem;
+    min-width: 0;
+    margin-inline-start: calc(1em + 0.65rem);
+    padding-block-end: 0.2rem;
+}
+
+.cla-panel .cla-feature-action.menu_button {
     display: inline-flex;
     align-items: center;
     gap: 0.35em;
-    justify-self: start;
     width: max-content;
     max-width: 100%;
     min-width: 0;
-    white-space: normal;
+    margin: 0;
+    padding: 0.2em 0.35em;
+    border: 0;
+    border-radius: 0.35rem;
+    box-shadow: none;
+    background: transparent;
+    color: var(--SmartThemeQuoteColor, currentColor);
+    filter: none;
+    font-size: 0.85em;
+    white-space: nowrap;
     word-break: normal;
-    line-height: 1.35;
+    line-height: 1.5;
+}
+.cla-panel .cla-feature-action.menu_button:hover { background: color-mix(in srgb, var(--SmartThemeQuoteColor, currentColor) 10%, transparent); }
+.cla-panel .cla-feature-action.menu_button:focus-visible { outline: 1px solid currentColor; outline-offset: 2px; }
+.cla-panel .cla-sound-select {
+    box-sizing: border-box;
+    width: min(12em, 100%);
+    max-width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0.25em 0.5em;
+    border: 1px solid var(--SmartThemeBorderColor, currentColor);
+    border-radius: 0.35rem;
+    background: var(--SmartThemeBlurTintColor, transparent);
+    color: var(--SmartThemeBodyColor, currentColor);
+    font: inherit;
+    font-size: 0.85em;
+    line-height: 1.4;
 }
 
 [data-cloudmoon-export] .cla-export-actions {

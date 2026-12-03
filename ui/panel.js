@@ -444,28 +444,57 @@ export class SettingsPanel {
             ['tavernHelperPagehideGuard', '酒馆助手页面返回保护', '实验性兼容；仅匹配已验证的酒馆助手 4.12.2 卸载回调，不匹配则自动跳过'],
             ['exportOptimization', '导出性能优化', '默认关闭；独立导出已保存角色卡，世界书须有当前编辑器完整数据入口'],
             ['generationSound', '生成完成提示音', '默认关闭；正文结束且当前消息页面渲染稳定后提示一次，首次开启请点试听'],
-        ]) miniPage.append(createSwitch(key, title, description, this.settings[key], this.onSettingChange));
-        if (this.resourceOptions?.previewGenerationSound) miniPage.append(createButton('试听提示音', 'fa-solid fa-volume-low', async () => {
-            if (this.settings.generationSound !== true) {
-                globalThis.toastr?.info?.('请先开启「生成完成提示音」。', 'CloudMoon · 云月 · 加速');
-                return;
-            }
-            const ready = await this.resourceOptions.previewGenerationSound();
-            if (!ready) globalThis.toastr?.info?.('浏览器暂时未允许声音，请在当前页面再点一次试听；静音或后台限制也可能影响播放。', 'CloudMoon · 云月 · 加速');
-        }, 'cla-compact-button'));
-        if (this.resourceOptions?.openExport) miniPage.append(createButton('快速导出', 'fa-solid fa-download', async () => {
-            if (this.settings.exportOptimization !== true) {
-                globalThis.toastr?.info?.('先打开「导出性能优化」，再来这里导出哦。', 'CloudMoon · 云月 · 加速');
-                return;
-            }
-            await this.resourceOptions.openExport();
-        }, 'cla-compact-button'));
+        ]) {
+            const toggle = createSwitch(key, title, description, this.settings[key], this.onSettingChange);
+            const controls = this.createMiniControls(key);
+            if (!controls) { miniPage.append(toggle); continue; }
+            const item = document.createElement('div');
+            item.className = 'cla-feature-item'; item.dataset.claFeature = key;
+            item.append(toggle, controls); miniPage.append(item);
+        }
         this.resourceEntry = this.resourceOptions ? createResourceEntry(this.resourceOptions) : null;
         this.nativeEntry = createCollectionManagementEntry(this.settings, this.onSettingChange, this.resourceEntry);
         this.transferEntry = this.resourceOptions ? createTransferEntry(this.settings, this.onSettingChange, this.resourceOptions) : null;
         miniPage.append(this.nativeEntry.element);
         if (this.resourceEntry) miniPage.append(this.resourceEntry.element);
         if (this.transferEntry) miniPage.append(this.transferEntry.element);
+    }
+
+    createMiniControls(key) {
+        const controls = document.createElement('div'); controls.className = 'cla-feature-controls';
+        if (key === 'generationSound' && this.resourceOptions?.previewGenerationSound) {
+            const select = document.createElement('select');
+            select.className = 'cla-sound-select'; select.setAttribute('aria-label', '提示音类型');
+            for (const [value, label] of [['soft', '柔和双音'], ['bell', '清铃'], ['short', '短提示'], ['chime', '轻快三音']]) {
+                const option = document.createElement('option'); option.value = value; option.textContent = label; select.append(option);
+            }
+            select.value = this.settings.generationSoundPreset ?? 'soft';
+            select.addEventListener('change', async () => {
+                const previous = this.settings.generationSoundPreset ?? 'soft'; select.disabled = true;
+                try { await this.onSettingChange('generationSoundPreset', select.value); }
+                catch (error) { select.value = previous; globalThis.toastr?.error?.(error.message, 'CloudMoon · 云月 · 加速'); }
+                finally { select.disabled = false; }
+            });
+            const preview = createButton('试听', 'fa-solid fa-volume-low', async () => {
+                if (this.settings.generationSound !== true) {
+                    globalThis.toastr?.info?.('请先开启「生成完成提示音」。', 'CloudMoon · 云月 · 加速');
+                    return;
+                }
+                const ready = await this.resourceOptions.previewGenerationSound();
+                if (!ready) globalThis.toastr?.info?.('浏览器暂时未允许声音，请在当前页面再点一次试听；静音或后台限制也可能影响播放。', 'CloudMoon · 云月 · 加速');
+            }, 'cla-feature-action');
+            preview.setAttribute('aria-label', '试听提示音');
+            controls.append(select, preview);
+        } else if (key === 'exportOptimization' && this.resourceOptions?.openExport) {
+            controls.append(createButton('快速导出', 'fa-solid fa-arrow-up-right-from-square', async () => {
+                if (this.settings.exportOptimization !== true) {
+                    globalThis.toastr?.info?.('先打开「导出性能优化」，再来这里导出哦。', 'CloudMoon · 云月 · 加速');
+                    return;
+                }
+                await this.resourceOptions.openExport();
+            }, 'cla-feature-action'));
+        } else return null;
+        return controls;
     }
 
     stopChatDisplay() {

@@ -6,6 +6,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MANUAL } from '../ui/manual.js';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const native = process.env.CLA_NATIVE_PUBLIC;
@@ -51,10 +52,10 @@ import {ExportOptimizer} from '${prefix}dist/${exportChunk}';import {GenerationS
 import {eventSource,event_types} from '/scripts/events.js';window.events=eventSource;window.eventTypes=event_types;
 window.generating=false;window.message={mes:'正文'};window.soundPlays=0;
 window.sound=new GenerationSound({eventSource,eventTypes:event_types,chat:[message],getCurrentChatId:()=> 'chat',isGenerating:()=>generating});
-const play=sound.play.bind(sound);sound.play=()=>{const result=play();if(result)soundPlays++;return result;};
+const play=sound.play.bind(sound);sound.play=()=>{const result=play();if(result){soundPlays++;window.lastToneFrequencies=[...sound.voices].map(voice=>voice.oscillator.frequency.value);}return result;};
 window.exporter=new ExportOptimizer({scriptApi:{this_chid:0,characters:[{avatar:'example.png'}]},getRequestHeaders:()=>({}),loadWorldApi:async()=>({})});exporter.start();
 const settings=normalizeSettings({exportOptimization:true});
-window.panel=new SettingsPanel({settings,onSettingChange:async(key,value)=>{settings[key]=value;if(key==='generationSound'){if(value)sound.start();else sound.stop();}},getStatus:async()=>({}),resourceOptions:{openExport:()=>exporter.open(),previewGenerationSound:()=>sound.preview()}});panel.mount();
+window.panel=new SettingsPanel({settings,onSettingChange:async(key,value)=>{settings[key]=value;sound.configure(settings);if(key==='generationSound'){if(value)sound.start();else sound.stop();}},getStatus:async()=>({}),resourceOptions:{openExport:()=>exporter.open(),previewGenerationSound:()=>sound.preview()}});panel.mount();
 document.getElementById('extensions_details').onclick=()=>queueMicrotask(()=>{const popup=document.createElement('div');popup.className='fixture-manager';popup.innerHTML='<div class="extension_block" data-name="/cloudmoon-fixture"><div class="extension_actions"><button>下载</button><button>分支</button><button>移动</button><button>删除</button></div></div>';document.body.append(popup)});
 window.ready=true;
 </script></html>`;
@@ -94,8 +95,9 @@ try {
                 const checkPopup=async()=>{
                     const popup=page.locator('dialog.cla-manual-popup[open]');await popup.waitFor();
                     assert.equal(await popup.locator('.cla-manual-content h3').textContent(),'简单说明书');
-                    assert.equal(await popup.locator('.cla-manual-content h4').count(),7);
-                    assert.equal(await popup.locator('.cla-manual-content p').count(),7);
+                    assert.equal(await popup.locator('.cla-manual-content h4').count(),MANUAL.length);
+                    assert.equal(await popup.locator('.cla-manual-content p').count(),MANUAL.length);
+                    assert.deepEqual(await popup.locator('.cla-manual-content h4').allTextContents(),MANUAL.map(([title])=>title));
                     assert.doesNotMatch(await popup.innerText(),/宝宝|先这样用就好|名字换成了|\[object HTMLDivElement\]/);
                     assert.match(await popup.innerText(),/生成完成提示音/);
                     const layout=await popup.evaluate(dialog=>{const r=dialog.getBoundingClientRect(),body=dialog.querySelector('.popup-content');return{width:r.width,height:r.height,x:r.x,y:r.y,overflow:body.scrollWidth>body.clientWidth+1,scrollable:body.scrollHeight>body.clientHeight}});
@@ -104,7 +106,7 @@ try {
                     await popup.locator('.popup-content').evaluate(body=>{body.scrollTop=body.scrollHeight});
                     assert.ok(await popup.locator('.popup-content').evaluate(body=>body.scrollTop>0));
                     await popup.locator('.popup-content').evaluate(body=>{body.scrollTop=0});
-                    await page.screenshot({path:`/private/tmp/cloudmoon-243-manual-${name}-${width}.png`});
+                    await page.screenshot({path:`/private/tmp/cloudmoon-244-manual-${name}-${width}.png`});
                     await popup.getByText('知道啦',{exact:true}).click();await popup.waitFor({state:'detached'});
                 };
                 await checkPopup();
@@ -113,6 +115,14 @@ try {
                 assert.equal(await page.locator('[data-cloudmoon-manual]').count(),0,'management list must not gain a manual button');
                 await page.evaluate(()=>{void openBuiltManual()});await checkPopup();
                 await page.locator('[role=tab]').getByText('小功能',{exact:true}).click();
+                assert.equal(await page.locator('[data-cla-feature=exportOptimization] .cla-feature-action').count(),1);
+                assert.equal(await page.locator('[data-cla-feature=generationSound] .cla-feature-action').count(),1);
+                assert.equal(await page.locator('[data-cla-page=mini-features] > button').count(),0,'actions stay inside their own settings');
+                const actionMetrics=await page.locator('.cla-feature-action').evaluateAll(buttons=>buttons.map(button=>{const style=getComputedStyle(button);const rect=button.getBoundingClientRect();return{border:style.borderWidth,background:style.backgroundColor,height:rect.height,overflow:button.scrollWidth>button.clientWidth+1};}));
+                assert.ok(actionMetrics.every(value=>value.border==='0px' && !value.overflow && value.height<font*2),JSON.stringify(actionMetrics));
+                await page.locator('[data-cla-feature=exportOptimization]').scrollIntoViewIfNeeded();
+                await page.locator('[data-cla-feature=generationSound]').scrollIntoViewIfNeeded();
+                await page.screenshot({path:`/private/tmp/cloudmoon-244-controls-${name}-${width}.png`});
                 const quick=page.getByRole('button',{name:'快速导出',exact:true});
                 const quickBounds=await quick.boundingBox();assert.ok(quickBounds.width>quickBounds.height && quickBounds.height<font*3);
                 await quick.click();
@@ -121,12 +131,20 @@ try {
                 assert.equal(exportBounds.length,3);
                 assert.ok(exportBounds.every(r=>r.width>r.height && r.height<font*3.8 && !r.overflow),JSON.stringify(exportBounds));
                 assert.equal(await exportPopup.locator('.popup-content').evaluate(body=>body.scrollWidth>body.clientWidth+1),false);
-                await page.screenshot({path:`/private/tmp/cloudmoon-243-export-${name}-${width}.png`});
+                await page.screenshot({path:`/private/tmp/cloudmoon-244-export-${name}-${width}.png`});
                 await exportPopup.getByText('关闭',{exact:true}).click();await exportPopup.waitFor({state:'detached'});
                 assert.equal(await page.evaluate(()=>sound.context==null),true,'no AudioContext before user opts in');
                 await page.locator('[data-cla-setting=generationSound]').check();
-                await page.getByRole('button',{name:'试听提示音',exact:true}).click();
-                await page.waitForFunction(()=>soundPlays===1,null,{timeout:4000});
+                const toneFingerprints=new Set();let previews=0;
+                for(const preset of ['soft','bell','short','chime']){
+                    await page.getByRole('combobox',{name:'提示音类型',exact:true}).selectOption(preset);
+                    await page.getByRole('button',{name:'试听提示音',exact:true}).click();
+                    previews++;await page.waitForFunction(count=>soundPlays===count,previews,{timeout:4000});
+                    assert.equal(await page.evaluate(()=>sound.preset),preset);
+                    toneFingerprints.add(JSON.stringify(await page.evaluate(()=>lastToneFrequencies)));
+                    assert.equal(await page.locator('[data-cla-setting=generationSound]').isChecked(),true,'preview never toggles the checkbox');
+                }
+                assert.equal(toneFingerprints.size,4,'all four sounds are distinct');
                 assert.equal(await page.evaluate(()=>sound.context.state),'running');
                 await page.evaluate(async()=>{
                     generating=true;await events.emit(eventTypes.GENERATION_STARTED,'normal',{},false);
@@ -134,15 +152,15 @@ try {
                     generating=false;await events.emit(eventTypes.GENERATION_ENDED);
                     setTimeout(()=>{document.querySelector('.mes_text').textContent='正文解析、渲染完成';},150);
                 });
-                try { await page.waitForFunction(()=>soundPlays===2,null,{timeout:4000}); }
+                try { await page.waitForFunction(count=>soundPlays===count,previews+1,{timeout:4000}); }
                 catch(error){console.log(await page.evaluate(()=>({plays:soundPlays,session:sound.session,settling:sound.settling,voices:sound.voices.size,context:sound.context?.state,time:sound.context?.currentTime,hidden:document.hidden,root:!!document.querySelector('#chat .mes[mesid="0"]')})));throw error;}
                 await page.locator('[data-cla-setting=generationSound]').uncheck();
                 assert.equal(await page.evaluate(()=>sound.context),null);
                 await page.evaluate(async()=>{await events.emit(eventTypes.GENERATION_STARTED,'normal',{},false);await events.emit(eventTypes.CHARACTER_MESSAGE_RENDERED,0,'normal');await events.emit(eventTypes.GENERATION_ENDED);});
-                assert.equal(await page.evaluate(()=>soundPlays),2);
+                assert.equal(await page.evaluate(()=>soundPlays),previews+1);
                 await page.evaluate(()=>panel.remove());assert.equal(await page.locator('[data-cloudmoon-manual]').count(),0);
                 assert.deepEqual(errors,[]);
-                console.log(`${name} ${width}px / ${font}px: manual opening removed, manager unchanged, compact entry, horizontal export buttons, published native Popup and real AudioContext preview + rendered completion + disable passed.`);
+                console.log(`${name} ${width}px / ${font}px: ${MANUAL.length} manual sections, grouped theme actions, four distinct sound choices, native Popup, rendered completion and disable passed.`);
                 await page.close();
             }
         } finally {await browser.close();}

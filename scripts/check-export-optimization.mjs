@@ -12,6 +12,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { deflateSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
+import { MANUAL } from '../ui/manual.js';
 
 const root = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const native = process.env.CLOUDMOON_NATIVE_ROOT;
@@ -152,7 +153,7 @@ try {
             await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.waitForFunction(() => window.ready, null, { timeout: 10000 });
             await page.locator('.cla-overall-status .cla-manual-button').click();
             assert.equal(await page.locator('.cla-manual-content h3').textContent(), '简单说明书');
-            assert.equal(await page.locator('.cla-manual-content p').count(), 7);
+            assert.equal(await page.locator('.cla-manual-content p').count(), MANUAL.length);
             await page.evaluate(() => manualPopup.completeCancelled());
             await page.evaluate(() => optimizer.open());
             for (const format of ['png', 'json']) {

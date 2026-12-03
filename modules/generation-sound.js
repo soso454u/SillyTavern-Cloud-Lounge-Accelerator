@@ -1,4 +1,10 @@
 const SILENT_TYPES = new Set(['quiet', 'impersonate', 'first_message']);
+const TONES = Object.freeze({
+    soft: [[660, 0, 0.2], [880, 0.16, 0.2]],
+    bell: [[1046.5, 0, 0.38], [1568, 0.08, 0.3]],
+    short: [[784, 0, 0.14]],
+    chime: [[523.25, 0, 0.18], [659.25, 0.13, 0.18], [783.99, 0.26, 0.2]],
+});
 
 // No fetch/stream/event-dispatch patches. Native generation + final-message
 // boundaries arm a short, bounded observer on this one message only.
@@ -7,6 +13,10 @@ export class GenerationSound {
         getStreamingProcessor = () => null, windowRef = globalThis }) {
         Object.assign(this, { eventSource, eventTypes, chat, getCurrentChatId, isGenerating, getStreamingProcessor, w: windowRef });
         this.bindings = []; this.voices = new Set();
+        this.preset = 'soft';
+    }
+    configure(settings) {
+        this.preset = Object.hasOwn(TONES, settings.generationSoundPreset) ? settings.generationSoundPreset : 'soft';
     }
     start() {
         if (this.started) return;
@@ -107,17 +117,17 @@ export class GenerationSound {
         // Replace those notes instead of losing the real completion cue.
         if (this.voices.size) this.silence();
         try {
-            for (const [frequency, delay] of [[660, 0], [880, 0.16]]) {
+            for (const [frequency, delay, duration] of TONES[this.preset]) {
                 const oscillator = context.createOscillator(), gain = context.createGain();
                 const start = context.currentTime + delay;
                 oscillator.type = 'sine'; oscillator.frequency.value = frequency;
                 gain.gain.setValueAtTime(0, start);
-                gain.gain.linearRampToValueAtTime(0.12, start + 0.02);
-                gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+                gain.gain.linearRampToValueAtTime(0.12, start + 0.015);
+                gain.gain.exponentialRampToValueAtTime(0.001, start + duration - 0.01);
                 oscillator.connect(gain); gain.connect(context.destination);
                 const voice = { oscillator, gain }; this.voices.add(voice);
                 oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); this.voices.delete(voice); };
-                oscillator.start(start); oscillator.stop(start + 0.2);
+                oscillator.start(start); oscillator.stop(start + duration);
             }
             return true;
         } catch { this.silence(); return false; }
