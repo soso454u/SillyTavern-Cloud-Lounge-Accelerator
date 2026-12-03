@@ -355,6 +355,7 @@ export class SettingsPanel {
         statusText.dataset.claOverallStatus = '';
         statusText.textContent = '运行正常';
         status.append(dot, statusText);
+        status.append(createButton('说明书', 'fa-solid fa-book-open', openManual, 'cla-manual-button'));
 
         const pages = [['main', '常用'], ['chat-display', '聊天显示'], ['mini-features', '小功能']].map(([key, label]) => {
             const page = document.createElement('section');
@@ -369,7 +370,6 @@ export class SettingsPanel {
             if (key === 'main') void this.refresh();
         });
         content.append(status, tabs, ...pages.map(item => item.page));
-        content.prepend(createButton('说明书 · 先看这里', 'fa-solid fa-book-open', openManual));
         body.append(content);
         header.append(title, body);
         root.append(header);

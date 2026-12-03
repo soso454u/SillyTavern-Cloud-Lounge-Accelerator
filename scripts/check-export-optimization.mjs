@@ -89,10 +89,10 @@ const pluginRoot = '/scripts/extensions/third-party/cloudmoon-fixture/';
 const chunk = (await readdir(path.join(root, 'dist'))).find(name => name.startsWith('export-optimizer-'));
 const requests = [];
 const popupStub = `export const POPUP_TYPE={TEXT:1}; export class Popup {
-    constructor(body){this.body=body;this.content=body;}
+    constructor(body){this.body=body;this.content=body;this.dlg=body;if(body.classList.contains('cla-manual-content')){window.manualBody=body;window.manualPopup=this;}}
     show(){document.body.append(this.body);return new Promise(resolve=>this.resolve=resolve);}
     completeCancelled(){this.body.remove();this.resolve?.();return Promise.resolve();}
-    static show={text:async(title,body)=>{const h=document.createElement('h2');h.textContent=title;body.prepend(h);document.body.append(body);window.manualBody=body;}};
+    static show={text:async(title,text)=>{const body=document.createElement('div');body.innerHTML='<h3>'+title+'</h3>'+text;return new Popup(body).show();}};
 }`;
 const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{font:16px sans-serif;margin:12px}.menu_button{display:block;margin:8px 0;padding:8px;max-width:100%;white-space:normal}section{max-width:500px}p{overflow-wrap:anywhere}</style>
@@ -152,8 +152,9 @@ try {
             await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.waitForFunction(() => window.ready, null, { timeout: 10000 });
             await page.getByText('管理扩展', { exact: true }).click();
             await page.locator('[data-cloudmoon-manual]').click();
-            assert.match(await page.locator('h2').textContent(), /CloudMoon · 云月 · 加速/);
-            await page.evaluate(() => manualBody.remove());
+            assert.equal(await page.locator('.cla-manual-content h3').textContent(), '简单说明书');
+            assert.equal(await page.locator('.cla-manual-content p').count(), 7);
+            await page.evaluate(() => manualPopup.completeCancelled());
             await page.evaluate(() => optimizer.open());
             for (const format of ['png', 'json']) {
                 const download = page.waitForEvent('download');

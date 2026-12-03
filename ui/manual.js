@@ -9,13 +9,22 @@ export const MANUAL = [
 ];
 
 export async function openManual() {
-    const { Popup } = await import('../../../../popup.js');
+    const { Popup, POPUP_TYPE } = await import('../../../../popup.js');
     const body = document.createElement('div');
-    body.style.textAlign = 'start';
+    body.className = 'cla-manual-content';
+    const title = document.createElement('h3'); title.textContent = '简单说明书';
+    const brand = document.createElement('small'); brand.textContent = 'CloudMoon · 云月 · 加速';
+    body.append(title, brand);
     for (const [title, text] of MANUAL) {
         const heading = document.createElement('h4'); heading.textContent = title;
         const paragraph = document.createElement('p'); paragraph.textContent = text;
         body.append(heading, paragraph);
     }
-    return Popup.show.text('CloudMoon · 云月 · 加速 · 简单说明书', body);
+    // Popup.show.text interpolates its second argument into a string. Pass
+    // the actual DOM content through the native constructor instead.
+    const popup = new Popup(body, POPUP_TYPE.TEXT, '', {
+        okButton: '知道啦', leftAlign: true, allowVerticalScrolling: true,
+    });
+    popup.dlg.classList.add('cla-manual-popup');
+    return popup.show();
 }

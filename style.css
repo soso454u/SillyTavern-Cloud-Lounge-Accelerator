@@ -4,6 +4,38 @@
     padding: 0.25rem 0 0.8rem;
 }
 
+.cla-manual-button.menu_button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    flex: 0 0 auto;
+    justify-self: start;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    padding: 0.35em 0.55em;
+    font-size: 0.9em;
+    line-height: 1.25;
+    white-space: nowrap;
+    word-break: normal;
+}
+
+.cla-overall-status > .cla-manual-button { margin-inline-start: auto; }
+.cla-overall-status > [data-cla-overall-status] { min-width: 0; }
+
+.popup.cla-manual-popup {
+    width: min(32rem, calc(100dvw - 2rem));
+    max-height: min(36rem, calc(100dvh - 2rem));
+    min-height: 0;
+}
+
+.cla-manual-content { line-height: 1.55; overflow-wrap: anywhere; }
+.cla-manual-content h3 { font-size: 1.1em; margin-block: 0 0.4em; }
+.cla-manual-content h4 { font-size: 1em; margin-block: 1em 0.3em; }
+.cla-manual-content p { margin-block: 0.3em 0.6em; }
+.cla-manual-content > small { opacity: 0.7; }
+
 .cla-overall-status {
     display: flex;
     align-items: center;

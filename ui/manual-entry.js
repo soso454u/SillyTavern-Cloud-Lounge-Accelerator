@@ -26,7 +26,7 @@ export class ManualEntry {
             if (!actions) return false;
             if (!actions.querySelector('[data-cloudmoon-manual]')) {
                 const button = this.document.createElement('button');
-                button.type = 'button'; button.className = 'menu_button';
+                button.type = 'button'; button.className = 'menu_button cla-manual-button';
                 button.dataset.cloudmoonManual = ''; button.textContent = '说明书';
                 button.addEventListener('click', () => { void openManual().catch(error => globalThis.toastr?.error?.(error.message)); });
                 actions.append(button);
