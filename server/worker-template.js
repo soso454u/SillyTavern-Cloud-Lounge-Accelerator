@@ -1,3 +1,5 @@
+import { handleNotificationClick } from '../modules/notification-click.js';
+
 export const ACCELERATOR_VERSION = '2.4.6';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
@@ -219,6 +221,9 @@ async function getStats() {
     };
 }
 
+${handleNotificationClick.toString()}
+self.addEventListener('notificationclick', handleNotificationClick);
+
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 
 self.addEventListener('activate', event => {
@@ -245,7 +250,8 @@ self.addEventListener('message', event => {
     const data = event.data || {};
     const reply = payload => event.ports?.[0]?.postMessage(payload);
     const run = promise => event.waitUntil(promise.then(payload => reply({ ok: true, ...payload })).catch(error => reply({ ok: false, error: String(error) })));
-    if (data.type === 'WARM') run(warmUrls(data.urls).then(warmed => ({ warmed })));
+    if (data.type === 'CLOUDMOON_NOTIFICATION_CAPABILITY') reply({ cloudmoonNotifications: true });
+    else if (data.type === 'WARM') run(warmUrls(data.urls).then(warmed => ({ warmed })));
     else if (data.type === 'STATS') run(getStats());
     else if (data.type === 'CLEAR') run(clearResourceCaches().then(cleared => ({ cleared })));
     else if (data.type === 'VERSION_SIGNATURE') run(acceptVersionSignature(data.signature).then(changed => ({ changed })));
