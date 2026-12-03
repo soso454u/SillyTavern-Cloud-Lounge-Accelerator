@@ -122,8 +122,9 @@ export class GenerationSound {
                 const start = context.currentTime + delay;
                 oscillator.type = 'sine'; oscillator.frequency.value = frequency;
                 gain.gain.setValueAtTime(0, start);
-                gain.gain.linearRampToValueAtTime(0.12, start + 0.015);
-                gain.gain.exponentialRampToValueAtTime(0.001, start + duration - 0.01);
+                // Boost the whole envelope 5x, retaining headroom for overlapping notes.
+                gain.gain.linearRampToValueAtTime(0.6, start + 0.015);
+                gain.gain.exponentialRampToValueAtTime(0.005, start + duration - 0.01);
                 oscillator.connect(gain); gain.connect(context.destination);
                 const voice = { oscillator, gain }; this.voices.add(voice);
                 oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); this.voices.delete(voice); };

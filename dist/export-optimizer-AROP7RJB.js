@@ -1,4 +1,4 @@
-/* CloudMoon · 云月 · 加速 2.4.4 | AGPL-3.0-only | Source: ../index.js */
+/* CloudMoon · 云月 · 加速 2.4.5 | AGPL-3.0-only | Source: ../index.js */
 var m=class{constructor({documentRef:t=globalThis.document,urlApi:r=globalThis.URL,ttl:n=6e4,setTimer:s=(e,o)=>globalThis.setTimeout(e,o)}={}){Object.assign(this,{document:t,urlApi:r,ttl:n,setTimer:s}),this.leases=new Set}get available(){return this.leases.size<4}offer(t,r,n){if(!this.available)throw new Error("下载链接正在保留中，稍等一分钟再导出哦。");let s=this.urlApi.createObjectURL(t),e=this.document.createElement("a");e.href=s,e.download=r,e.textContent="点这里下载 · "+r,e.className="menu_button",e.style.overflowWrap="anywhere",e.style.whiteSpace="normal",e.style.maxWidth="100%";let o={url:s,link:e},a=()=>{this.leases.delete(o)&&(e.remove(),this.urlApi.revokeObjectURL(s))};this.leases.add(o),o.timer=this.setTimer(a,this.ttl);try{(n?.isConnected?n:this.document.body).append(e),e.click()}catch{}return e}detach(){for(let{link:t}of this.leases)t.remove()}};var g=`
 self.onmessage = ({ data }) => {
     try {
