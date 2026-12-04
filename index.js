@@ -5,9 +5,7 @@ import {
     getCurrentChatId,
     getRequestHeaders,
     isGenerating,
-    refreshSwipeButtons,
     saveSettingsDebounced,
-    scrollChatToBottom,
 } from '../../../../script.js';
 import * as chatApi from '../../../../script.js';
 import { extension_settings } from '../../../extensions.js';
@@ -72,8 +70,8 @@ function createRuntime() {
         getCurrentChatId,
         scheduler,
         saveSettings: requestSettingsSave,
-        scrollToBottom: scrollChatToBottom,
-        refreshSwipeButtons,
+        scrollToBottom: typeof chatApi.scrollChatToBottom === 'function' ? chatApi.scrollChatToBottom : null,
+        refreshSwipeButtons: typeof chatApi.refreshSwipeButtons === 'function' ? chatApi.refreshSwipeButtons : null,
         onStatus: updateRuntimeStatus,
     });
     const startupOptimizer = new StartupOptimizer({

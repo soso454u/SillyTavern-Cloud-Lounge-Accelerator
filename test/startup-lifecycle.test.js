@@ -6,7 +6,7 @@ let sequence = 0;
 const dataUrl = source => `data:text/javascript,${encodeURIComponent(source)}`;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-async function fixture(t, previous) {
+async function fixture(t, previous, { optionalChatApi = true } = {}) {
     const state = { saves: 0, chatStarts: 0, deferredLoads: 0, interactionStarts: 0, batchStarts: 0, batchStops: 0, secretStarts: 0, secretStops: 0, autoStarts: 0, autoStops: 0, transferStarts: 0, transferStops: 0, cacheStarts: 0, panels: 0 };
     const handlers = new Map();
     const events = {
@@ -26,15 +26,18 @@ async function fixture(t, previous) {
             export const getCurrentChatId = () => null;
             export const getRequestHeaders = () => ({});
             export const isGenerating = () => false;
-            export const refreshSwipeButtons = () => {};
             export const saveSettingsDebounced = () => state.saves++;
-            export const scrollChatToBottom = () => {};
+            ${optionalChatApi ? `
+                export const refreshSwipeButtons = () => {};
+                export const scrollChatToBottom = () => {};
+            ` : ''}
         `),
         '../../../extensions.js': stub(`export const extension_settings = {cloud_lounge_accelerator: globalThis.__claStartup.previous};`),
         './settings.js': new URL('../settings.js', import.meta.url).href,
         './modules/chat-optimizer.js': stub(`
             const {state} = globalThis.__claStartup;
             export class ChatOptimizer {
+                constructor(options) { state.chatOptions = options; }
                 async start() { state.chatStarts++; await state.chatGate; }
                 startCodeObservation() { state.codeObservationStarts = (state.codeObservationStarts || 0) + 1; }
                 stop() {}
@@ -92,6 +95,20 @@ const oldSettings = {
     regexCollections:true,transferTools:true,presetEntryActions:true,presetTokenPreview:true,secretKeyBatch:true,chatHistoryBatch:true,
     autoConnect: true, chatPageSize: 5, settingsVersion: '2.1.30',
 };
+
+test('missing optional chat helpers allow activation and deferred startup', async t => {
+    const { plugin, state, events } = await fixture(t, oldSettings, { optionalChatApi: false });
+    plugin.onActivate();
+    events.emit('ready');
+    await tick();
+    assert.equal(state.chatOptions.scrollToBottom, null);
+    assert.equal(state.chatOptions.refreshSwipeButtons, null);
+    assert.equal(state.chatStarts, 1);
+    assert.equal(state.cacheStarts, 1);
+    assert.equal(state.panels, 1);
+    await plugin.onDisable();
+    assert.equal(state.panels, 0);
+});
 
 test('activation avoids settings uploads and waits for a scheduled frame after APP_READY', async t => {
     const {plugin, state, events} = await fixture(t);
