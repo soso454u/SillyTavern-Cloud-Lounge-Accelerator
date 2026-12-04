@@ -114,28 +114,28 @@ test('Worker errors are reported, iOS ordinary tabs are ineligible, and independ
     f.w.navigator.standalone = true; assert.equal(f.notification.status().state, 'granted');
 });
 
-test('shared completion preserves sound independence and one session/observer for both outputs', async t => {
+test('shared native completion immediately triggers independent outputs without observers or an unlocked generation flag', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const f = fixture(t); await f.notification.requestPermission();
     const handlers = new Map(); let observers = 0, sounds = 0;
-    const events = ['GENERATION_STARTED', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHARACTER_MESSAGE_RENDERED', 'CHAT_CHANGED', 'GROUP_WRAPPER_FINISHED'];
+    const events = ['GENERATION_STARTED', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'MESSAGE_RECEIVED', 'CHAT_CHANGED'];
     f.w.MutationObserver = class { constructor() { observers++; } observe() {} disconnect() { observers--; } };
     f.w.document.querySelector = () => ({ isConnected: true });
     const feedback = new GenerationFeedback({ notification: f.notification, windowRef: f.w,
         eventSource: { on(key, fn) { assert.equal(handlers.has(key), false); handlers.set(key, fn); }, removeListener(key) { handlers.delete(key); } },
-        eventTypes: Object.fromEntries(events.map(key => [key, key])), chat: [{ mes: 'private reply' }], getCurrentChatId: () => 'chat', isGenerating: () => false });
+        eventTypes: Object.fromEntries(events.map(key => [key, key])), chat: [{ mes: 'private reply' }], getCurrentChatId: () => 'chat', isGenerating: () => true });
     feedback.play = () => { sounds++; };
     t.after(() => feedback.stop());
     for (const [sound, notification] of [[true, false], [false, true], [true, true]]) {
         feedback.configure(normalizeSettings({ generationSound: sound, generationNotification: notification })); feedback.start();
         const beforeSound = sounds, beforeNotification = f.shown.length;
         handlers.get('GENERATION_STARTED')('normal', {}, false);
-        handlers.get('CHARACTER_MESSAGE_RENDERED')(0, 'normal'); handlers.get('GENERATION_ENDED')();
-        assert.equal(observers, 1); t.mock.timers.tick(350);
+        handlers.get('MESSAGE_RECEIVED')(0, 'normal'); handlers.get('GENERATION_ENDED')();
+        assert.equal(observers, 0);
         assert.equal(observers, 0); assert.equal(sounds - beforeSound, Number(sound));
         assert.equal(f.shown.length - beforeNotification, Number(notification));
         handlers.get('GENERATION_ENDED')(); assert.equal(f.shown.length - beforeNotification, Number(notification));
-        assert.equal(handlers.size, 6);
+        assert.equal(handlers.size, 5);
     }
     feedback.stop(); assert.equal(handlers.size, 0); assert.equal(observers, 0);
 });

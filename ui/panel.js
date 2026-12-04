@@ -448,8 +448,8 @@ export class SettingsPanel {
             ['separatePresetConnection', '预设与 API 连接分离', '使用酒馆原生开关，切换普通预设时保留当前来源、URL 和模型；连接配置仍可主动切换密钥'],
             ['modelListPreview', '可用模型快速回显', '按端点和密钥分别短暂缓存最近列表；后台仍用原生连接刷新，首次访问需等待接口'],
             ['exportOptimization', '导出性能优化', '默认关闭；独立导出已保存角色卡，世界书须有当前编辑器完整数据入口'],
-            ['generationNotification', '生成完成系统通知', '切换到其他页面或应用后，AI 回复完成时发送浏览器系统通知。'],
-            ['generationSound', '生成完成提示音', '默认关闭；正文结束且当前消息页面渲染稳定后提示一次，首次开启请点试听'],
+            ['generationNotification', '生成完成系统通知', '切换到其他页面或应用后，角色正文生成结束就发送系统通知，不等待页面渲染。'],
+            ['generationSound', '生成完成提示音', '默认关闭；角色正文生成结束就提示一次，不等待页面渲染，首次开启请点试听'],
         ]) {
             const toggle = createSwitch(key, title, description, this.settings[key], this.onSettingChange);
             const controls = this.createMiniControls(key);

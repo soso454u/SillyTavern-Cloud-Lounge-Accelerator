@@ -1,6 +1,6 @@
 import { GenerationSound } from './generation-sound.js';
 
-// One watcher, one bounded message observer, two independent outputs.
+// One native completion watcher, two independent outputs.
 export class GenerationFeedback extends GenerationSound {
     constructor({ notification, ...options }) {
         super(options);
@@ -21,7 +21,7 @@ export class GenerationFeedback extends GenerationSound {
         const epoch = this.completionEpoch;
         if (this.soundEnabled) this.play();
         if (this.notificationEnabled) void this.notification.show({ isValid: () => this.started && epoch === this.completionEpoch
-            && this.getCurrentChatId() === session.chatId && this.chat[session.id] === session.message && !this.isGenerating()
+            && this.getCurrentChatId() === session.chatId && this.chat[session.id] === session.message
             && !session.signal?.aborted && !this.getStreamingProcessor()?.isStopped && !this.getStreamingProcessor()?.abortController?.signal?.aborted });
     }
     preview() { return this.soundEnabled ? super.preview() : false; }
