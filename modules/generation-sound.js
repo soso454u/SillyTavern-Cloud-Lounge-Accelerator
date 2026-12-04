@@ -10,30 +10,74 @@ const TONES = Object.freeze({
 export class GenerationSound extends GenerationCompletionWatcher {
     constructor(options) {
         super(options);
+        this.soundEnabled = true; this.audioBindings = [];
         this.voices = new Set(); this.preset = 'soft'; this.volume = 100;
     }
+    start() {
+        super.start();
+        this.updateAudioRecovery();
+    }
     configure(settings) {
+        this.soundEnabled = settings.generationSound === true;
         this.preset = Object.hasOwn(TONES, settings.generationSoundPreset) ? settings.generationSoundPreset : 'soft';
         const volume = settings.generationSoundVolume;
         this.volume = Number.isFinite(volume) ? Math.round(Math.max(0, Math.min(100, volume))) : 100;
+        this.updateAudioRecovery();
+        if (!this.soundEnabled) this.releaseAudio();
     }
-    complete() { this.play(); }
-    async preview() {
-        if (!this.started) return false;
+    updateAudioRecovery() {
+        if (!this.started || !this.soundEnabled) {
+            for (const [target, type, handler] of this.audioBindings) target.removeEventListener(type, handler, true);
+            this.audioBindings = [];
+            return;
+        }
+        if (this.audioBindings.length) return;
+        const gesture = event => {
+            if (event.isTrusted === false) return;
+            void this.prepareAudio();
+        };
+        const foreground = () => {
+            if (!this.w.document?.hidden && this.context) void this.prepareAudio();
+        };
+        for (const [target, type, handler] of [
+            [this.w.document, 'click', gesture], [this.w.document, 'keydown', gesture],
+            [this.w.document, 'visibilitychange', foreground], [this.w, 'focus', foreground],
+        ]) {
+            if (!target?.addEventListener) continue;
+            target.addEventListener(type, handler, { capture: true, passive: true });
+            this.audioBindings.push([target, type, handler]);
+        }
+    }
+    async prepareAudio() {
+        if (!this.started || !this.soundEnabled) return false;
         try {
-            const AudioContext = this.w.AudioContext ?? this.w.webkitAudioContext;
-            if (!AudioContext) return false;
-            if (!this.context || this.context.state === 'closed') this.context = new AudioContext();
+            if (!this.context || this.context.state === 'closed') {
+                const AudioContext = this.w.AudioContext ?? this.w.webkitAudioContext;
+                if (!AudioContext) return false;
+                this.context = new AudioContext();
+            }
             const context = this.context;
-            // Called directly by the explicit preview button's user gesture.
-            await context.resume();
-            if (!this.started || this.context !== context) return false;
-            return this.play();
+            // Call within ordinary user gestures too; no preview or sound here.
+            if (context.state !== 'running') await context.resume();
+            return this.started && this.soundEnabled && this.context === context && context.state === 'running';
         } catch { return false; }
+    }
+    async playCompletion(isValid = () => true) {
+        if (!this.started || !this.soundEnabled || !isValid()) return false;
+        if (this.context?.state === 'running') return this.play();
+        const epoch = this.completionEpoch, started = Date.now();
+        const ready = await this.prepareAudio();
+        // A blocked resume must not beep much later on an unrelated click.
+        if (!ready || epoch !== this.completionEpoch || Date.now() - started > 2000 || !isValid()) return false;
+        return this.play();
+    }
+    complete() { void this.playCompletion(); }
+    async preview() {
+        return await this.prepareAudio() ? this.play() : false;
     }
     play() {
         const context = this.context;
-        if (!this.started || context?.state !== 'running') return false;
+        if (!this.started || !this.soundEnabled || context?.state !== 'running') return false;
         // A very fast reply may finish before preview's notes have ended.
         // Replace those notes instead of losing the real completion cue.
         if (this.voices.size) this.silence();
@@ -66,9 +110,12 @@ export class GenerationSound extends GenerationCompletionWatcher {
         }
         this.voices.clear();
     }
-    stop() {
-        super.stop(); this.silence();
+    releaseAudio() {
+        this.silence();
         const context = this.context; this.context = null;
         if (context && context.state !== 'closed') void context.close().catch(() => {});
+    }
+    stop() {
+        super.stop(); this.updateAudioRecovery(); this.releaseAudio();
     }
 }

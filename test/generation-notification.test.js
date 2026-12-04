@@ -128,6 +128,7 @@ test('shared native completion immediately triggers independent outputs without 
     t.after(() => feedback.stop());
     for (const [sound, notification] of [[true, false], [false, true], [true, true]]) {
         feedback.configure(normalizeSettings({ generationSound: sound, generationNotification: notification })); feedback.start();
+        if(sound) feedback.context={state:"running",async close(){this.state="closed";}};
         const beforeSound = sounds, beforeNotification = f.shown.length;
         handlers.get('GENERATION_STARTED')('normal', {}, false);
         handlers.get('MESSAGE_RECEIVED')(0, 'normal'); handlers.get('GENERATION_ENDED')();

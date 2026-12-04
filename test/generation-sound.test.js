@@ -13,6 +13,7 @@ function fixture(t) {
         requestAnimationFrame(callback){const id=++frameId;frames.set(id,callback);return id;},cancelAnimationFrame(id){frames.delete(id);},
         MutationObserver:class{constructor(callback){mutations=callback;}observe(){}disconnect(){mutations=null;}}};
     const sound=new GenerationSound({eventSource,eventTypes,chat:[{mes:'new reply'}],getCurrentChatId:()=>chatId,isGenerating:()=>generating,getStreamingProcessor:()=>processor,windowRef:w});
+    sound.context={state:"running",async close(){this.state="closed";}};
     sound.play=()=>{plays++;return true;};
     const emit=(key,...args)=>{for(const fn of [...(handlers.get(key)??[])])fn(...args);};
     const paint=()=>{const callbacks=[...frames.values()];frames.clear();for(const callback of callbacks)callback();};
@@ -51,7 +52,7 @@ test('streaming/nonstreaming native event orders notify immediately once without
         f.emit(order[1],0,'normal');assert.equal(f.plays,before+1);
         f.emit('GENERATION_ENDED');f.emit('MESSAGE_RECEIVED',0,'normal');
         for(let i=0;i<50;i++){t.mock.timers.tick(350);f.mutate();}
-        assert.equal(f.plays,before+1);assert.equal(f.frames.size,0);assert.equal(f.visibility.size,0);
+        assert.equal(f.plays,before+1);assert.equal(f.frames.size,0);assert.equal(f.visibility.size,3);
         assert.equal(f.sound.getLifecycleDiagnostics().observer,false);
     }
 });
@@ -95,8 +96,8 @@ test('completed character replies do not wait for the global or group generating
     f.emit('GROUP_WRAPPER_FINISHED');assert.equal(f.plays,2);
 });
 
-test('audio is created only by preview; disable during resume cannot revive or play it',async t=>{
-    const f=fixture(t);let created=0,release,closed=0;
+test('disable during preview resume cannot revive or play audio',async t=>{
+    const f=fixture(t);f.sound.context=null;let created=0,release,closed=0;
     f.w.AudioContext=class{constructor(){created++;this.state='suspended';}resume(){return new Promise(resolve=>{release=resolve;});}async close(){this.state='closed';closed++;}};
     f.sound.start();assert.equal(created,0);
     const preview=f.sound.preview();assert.equal(created,1);f.sound.stop();release();assert.equal(await preview,false);assert.equal(f.plays,0);assert.equal(closed,1);
@@ -114,4 +115,65 @@ test('background completion is immediate and a new dry run invalidates an incomp
 test('an ended generation with no received reply releases its session at the bounded deadline', t => {
     const f = fixture(t); f.sound.start(); f.emit('GENERATION_STARTED', 'normal', {}, false); f.emit('GENERATION_ENDED');
     t.mock.timers.tick(15000); assert.equal(f.sound.session, null); assert.equal(f.plays, 0);
+});
+
+function installAudio(f) {
+    let created=0, resumes=0, notes=0;
+    f.sound.context=null;
+    f.sound.play=GenerationSound.prototype.play;
+    f.w.AudioContext=class {
+        constructor(){created++;this.state='suspended';this.currentTime=0;this.destination={};}
+        async resume(){resumes++;this.state='running';}
+        async close(){this.state='closed';}
+        createOscillator(){return {frequency:{},connect(){},disconnect(){},start(){notes++;},stop(){}};}
+        createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
+    };
+    return {get created(){return created;},get resumes(){return resumes;},get notes(){return notes;}};
+}
+
+test('ordinary foreground gestures unlock silently and suspended/interrupted completions recover without preview',async t=>{
+    const f=fixture(t),audio=installAudio(f);f.sound.start();
+    assert.equal(audio.created,0);
+    f.visibility.get('click')({isTrusted:true});
+    await Promise.resolve();assert.equal(audio.created,1);assert.equal(audio.notes,0);
+    for(const state of ['running','suspended','interrupted','closed']){
+        f.sound.context.state=state;
+        const before=audio.notes;
+        f.emit('GENERATION_STARTED','normal',{},false);f.emit('MESSAGE_RECEIVED',0,'normal');f.emit('GENERATION_ENDED');
+        await Promise.resolve();await Promise.resolve();
+        assert.equal(audio.notes,before+2,state);
+    }
+    assert.equal(f.w.document.hidden,false);assert.equal(audio.created,2);assert.equal(audio.resumes,4);
+    f.sound.stop();assert.equal(f.visibility.size,0);
+});
+
+test('foreground return and keyboard resume silently; notification-only settings release all audio resources',async t=>{
+    const f=fixture(t),audio=installAudio(f);f.sound.start();
+    f.visibility.get('keydown')({isTrusted:true});await Promise.resolve();
+    f.sound.context.state='interrupted';f.visibility.get('visibilitychange')();await Promise.resolve();
+    assert.equal(f.sound.context.state,'running');assert.equal(audio.notes,0);
+    const context=f.sound.context;
+    f.sound.configure(normalizeSettings({generationSound:false,generationNotification:true}));
+    assert.equal(context.state,'closed');assert.equal(f.sound.context,null);assert.equal(f.visibility.size,0);
+    f.sound.configure(normalizeSettings({generationSound:true}));f.sound.start();
+    assert.equal(f.visibility.size,3);assert.equal(f.sound.audioBindings.length,3);
+});
+
+test('slow resume never plays an obsolete completion after chat change, new generation, disable or expiry',async t=>{
+    const f=fixture(t);f.sound.start();
+    for(const reason of ['chat','new','disable','expired']){
+        f.sound.configure(normalizeSettings({generationSound:true}));
+        let release;
+        f.sound.context={state:'suspended',resume(){return new Promise(resolve=>{release=()=>{this.state='running';resolve();};});},async close(){this.state='closed';}};
+        const before=f.plays;
+        const now=Date.now;
+        const pending=f.sound.playCompletion();
+        if(reason==='chat')f.emit('CHAT_CHANGED');
+        if(reason==='new')f.emit('GENERATION_STARTED','normal',{},false);
+        if(reason==='disable')f.sound.configure(normalizeSettings({generationSound:false}));
+        try{
+            if(reason==='expired')Date.now=()=>now()+3000;
+            release();assert.equal(await pending,false);assert.equal(f.plays,before);
+        }finally{Date.now=now;}
+    }
 });
