@@ -438,6 +438,7 @@ export class SettingsPanel {
         const grid = document.createElement('div'); grid.className = 'cla-mini-grid';
         miniPage.append(grid);
         for (const [key, title, description] of [
+            ['tavernHelperChoiceGuard', '酒馆助手正则美化交互修复', '默认关闭；释放持续完全透明的助手弹窗点击层，关闭后立即恢复'],
             ['regexCollections', '正则分类与多选', '直接在合集里勾选、按住名称划选和拖动归组'],
             ['presetEntryActions', '预设条目分类与操作', '多层文件夹、长按多选与原始顺序，以及行内新建与复制'],
             ['presetTokenPreview', '预设实时 token', '编辑条目时即时统计原文 token'],

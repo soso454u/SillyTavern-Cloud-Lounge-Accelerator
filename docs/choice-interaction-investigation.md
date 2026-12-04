@@ -22,9 +22,23 @@
 
 隔离 Chromium 中运行工作区 HTML 的三个同源 iframe，填写、execCommand 复制回退后父页面按钮仍可点击，未出现页面脚本异常。该夹具没有加载完整酒馆助手，不能替代实际故障环境验证。新提供 HTML 的样式及 pagehide 清理差异未在此夹具中实测。
 
-## 当前结论和待补证据
+## 独立补丁与适用范围
 
-整页失去交互的真实根因尚未确认。本轮没有添加 `tavern-helper-choice-guard.js` 或对应开关，避免基于猜测释放正常弹窗、改写 iframe 函数或添加无效配置。没有这项补丁的关闭和卸载操作。
+用户已排查确认故障与酒馆助手有关。已提供独立的 `modules/tavern-helper-choice-guard.js`，通过「小功能 → 酒馆助手正则美化交互修复」主动开启，默认关闭。
+
+该模块只处理 `.TH-popup` 中存在 `role=dialog`、`aria-modal=true`，且整个根容器计算 opacity 严格为 0 的情况。间隔 900ms 二次核验，并排除运行中的动画后，为该容器及其后代暂时禁用 pointer-events。它保留原 DOM 和助手自身关闭、焦点管理流程。恢复可见或开始动画时撤回覆盖。正常可见弹窗、其他插件弹窗和 opacity 接近 0 的弹窗均不会被解除。
+
+这是针对透明残留点击层的有限补丁。用户环境中的具体阻塞机制仍未通过运行记录确认，不能承诺解决所有助手交互故障。补丁没有改写剧情选项函数、父页面主题 Observer、Clipboard API 或助手内部事件。
+
+模块复用 MiniFeatures 按需加载与停用机制。自身仅初次查找助手弹窗、观察 body 直接子节点和已识别助手容器的属性，没有持续轮询、全页面 subtree 扫描、全局事件拦截或 iframe 引用。关闭开关同步 stop，移除自身样式、标记、Observer、监听和待执行定时器。stop、destroy 可重复执行，插件停用／卸载自动 stop。
+
+独立 Chromium 补丁夹具已验证透明层后代的点击穿透、可见弹窗恢复、延迟开场动画保护、重复启动、关闭后原始 pointer-events 恢复、重启及移除容器后的引用清理。真实用户酒馆中的复制／填入后交互仍需实测。
+
+## 关闭和彻底卸载
+
+关闭「酒馆助手正则美化交互修复」即可恢复原始行为。彻底删除源码时，先关闭开关，再删除模块文件、`modules/deferred-runtime.js` 中同名 factory、`settings.js` 中默认值及规范化项、`ui/panel.js` 开关、`ui/manual.js` 和 README 说明。清理 `test/mini-features.test.js`、`test/client-core.test.js`、`test/client-bundle.test.js` 的对应引用及 `scripts/check-tavern-helper-choice.mjs`，最后运行 `npm run build` 清除旧发布分块。无需删除共用生命周期或其他功能。旧设置会在规范化时自然丢弃，没有自动删除文件机制。
+
+## 待补运行证据
 
 继续定位需要故障发生时的助手版本、浏览器控制台异常，以及 `.TH-popup`、原生 open dialog 和 inert 元素的实际 DOM 状态。若怀疑长任务，还需要覆盖点击前后的短时 Performance 记录。优先检查点击命中元素、弹窗可见状态、焦点所在文档和主线程调用栈，再决定修复位置。
 

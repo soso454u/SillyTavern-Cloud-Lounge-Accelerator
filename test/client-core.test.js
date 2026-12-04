@@ -46,6 +46,7 @@ test('migrates legacy expert settings into three user-facing switches', () => {
         pageAcceleration: false,
         chatOptimization: true,
         interactionOptimization: false,
+        tavernHelperChoiceGuard: false,
         autoConnect: true,
         exportOptimization: false,
         generationSound: false,

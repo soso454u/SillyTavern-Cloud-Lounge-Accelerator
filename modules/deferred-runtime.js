@@ -53,6 +53,10 @@ export function createDeferredRuntime({
     const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
     const generationNotification = new GenerationNotification();
     const miniFeatures = new MiniFeatures({ regexUiAdapter, regions: new MiniFeatureRegions(), factories: {
+        tavernHelperChoiceGuard: async () => {
+            const { TavernHelperChoiceGuard } = await import('./tavern-helper-choice-guard.js');
+            return new TavernHelperChoiceGuard();
+        },
         presetEntryActions: async () => {
             const { PresetEntryActions } = await import('./preset-entry-actions.js');
             return new PresetEntryActions({ isGenerating, extensionSettings, saveSettings: () => scriptApi.saveSettingsDebounced() });

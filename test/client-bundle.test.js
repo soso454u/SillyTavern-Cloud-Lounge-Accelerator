@@ -27,7 +27,7 @@ async function graph(entry, { staticOnly = false } = {}) {
 test('published client preserves native module locations across bundling', async () => {
     const [source, bundled] = await Promise.all([graph('index.js'), graph('dist/index.js')]);
     assert.deepEqual([...bundled.native].sort(), [...source.native].sort());
-    assert.ok(bundled.own.size <= 21, 'bound chunks including independent manual, export and sound tools');
+    assert.ok(bundled.own.size <= 22, 'bound chunks including the independent helper choice guard');
 });
 
 test('manifest loads the published bundle and keeps optional runtime off the initial request path', async () => {
