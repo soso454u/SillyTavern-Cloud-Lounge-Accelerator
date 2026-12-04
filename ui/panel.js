@@ -449,7 +449,7 @@ export class SettingsPanel {
             ['modelListPreview', '可用模型快速回显', '按端点和密钥分别短暂缓存最近列表；后台仍用原生连接刷新，首次访问需等待接口'],
             ['exportOptimization', '导出性能优化', '默认关闭；独立导出已保存角色卡，世界书须有当前编辑器完整数据入口'],
             ['generationNotification', '生成完成系统通知', '切换到其他页面或应用后，角色正文生成结束就发送系统通知，不等待页面渲染。'],
-            ['generationSound', '生成完成提示音', '默认关闭；角色正文生成结束就提示一次，不等待渲染，前台也提示；日常点击会解锁并恢复声音'],
+            ['generationSound', '生成完成提示音', '正文结束、空回复或意外截断会响，手动停止静音。前台可用，日常点击可解锁声音'],
         ]) {
             const toggle = createSwitch(key, title, description, this.settings[key], this.onSettingChange);
             const controls = this.createMiniControls(key);

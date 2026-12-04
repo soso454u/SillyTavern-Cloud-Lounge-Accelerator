@@ -71,7 +71,13 @@ export class GenerationSound extends GenerationCompletionWatcher {
         if (!ready || epoch !== this.completionEpoch || Date.now() - started > 2000 || !isValid()) return false;
         return this.play();
     }
-    complete() { void this.playCompletion(); }
+    complete(session) {
+        if (!session.incompleteSound) void this.playCompletion(() => this.getCurrentChatId() === session.chatId
+            && this.chat[session.id] === session.message && !session.signal?.aborted);
+    }
+    incomplete(session) {
+        void this.playCompletion(() => this.getCurrentChatId() === session.chatId);
+    }
     async preview() {
         return await this.prepareAudio() ? this.play() : false;
     }

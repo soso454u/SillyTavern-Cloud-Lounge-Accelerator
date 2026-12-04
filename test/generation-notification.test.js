@@ -137,6 +137,12 @@ test('shared native completion immediately triggers independent outputs without 
         assert.equal(f.shown.length - beforeNotification, Number(notification));
         handlers.get('GENERATION_ENDED')(); assert.equal(f.shown.length - beforeNotification, Number(notification));
         assert.equal(handlers.size, 5);
+        handlers.get('GENERATION_STARTED')('normal', {}, false);
+        handlers.get('GENERATION_ENDED')();
+        t.mock.timers.tick(350);
+        assert.equal(sounds - beforeSound, 2 * Number(sound));
+        assert.equal(f.shown.length - beforeNotification, Number(notification));
+        handlers.get('CHAT_CHANGED')();
     }
     feedback.stop(); assert.equal(handlers.size, 0); assert.equal(observers, 0);
 });

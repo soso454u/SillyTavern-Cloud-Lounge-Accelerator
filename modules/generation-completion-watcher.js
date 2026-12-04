@@ -35,6 +35,11 @@ export class GenerationCompletionWatcher {
             // Streaming can emit generation-end just before MESSAGE_RECEIVED.
             this.deadline = this.w.setTimeout(() => this.reset(), 15000);
             this.ready();
+            if (this.session && !this.session.incompleteSound) {
+                this.w.clearTimeout(this.soundTimer);
+                // Let the native final reply or manual stop arrive first.
+                this.soundTimer = this.w.setTimeout(() => this.playIncomplete(), 350);
+            }
         });
         bind('GENERATION_STOPPED', () => this.reset());
         bind('CHAT_CHANGED', () => this.reset());
@@ -47,15 +52,22 @@ export class GenerationCompletionWatcher {
     }
     ready() {
         const session = this.session;
-        if (!session?.message || !session.ended) return;
-        const shouldNotify = this.valid(session);
+        if (!session?.message || !session.ended || !this.valid(session)) return;
         this.reset();
-        if (shouldNotify) this.complete(session);
+        this.complete(session);
+    }
+    playIncomplete() {
+        this.soundTimer = null;
+        const session = this.session;
+        if (!session?.ended || session.incompleteSound || this.getCurrentChatId() !== session.chatId) return;
+        session.incompleteSound = true;
+        this.incomplete(session);
     }
     reset() {
         this.completionEpoch = (this.completionEpoch || 0) + 1;
         this.session = null;
         this.w.clearTimeout(this.deadline); this.deadline = null;
+        this.w.clearTimeout(this.soundTimer); this.soundTimer = null;
     }
     getLifecycleDiagnostics() {
         return { started: Boolean(this.started), eventHandlers: this.bindings.length,
@@ -63,6 +75,7 @@ export class GenerationCompletionWatcher {
             deadline: this.deadline != null, framePending: false };
     }
     complete() {}
+    incomplete() {}
     stop() {
         this.started = false; this.reset();
         for (const [event, callback] of this.bindings) this.eventSource.removeListener(event, callback);

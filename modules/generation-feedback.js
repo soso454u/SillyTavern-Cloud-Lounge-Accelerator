@@ -8,14 +8,12 @@ export class GenerationFeedback extends GenerationSound {
     }
     configure(settings) {
         super.configure(settings);
-        this.soundEnabled = settings.generationSound === true;
         this.notificationEnabled = settings.generationNotification === true;
         this.notification.setEnabled(this.notificationEnabled);
     }
     complete(session) {
         const epoch = this.completionEpoch;
-        if (this.soundEnabled) void this.playCompletion(() => this.getCurrentChatId() === session.chatId
-            && this.chat[session.id] === session.message && !session.signal?.aborted);
+        super.complete(session);
         if (this.notificationEnabled) void this.notification.show({ isValid: () => this.started && epoch === this.completionEpoch
             && this.getCurrentChatId() === session.chatId && this.chat[session.id] === session.message
             && !session.signal?.aborted && !this.getStreamingProcessor()?.isStopped && !this.getStreamingProcessor()?.abortController?.signal?.aborted });

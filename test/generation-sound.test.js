@@ -57,34 +57,64 @@ test('streaming/nonstreaming native event orders notify immediately once without
     }
 });
 
-test('stopped, failed, aborted, switched or disabled generations remain silent',t=>{
-    const f=fixture(t);
-    for(const reason of ['GENERATION_STOPPED','CHAT_CHANGED','failure','abort','identity','disable']){
-        f.processor=null;f.chatId='a';f.sound.start();const signal={aborted:false};
-        f.emit('GENERATION_STARTED','normal',{signal},false);f.emit('MESSAGE_RECEIVED',0,'normal');
-        if(reason==='failure')f.processor={isStopped:true};
-        if(reason==='abort')signal.aborted=true;
-        if(reason==='identity')f.chatId='b';
-        if(reason==='GENERATION_STOPPED'||reason==='CHAT_CHANGED')f.emit(reason);
-        if(reason==='disable')f.sound.stop();
-        f.emit('GENERATION_ENDED');assert.equal(f.plays,0);
+test('manual stop remains silent even when generation ended first', t => {
+    const f = fixture(t);
+    f.sound.start();
+    for (const endedFirst of [true, false]) {
+        f.emit('GENERATION_STARTED', 'normal', {}, false);
+        if (endedFirst) f.emit('GENERATION_ENDED');
+        f.emit('GENERATION_STOPPED');
+        if (!endedFirst) f.emit('GENERATION_ENDED');
+        f.emit('MESSAGE_RECEIVED', 0, 'normal');
+        t.mock.timers.tick(15000);
+        assert.equal(f.plays, 0);
     }
 });
 
-test('quiet requests, dry runs, first messages and missing or invalid replies never notify',t=>{
-    const f=fixture(t);f.sound.start();
-    for(const [type,dryRun]of [['quiet',false],['impersonate',false],['first_message',false],['normal',true]]){
-        f.emit('GENERATION_STARTED',type,{},dryRun);f.emit('MESSAGE_RECEIVED',0,type);f.emit('GENERATION_ENDED');
-        assert.equal(f.plays,0);
+test('empty, missing and interrupted replies cue once when the native generation ends', t => {
+    const f = fixture(t);
+    f.sound.start();
+    for (const [text, processor] of [['', null], ['...', null], [null, null], ['partial reply', { isStopped: true }]]) {
+        f.processor = processor;
+        f.emit('GENERATION_STARTED', 'normal', {}, false);
+        if (text !== null) {
+            f.sound.chat[0] = { mes: text };
+            f.emit('MESSAGE_RECEIVED', 0, 'normal');
+        }
+        const before = f.plays;
+        f.emit('GENERATION_ENDED');
+        assert.equal(f.plays, before);
+        t.mock.timers.tick(350);
+        assert.equal(f.plays, before + 1);
+        f.emit('GENERATION_ENDED');
+        f.processor = null;
+        f.sound.chat[0] = { mes: 'late reply' };
+        f.emit('MESSAGE_RECEIVED', 0, 'normal');
+        t.mock.timers.tick(15000);
+        assert.equal(f.plays, before + 1);
+        assert.equal(f.sound.session, null);
     }
-    const original=f.sound.chat[0];
-    for(const message of [{mes:''},{mes:'...'},{mes:'user',is_user:true},{mes:'system',is_system:true}]){
-        f.sound.chat[0]=message;f.emit('GENERATION_STARTED','normal',{},false);f.emit('MESSAGE_RECEIVED',0,'normal');f.emit('GENERATION_ENDED');
-        t.mock.timers.tick(15000);assert.equal(f.plays,0);assert.equal(f.sound.session,null);
+});
+
+test('quiet requests, dry runs, first messages and obsolete sessions stay silent', t => {
+    const f = fixture(t);
+    f.sound.start();
+    for (const [type, dryRun] of [['quiet', false], ['impersonate', false], ['first_message', false], ['normal', true]]) {
+        f.emit('GENERATION_STARTED', type, {}, dryRun);
+        f.emit('MESSAGE_RECEIVED', 0, type);
+        f.emit('GENERATION_ENDED');
+        t.mock.timers.tick(15000);
+        assert.equal(f.plays, 0);
     }
-    f.sound.chat[0]=original;
-    f.emit('GENERATION_STARTED','normal',{},false);f.emit('MESSAGE_RECEIVED',0,'first_message');f.emit('GENERATION_ENDED');
-    t.mock.timers.tick(15000);assert.equal(f.plays,0);
+    for (const cancel of ['CHAT_CHANGED', 'disable']) {
+        f.sound.start();
+        f.emit('GENERATION_STARTED', 'normal', {}, false);
+        f.emit('GENERATION_ENDED');
+        if (cancel === 'disable') f.sound.stop();
+        else f.emit(cancel);
+        t.mock.timers.tick(15000);
+        assert.equal(f.plays, 0);
+    }
 });
 
 test('completed character replies do not wait for the global or group generating flag to unlock',t=>{
@@ -110,11 +140,6 @@ test('background completion is immediate and a new dry run invalidates an incomp
     assert.equal(f.plays,1);assert.equal(f.frames.size,0);
     f.emit('GENERATION_STARTED','normal',{},false);f.emit('MESSAGE_RECEIVED',0,'normal');
     f.emit('GENERATION_STARTED','normal',{},true);f.emit('GENERATION_ENDED');assert.equal(f.plays,1);
-});
-
-test('an ended generation with no received reply releases its session at the bounded deadline', t => {
-    const f = fixture(t); f.sound.start(); f.emit('GENERATION_STARTED', 'normal', {}, false); f.emit('GENERATION_ENDED');
-    t.mock.timers.tick(15000); assert.equal(f.sound.session, null); assert.equal(f.plays, 0);
 });
 
 function installAudio(f) {

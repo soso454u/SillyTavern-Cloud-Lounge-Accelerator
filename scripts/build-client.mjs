@@ -9,6 +9,10 @@ const outputDirectory = path.join(root, 'dist');
 const check = process.argv.includes('--check');
 const analyze = process.argv.includes('--analyze');
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+const changelog = await readFile(path.join(root, 'CHANGELOG.md'), 'utf8');
+const releasePrefix = `## ${version} — `;
+const releaseSummary = changelog.split(/\r?\n/).find(line => line.startsWith(releasePrefix))?.slice(releasePrefix.length).trim();
+if (!releaseSummary) throw new Error(`Add a short CHANGELOG.md heading for ${version}`);
 async function compactCss(file) {
     const input = await readFile(file, 'utf8');
     // Keep declaration values and rule order. Only strip formatting whitespace.
@@ -26,6 +30,7 @@ const result = await build({
     minify: true,
     charset: 'utf8',
     legalComments: 'inline',
+    define: { CLOUDMOON_RELEASE_SUMMARY: JSON.stringify(releaseSummary) },
     banner: { js: `/* CloudMoon · 云月 · 加速 ${version} | AGPL-3.0-only | Source: ../index.js */` },
     chunkNames: '[name]-[hash]',
     write: false,

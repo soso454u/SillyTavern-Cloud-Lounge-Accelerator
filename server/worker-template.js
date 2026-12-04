@@ -1,6 +1,6 @@
 import { handleNotificationClick } from '../modules/notification-click.js';
 
-export const ACCELERATOR_VERSION = '2.4.8';
+export const ACCELERATOR_VERSION = '2.4.9';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
 
