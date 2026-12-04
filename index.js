@@ -154,10 +154,6 @@ async function startEnabledModules({ skipCache = false, forceCache = false } = {
     const pending = (async () => {
         await afterFrame(() => loadDeferredRuntime(current));
         if (!isCurrent()) return;
-        if (settings.tavernHelperPagehideGuard === true) {
-            await afterFrame(() => changeTavernHelperPagehideGuard(true, current, false));
-            if (!isCurrent()) return;
-        }
         await afterFrame(() => {
             if (settings.chatOptimization) current.chatOptimizer.startCodeObservation();
             if (settings.interactionOptimization) return current.interactionOptimizer.start();
@@ -198,8 +194,6 @@ async function stopOptimizationModules({ stopCache = false } = {}) {
     runtime.cacheRefresh = null;
     runtime.scheduler.cancelAll('优化模块正在重启');
     runtime.miniFeatures?.stop();
-    runtime.tavernHelperPagehideGuard?.stop();
-    runtime.tavernHelperPagehideGuard = null;
     runtime.startupOptimizer.stop();
     runtime.regexRefresh?.stop();
     runtime.streamingRender?.stop();
@@ -253,40 +247,10 @@ async function changeChatPageSize(value, current) {
     settings.chatPageSize = pageSize;
 }
 
-// Standalone optional compatibility; changing this switch must not restart
-// the chat optimizer, cache, regex controller or other mini features.
-async function changeTavernHelperPagehideGuard(enabled, current, notify = true) {
-    if (!enabled) {
-        current.tavernHelperPagehideGuard?.stop();
-        current.tavernHelperPagehideGuard = null;
-        return;
-    }
-    if (!activated || !appReady || current !== runtime) return;
-    const generation = current.generation;
-    let status = 'unsupported';
-    try {
-        const { TavernHelperPagehideGuard } = await import('./modules/tavern-helper-pagehide-guard.js');
-        if (!activated || !appReady || current !== runtime || current.generation !== generation ||
-            settings.tavernHelperPagehideGuard !== true) return;
-        current.tavernHelperPagehideGuard ??= new TavernHelperPagehideGuard();
-        status = current.tavernHelperPagehideGuard.start();
-    } catch (error) {
-        console.debug(LOG_PREFIX, '酒馆助手页面返回保护未启用', error);
-    }
-    if (notify) {
-        if (status === 'active') {
-            globalThis.toastr?.success?.('酒馆助手页面返回保护已生效', 'CloudMoon · 云月 · 加速');
-        } else {
-            globalThis.toastr?.info?.('未找到受支持的酒馆助手卸载回调，已安全跳过；可完整刷新后重试。', 'CloudMoon · 云月 · 加速');
-        }
-    }
-}
-
 const settingHandlers = Object.freeze({
     pageAcceleration: changePageAcceleration,
     chatOptimization: changeChatOptimization,
     interactionOptimization: changeInteractionOptimization,
-    tavernHelperPagehideGuard: changeTavernHelperPagehideGuard,
     chatPageSize: changeChatPageSize,
 });
 
