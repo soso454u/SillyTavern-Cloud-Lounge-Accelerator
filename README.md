@@ -4,15 +4,85 @@
 
 ## 安装
 
+### 方式一：只安装扩展
+
 在 **酒馆 → 扩展 → 安装扩展** 粘贴下面的地址，安装后刷新页面。
 
 ```text
 https://github.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator
 ```
 
-有服务器权限、想使用页面静态缓存和服务器资源管理时，按[完整安装教程](docs/完整使用教程.md#二一键安装完整增强)安装服务端，再重启酒馆。页面缓存需要 HTTPS 或 localhost。
+### 方式二：一键完整安装（扩展 + 服务端）
 
-[下载仓库 ZIP](https://github.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/archive/refs/heads/main.zip) · ZIP 用于手动部署，平时推荐上面的扩展安装方式。
+有酒馆目录或服务器操作权限时，选择完整安装，可使用页面静态缓存、服务端性能选项和服务器资源管理。**已经安装扩展也可以执行，无需先卸载。**
+
+先确认酒馆能正常运行，环境中已安装 **Git 和 Node.js 20+**。下面的路径都是示例，请改成自己的**酒馆根目录**，也就是直接包含 `server.js`、`package.json` 和 `config.yaml` 的文件夹。
+
+#### Linux / VPS / 1Panel
+
+在服务器终端执行：
+
+```bash
+cd /root/SillyTavern
+curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.sh | bash
+```
+
+1Panel / Docker 用户请在**酒馆容器内的终端**执行，把第一行换成容器内的酒馆目录。安装完成后，按原来的部署方式重启酒馆服务或容器。
+
+#### Android / Termux
+
+在 **Termux** 中执行：
+
+```bash
+pkg install git curl -y
+cd ~/SillyTavern
+curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.sh | bash
+```
+
+安装完成后，停止原来的酒馆进程，再启动：
+
+```bash
+cd ~/SillyTavern
+bash start.sh
+```
+
+#### Mac / 终端
+
+打开「终端」执行：
+
+```bash
+cd ~/SillyTavern
+curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.sh | bash
+```
+
+安装完成后，停止原来的酒馆进程，再启动：
+
+```bash
+cd ~/SillyTavern
+./start.sh
+```
+
+#### Windows / PowerShell
+
+打开 **PowerShell**，将最后的路径改成自己的酒馆根目录，然后执行：
+
+```powershell
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.ps1'))) -SillyTavernRoot 'D:\SillyTavern\SillyTavern'
+```
+
+安装完成后，关闭原来的酒馆运行窗口，再双击酒馆根目录里的 `Start.bat`。
+
+#### 安装后确认
+
+1. 安装器提示完成后，**手动重启酒馆，再刷新浏览器页面**；安装器不会替你重启。
+2. 打开「扩展设置 → CloudMoon · 云月 · 加速」，在「常用 → 高级信息」查看版本与服务端状态。若仍显示「仅 UI 模式」，先确认重启的是刚安装插件的那个酒馆。
+3. 页面静态缓存需要 **HTTPS 或 localhost**；没有这个条件，其他前端功能仍可使用。
+
+一键安装会安装或更新扩展与服务端插件，自动启用服务端插件及聊天保存上传压缩；需要修改配置时先备份。HTTP Keep-Alive 和角色卡懒加载保持原值，可在面板按需调整。以后更新时重新执行对应平台的安装命令，再重启酒馆即可。
+
+自定义路径、手动补装和卸载见[完整使用教程](docs/完整使用教程.md)。
+
+[下载仓库 ZIP](https://github.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/archive/refs/heads/main.zip) · ZIP 用于手动部署，平时推荐上面的扩展安装或一键完整安装方式。
 
 ## 开始使用
 
