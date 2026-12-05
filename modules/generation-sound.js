@@ -1,4 +1,6 @@
 import { GenerationCompletionWatcher } from './generation-completion-watcher.js';
+import { IosGenerationAudio } from './ios-generation-audio.js';
+import { isIosFamily } from '../utils/device-profile.js';
 
 const TONES = Object.freeze({
     soft: [[660, 0, 0.2], [880, 0.16, 0.2]],
@@ -12,6 +14,9 @@ export class GenerationSound extends GenerationCompletionWatcher {
         super(options);
         this.soundEnabled = true; this.audioBindings = [];
         this.voices = new Set(); this.preset = 'soft'; this.volume = 100;
+        if (isIosFamily(this.w.navigator) && this.w.Audio && this.w.Blob && this.w.URL?.createObjectURL) {
+            this.iosAudio = new IosGenerationAudio(this.w);
+        }
     }
     start() {
         super.start();
@@ -34,10 +39,13 @@ export class GenerationSound extends GenerationCompletionWatcher {
         if (this.audioBindings.length) return;
         const gesture = event => {
             if (event.isTrusted === false) return;
-            void this.prepareAudio();
+            if (this.iosAudio) this.iosAudio.prime();
+            else void this.prepareAudio();
         };
         const foreground = () => {
-            if (!this.w.document?.hidden && this.context) void this.prepareAudio();
+            if (this.w.document?.hidden) return;
+            if (this.iosAudio) this.iosAudio.expire();
+            else if (this.context) void this.prepareAudio();
         };
         for (const [target, type, handler] of [
             [this.w.document, 'click', gesture], [this.w.document, 'keydown', gesture],
@@ -64,6 +72,10 @@ export class GenerationSound extends GenerationCompletionWatcher {
     }
     async playCompletion(isValid = () => true) {
         if (!this.started || !this.soundEnabled || !isValid()) return false;
+        if (this.iosAudio) {
+            const epoch = this.completionEpoch;
+            return this.playIos(() => epoch === this.completionEpoch && isValid());
+        }
         if (this.context?.state === 'running') return this.play();
         const epoch = this.completionEpoch, started = Date.now();
         const ready = await this.prepareAudio();
@@ -79,7 +91,20 @@ export class GenerationSound extends GenerationCompletionWatcher {
         void this.playCompletion(() => this.getCurrentChatId() === session.chatId);
     }
     async preview() {
+        if (this.iosAudio) return this.started && this.soundEnabled && this.playIos();
         return await this.prepareAudio() ? this.play() : false;
+    }
+    playIos(isValid) {
+        if (this.volume === 0) return true;
+        return this.iosAudio.play(`${this.preset}:${this.volume}`, TONES[this.preset], this.peakVolume(), isValid);
+    }
+    peakVolume() {
+        // Bell sustains two overlapping notes; reserve headroom for their sum.
+        return (this.preset === 'bell' ? 0.48 : 0.85) * this.volume / 100;
+    }
+    reset() {
+        super.reset();
+        this.iosAudio?.cancelCompletion();
     }
     play() {
         const context = this.context;
@@ -89,8 +114,7 @@ export class GenerationSound extends GenerationCompletionWatcher {
         if (this.voices.size) this.silence();
         if (this.volume === 0) return true;
         try {
-            // Bell sustains two overlapping notes; reserve headroom for their sum.
-            const peak = (this.preset === 'bell' ? 0.48 : 0.85) * this.volume / 100;
+            const peak = this.peakVolume();
             for (const [frequency, delay, duration] of TONES[this.preset]) {
                 const oscillator = context.createOscillator(), gain = context.createGain();
                 const start = context.currentTime + delay;
@@ -117,6 +141,7 @@ export class GenerationSound extends GenerationCompletionWatcher {
         this.voices.clear();
     }
     releaseAudio() {
+        this.iosAudio?.stop();
         this.silence();
         const context = this.context; this.context = null;
         if (context && context.state !== 'closed') void context.close().catch(() => {});

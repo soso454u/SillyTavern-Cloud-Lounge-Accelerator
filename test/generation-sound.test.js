@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { GenerationSound } from '../modules/generation-sound.js';
 import { normalizeSettings, DEFAULT_SETTINGS } from '../settings.js';
 
-function fixture(t) {
+function fixture(t, windowOptions = {}) {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const handlers = new Map(), frames = new Map(); let frameId=0, mutations, plays=0, generating=false, chatId='a', processor=null;
     const visibility = new Map();
     const root={isConnected:true}, eventTypes=Object.fromEntries(['GENERATION_STARTED','GENERATION_ENDED','GENERATION_STOPPED','MESSAGE_RECEIVED','CHAT_CHANGED','GROUP_WRAPPER_FINISHED'].map(name=>[name,name]));
     const eventSource={on(key,fn){const list=handlers.get(key)??[];list.push(fn);handlers.set(key,list);},removeListener(key,fn){handlers.set(key,(handlers.get(key)??[]).filter(item=>item!==fn));}};
-    const w={document:{hidden:false,querySelector:()=>root,addEventListener:(key, fn)=>visibility.set(key,fn),removeEventListener:key=>visibility.delete(key)},setTimeout:(...args)=>setTimeout(...args),clearTimeout:(id)=>clearTimeout(id),
+    const w={...windowOptions,document:{hidden:false,querySelector:()=>root,addEventListener:(key, fn)=>visibility.set(key,fn),removeEventListener:key=>visibility.delete(key)},setTimeout:(...args)=>setTimeout(...args),clearTimeout:(id)=>clearTimeout(id),
         requestAnimationFrame(callback){const id=++frameId;frames.set(id,callback);return id;},cancelAnimationFrame(id){frames.delete(id);},
         MutationObserver:class{constructor(callback){mutations=callback;}observe(){}disconnect(){mutations=null;}}};
     const sound=new GenerationSound({eventSource,eventTypes,chat:[{mes:'new reply'}],getCurrentChatId:()=>chatId,isGenerating:()=>generating,getStreamingProcessor:()=>processor,windowRef:w});
@@ -201,4 +201,84 @@ test('slow resume never plays an obsolete completion after chat change, new gene
             release();assert.equal(await pending,false);assert.equal(f.plays,before);
         }finally{Date.now=now;}
     }
+});
+
+function iPhone(t) {
+    const sources = new Map(), attempts = [];
+    let nextUrl = 0, gesture = false, block = false;
+    const f = fixture(t, {
+        navigator: { userAgent: 'iPhone' },
+        Blob,
+        URL: {
+            createObjectURL(blob) { const url = String(++nextUrl); sources.set(url, blob); return url; },
+            revokeObjectURL(url) { sources.delete(url); },
+        },
+        AudioContext: class { constructor() { assert.fail('iPhone cue must use the media element'); } },
+        Audio: class {
+            currentTime = 0;
+            async play() {
+                attempts.push({ audio: this, blob: sources.get(this.src) });
+                this.unlocked ||= gesture;
+                if (!this.unlocked) throw Object.assign(new Error('gesture required'), { name: 'NotAllowedError' });
+                if (block) await new Promise(() => {});
+            }
+            pause() { this.paused = true; }
+            removeAttribute() { this.src = ''; }
+            load() {}
+        },
+    });
+    // Use the real iOS branch rather than the shared fixture's Web Audio stub.
+    f.sound.context = null;
+    f.sound.start();
+    return {
+        ...f, attempts, sources,
+        tap(action = () => f.visibility.get('click')({ isTrusted: true })) {
+            gesture = true;
+            try { return action(); }
+            finally { gesture = false; }
+        },
+        block() { block = true; },
+    };
+}
+
+test('iPhone unlocks one silent media element and reuses it for completion in the configured volume', async t => {
+    const f = iPhone(t);
+    f.tap();
+    await Promise.resolve();
+    const [{ audio, blob: silence }] = f.attempts;
+    assert.equal(new Uint8Array(await silence.arrayBuffer()).slice(44).some(Boolean), false);
+    f.w.document.hidden = true;
+    f.emit('GENERATION_STARTED', 'normal', {}, false);
+    f.emit('MESSAGE_RECEIVED', 0, 'normal');
+    f.emit('GENERATION_ENDED');
+    assert.equal(f.attempts.length, 2);
+    assert.equal(f.attempts[1].audio, audio);
+    const peak = async blob => {
+        const view = new DataView(await blob.arrayBuffer());
+        let max = 0;
+        for (let i = 44; i < view.byteLength; i += 2) max = Math.max(max, Math.abs(view.getInt16(i, true)));
+        return max;
+    };
+    const full = await peak(f.attempts[1].blob);
+    f.sound.configure({ generationSound: true, generationSoundVolume: 25 });
+    assert.equal(await f.sound.playCompletion(), true);
+    assert.ok(Math.abs(await peak(f.attempts[2].blob) / full - 0.25) < 0.01);
+    assert.equal(f.attempts[2].audio, audio);
+    assert.equal(f.sources.size, 1);
+    f.sound.stop();
+    assert.equal(audio.paused, true);
+    assert.equal(f.sources.size, 0);
+});
+
+test('iPhone releases a blocked preview and cancels a still-pending completion when the chat changes', async t => {
+    const f = iPhone(t);
+    f.block();
+    const preview = f.tap(() => f.sound.preview());
+    t.mock.timers.tick(2000);
+    assert.equal(await preview, false);
+    assert.equal(f.attempts[0].audio.paused, true);
+    const completion = f.sound.playCompletion();
+    f.emit('CHAT_CHANGED');
+    assert.equal(await completion, false);
+    assert.equal(f.attempts.length, 2);
 });
