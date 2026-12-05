@@ -1,3 +1,8 @@
+#top-settings-holder > .drawer > .drawer-content.cla-instant-drawer {
+    transition: none !important;
+    animation: none !important;
+}
+
 .cla-panel .cla-body {
     display: grid;
     gap: 0.8rem;

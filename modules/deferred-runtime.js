@@ -102,7 +102,7 @@ export function createDeferredRuntime({
     return {
         miniFeatures,
         cacheController: new CacheController({ onStatus }),
-        interactionOptimizer: new InteractionOptimizer({ isGenerating, eventSource, eventTypes, onStatus }),
+        interactionOptimizer: new InteractionOptimizer({ isGenerating, eventSource, eventTypes, toggleDrawer: scriptApi?.doNavbarIconClick, onStatus }),
         performanceConfig: new PerformanceConfigController({ getRequestHeaders }),
         regexRefresh,
         streamingRender,

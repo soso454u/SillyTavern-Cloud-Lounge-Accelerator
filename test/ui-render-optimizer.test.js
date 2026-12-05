@@ -10,7 +10,8 @@ test('streaming device profiles still distinguish iPad, Android and desktop', ()
     assert.equal(detectRenderProfile({ userAgent: 'Macintosh', maxTouchPoints: 0 }), 'desktop');
 });
 
-test('native drawer and popup effects and chat code visibility are left to their owners', async () => {
+test('instant transitions are scoped to marked top drawers, with native popup effects and chat code visibility', async () => {
     const styles = await readFile(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(styles, /#top-settings-holder > \.drawer > \.drawer-content\.cla-instant-drawer\s*\{\s*transition: none !important;\s*animation: none !important;\s*}/);
     assert.doesNotMatch(styles, /cla-fast-ui|cla-ui-opening|cla-ui-closing|cla-code-collapsed|--popup-animation-speed/);
 });

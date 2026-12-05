@@ -4,13 +4,15 @@ import { InteractionRecoveryGuard } from './interaction-recovery-guard.js';
 import { InputRevealGuard, restoreNativeInputLayout } from './native-input.js';
 import { MobileInteractionGuard } from './mobile-interaction-guard.js';
 import { PresetDragGuard } from './preset-drag-guard.js';
+import { TopDrawerSpeed } from './top-drawer-speed.js';
 
 export class InteractionOptimizer {
-    constructor({ isGenerating, eventSource, eventTypes, onStatus = null } = {}) {
+    constructor({ isGenerating, eventSource, eventTypes, toggleDrawer, onStatus = null } = {}) {
         this.onStatus = onStatus;
         this.diagnostics = new InteractionDiagnostics({ eventSource, eventTypes });
         this.promptToggle = new PromptToggleAdapter({ isGenerating, eventSource, eventTypes });
         this.presetDragGuard = new PresetDragGuard();
+        this.topDrawers = new TopDrawerSpeed({ toggleDrawer });
         this.mobileGuard = new MobileInteractionGuard({
             onRecovered: diagnostic => this.reportRecovery(diagnostic),
         });
@@ -31,6 +33,7 @@ export class InteractionOptimizer {
         const generation = ++this.generation;
         this.diagnostics.start();
         const presetDragGuardActive = this.presetDragGuard.start();
+        const topDrawersActive = this.topDrawers.start();
         restoreNativeInputLayout();
         const [promptToggleActive, recoveryGuardActive, mobileGuardActive, inputRevealActive] = await Promise.all([
             this.promptToggle.start(),
@@ -39,7 +42,7 @@ export class InteractionOptimizer {
             this.inputReveal.start(),
         ]);
         if (!this.started || generation !== this.generation) return;
-        this.features = { promptToggleActive, presetDragGuardActive, recoveryGuardActive, mobileGuardActive, inputRevealActive };
+        this.features = { topDrawersActive, promptToggleActive, presetDragGuardActive, recoveryGuardActive, mobileGuardActive, inputRevealActive };
         this.emitStatus();
     }
 
@@ -55,6 +58,7 @@ export class InteractionOptimizer {
     emitStatus() {
         if (!this.started) return;
         const {
+            topDrawersActive,
             promptToggleActive,
             presetDragGuardActive,
             recoveryGuardActive,
@@ -62,6 +66,7 @@ export class InteractionOptimizer {
             inputRevealActive,
         } = this.features || {};
         const status = [
+            topDrawersActive ? '顶栏即时开合' : null,
             promptToggleActive ? '预设即时切换' : null,
             presetDragGuardActive ? '预设防误拖' : null,
             recoveryGuardActive ? '全平台自愈' : null,
@@ -79,6 +84,7 @@ export class InteractionOptimizer {
         this.diagnostics.stop();
         this.promptToggle.stop();
         this.presetDragGuard.stop();
+        this.topDrawers.stop();
         this.recoveryGuard.stop();
         this.mobileGuard.stop();
         this.inputReveal.stop();

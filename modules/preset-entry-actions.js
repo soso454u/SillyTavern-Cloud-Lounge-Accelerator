@@ -447,7 +447,10 @@ export class PresetEntryActions {
         this.selection.start();
         this.document.addEventListener('click', this.onClick, true);
         this.document.addEventListener('keydown', this.onKey, true);
-        const restored = !dirty && this.groups.restoreView();
+        // A refresh deferred during generation still leaves the current preset
+        // view on screen. Rebind it while the native rebuild waits.
+        const reuseView = !dirty || (this.panelAdapter.isGenerating() && this.groups.key === this.groups.context()?.key);
+        const restored = reuseView && this.groups.restoreView();
         if (restored && !this.needsDecoration) {
             this.selection.attach(this.manager.listElement);
             if (this.decoratedBusy !== this.busy) {
@@ -458,7 +461,7 @@ export class PresetEntryActions {
                 this.decoratedBusy = this.busy;
             }
         }
-        else if (!dirty) this.decorate();
+        else if (reuseView) this.decorate();
     }
 
     discardDraft() {

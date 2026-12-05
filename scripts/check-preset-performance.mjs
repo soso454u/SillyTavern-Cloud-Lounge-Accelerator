@@ -234,7 +234,33 @@ try{
     await page.evaluate(()=>{const s=$(manager.listElement).sortable('instance');if(!s.dragging)throw Error('native drag did not start');if(!s.items.some(i=>i.width>0&&i.height>0&&Number.isFinite(i.top)))throw Error('native drag positions missing');actions.groups.groupedDrag.cancel()});
     await page.mouse.up();assert.equal(await page.evaluate(()=>JSON.stringify(actions.context().order)===dragOrder),true,'cancelled native drag changed order');
  }
- await stage('generating-open',async()=>{await page.evaluate(()=>{document.body.dataset.generating='true';document.getElementById('drawer').classList.replace('openDrawer','closedDrawer');manager.render(false)});await page.waitForTimeout(15);await page.evaluate(()=>document.getElementById('drawer').classList.replace('closedDrawer','openDrawer'));await page.waitForTimeout(15);await page.evaluate(()=>document.body.dataset.generating='false')});
+ await stage('generating-open', async () => {
+    await page.evaluate(() => {
+        document.body.dataset.generating = 'true';
+        document.getElementById('drawer').classList.replace('openDrawer', 'closedDrawer');
+        manager.render(false);
+    });
+    await page.waitForFunction(() => !actions.active && actions.panelAdapter.dirty);
+    await page.evaluate(() => {
+        document.getElementById('drawer').classList.replace('closedDrawer', 'openDrawer');
+    });
+    await page.waitForFunction(() => actions.active);
+    await page.evaluate(() => {
+        const list = manager.listElement;
+        const button = list.querySelector('.cla-preset-folder .cla-preset-fold-toggle');
+        const previous = button.getAttribute('aria-expanded');
+        const order = JSON.stringify(actions.context().order);
+        const savesBefore = window.saves;
+        button.click();
+        if (button.getAttribute('aria-expanded') === previous) throw Error('folder did not toggle during generation');
+        button.click();
+        if (button.getAttribute('aria-expanded') !== previous) throw Error('folder did not toggle back during generation');
+        if (manager.listElement !== list || !actions.panelAdapter.dirty) throw Error('native rebuild ran during generation');
+        if (JSON.stringify(actions.context().order) !== order || window.saves !== savesBefore) throw Error('fold changed preset contents');
+        document.body.dataset.generating = 'false';
+    });
+    await page.waitForFunction(() => !actions.panelAdapter.dirty);
+ });
  await stage('token-preview',()=>page.evaluate(async()=>{tokens.track('p10');await tokens.refresh()}));
  await stage('stop',()=>page.evaluate(()=>{tokens.stop();actions.stop();guard.stop();toggle.stop()}));
  const restored=await page.evaluate(()=>Object.fromEntries(Object.entries(originals).map(([k,v])=>[k,manager[k]===v])));
