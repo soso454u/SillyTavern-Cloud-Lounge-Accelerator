@@ -1768,3 +1768,25 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 @container (max-width: 18em) {
     .cla-mini-grid > * { grid-column: 1 / -1; }
 }
+
+/* Optional emergency control; does not change any native hit targets. */
+.cla-ios-touch-recovery {
+    position: fixed;
+    right: max(5px, env(safe-area-inset-right));
+    top: 38%;
+    z-index: 1100;
+    min-height: 40px;
+    max-width: 92px;
+    padding: 6px 9px;
+    border: 1px solid var(--SmartThemeBorderColor, #888);
+    border-radius: 10px;
+    color: #fff;
+    background: #343434;
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.4;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
