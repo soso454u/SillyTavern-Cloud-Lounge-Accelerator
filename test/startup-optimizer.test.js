@@ -225,3 +225,35 @@ test('recent-chat cache keeps at most four bounded response snapshots', async ()
     assert.equal((await (await fetchRecent('large', large)).text()).length, large.length);
     assert.equal(optimizer.recentSnapshots.size, 4);
 });
+
+test('invalidating reusable reads immediately releases their expiry timers', async t => {
+    const originalWindow = globalThis.window, originalLocation = globalThis.location;
+    globalThis.location = { href: 'https://example.test/' };
+    globalThis.window = { fetch: async () => new Response('ok') };
+    t.after(() => { globalThis.window = originalWindow; globalThis.location = originalLocation; });
+    const optimizer = new StartupOptimizer({});
+    t.after(() => optimizer.stop());
+    optimizer.start({ observeStartup: false });
+    for (let i = 0; i < 12; i++) {
+        await Promise.all(Array.from({ length: 8 }, (_, n) => window.fetch('/scripts/extensions/example/' + n + '.html')));
+        assert.equal(optimizer.entries.size, 8);
+        assert.equal(optimizer.timers.size, 8);
+        await window.fetch('/api/characters/import', { method: 'POST' });
+        assert.equal(optimizer.entries.size, 0);
+        assert.equal(optimizer.timers.size, 0);
+    }
+    optimizer.stop();
+});
+
+test('failed reusable reads release their expiry timer but can be retried', async () => {
+    const optimizer = new StartupOptimizer({});
+    const request = descriptor();
+    let calls = 0;
+    const native = async () => { calls++; if (calls === 1) throw new Error('offline'); return new Response('not found', { status: 404 }); };
+    await assert.rejects(optimizer.fetchReusable(native, '/test', {}, '', request));
+    assert.equal(optimizer.timers.size, 0);
+    const response = await optimizer.fetchReusable(native, '/test', {}, '', request);
+    assert.equal(response.status, 404);
+    assert.equal(optimizer.timers.size, 0);
+    assert.equal(optimizer.entries.size, 0);
+});

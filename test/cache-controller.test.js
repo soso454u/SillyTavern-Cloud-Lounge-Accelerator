@@ -251,3 +251,31 @@ test('repair performs one immediate warmup without scheduling an idle one', asyn
     assert.deepEqual(await controller.repair(), { warmed: 1 });
     assert.deepEqual(messages, ['VERSION_SIGNATURE', 'WARM', 'STATS']);
 });
+
+test('warmup sends only unique allowlisted static URLs, even after hundreds of private resources', t => {
+    const oldLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    const oldPerformance = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { href: 'https://example.test/' } });
+    const entries = [
+        ...Array.from({ length: 800 }, (_, i) => ({ name: 'https://example.test/thumbnail?file=' + i })),
+        { name: 'https://example.test/api/settings/get' },
+        { name: 'https://example.test/characters/a.png' },
+        { name: 'https://example.test/scripts/extensions/third-party/example/index.js' },
+        { name: 'https://example.test/css/user.css' },
+        { name: 'https://other.test/script.js' },
+        { name: 'https://example.test/scripts/extensions/regex/dropdown.html' },
+        { name: 'https://example.test/script.js' },
+        ...Array.from({ length: 800 }, (_, i) => ({ name: 'https://example.test/css/' + i + '.css' })),
+    ];
+    Object.defineProperty(globalThis, 'performance', { configurable: true, value: { getEntriesByType: () => entries } });
+    t.after(() => {
+        for (const [name, descriptor] of [['location', oldLocation], ['performance', oldPerformance]]) {
+            if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name];
+        }
+    });
+    const urls = new CacheController().collectWarmUrls();
+    assert.equal(urls.length, 700);
+    assert.equal(new Set(urls).size, 700);
+    assert.ok(urls.includes('https://example.test/script.js'));
+    assert.ok(!urls.some(url => /thumbnail|\/api\/|\/characters\/|third-party|user\.css|other\.test/.test(url)));
+});

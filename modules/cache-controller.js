@@ -2,6 +2,7 @@ import { isCloudMoonWorker } from './worker-ownership.js';
 import { CLIENT_VERSION, connectionAllowsWarmup } from '../client-core.js';
 import { isIosFamily } from '../utils/device-profile.js';
 import { cancelIdle, requestIdle } from '../utils/feature-detection.js';
+import { isSafeStaticPath, MAX_STATIC_CACHE_ENTRIES } from '../utils/static-cache-policy.js';
 
 const PLUGIN_ID = 'cloud-lounge-accelerator';
 const API_BASE = `/api/plugins/${PLUGIN_ID}`;
@@ -192,14 +193,18 @@ export class CacheController {
     }
 
     collectWarmUrls() {
-        const urls = new Set(CORE_URLS);
-        for (const entry of performance.getEntriesByType?.('resource') || []) {
+        const urls = new Set();
+        const origin = new URL(location.href).origin;
+        const add = value => {
             try {
-                const url = new URL(entry.name, location.href);
-                if (url.origin === location.origin) urls.add(url.href);
-            } catch {
-                // Ignore malformed performance entries.
-            }
+                const url = new URL(value, location.href);
+                if (url.origin === origin && isSafeStaticPath(url.pathname)) urls.add(url.href);
+            } catch { /* Ignore malformed performance entries. */ }
+        };
+        for (const url of CORE_URLS) add(url);
+        for (const entry of performance.getEntriesByType?.('resource') || []) {
+            if (urls.size >= MAX_STATIC_CACHE_ENTRIES) break;
+            add(entry.name);
         }
         return [...urls];
     }
@@ -264,6 +269,8 @@ export class CacheController {
         const generation = this.generation;
         this.idleHandle = requestIdle(async () => {
             this.idleHandle = null;
+            // The page or connection can change while the idle job waits.
+            if (generation !== this.generation || document.hidden || !connectionAllowsWarmup(navigator.connection)) return;
             try {
                 await this.message('WARM', { urls: this.collectWarmUrls() }, 30000);
                 if (generation === this.generation) localStorage.setItem(WARM_KEY, signature);

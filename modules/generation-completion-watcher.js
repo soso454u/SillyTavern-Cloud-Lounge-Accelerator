@@ -5,6 +5,7 @@ export class GenerationCompletionWatcher {
         getStreamingProcessor = () => null, windowRef = globalThis }) {
         Object.assign(this, { eventSource, eventTypes, chat, getCurrentChatId, isGenerating, getStreamingProcessor, w: windowRef });
         this.bindings = [];
+        this.counts = { starts: 0, completed: 0, incomplete: 0 };
     }
     start() {
         if (this.started) return;
@@ -19,6 +20,7 @@ export class GenerationCompletionWatcher {
             this.reset();
             if (dryRun || SILENT_TYPES.has(type)) return;
             this.session = { chatId: this.getCurrentChatId(), ended: false, signal: options?.signal };
+            this.counts.starts++;
         });
         bind('MESSAGE_RECEIVED', (id, type) => {
             const session = this.session;
@@ -53,7 +55,10 @@ export class GenerationCompletionWatcher {
     ready() {
         const session = this.session;
         if (!session?.message || !session.ended || !this.valid(session)) return;
-        this.reset();
+        // Closing the event session is not cancellation of its own audio.
+        // Keep the epoch until a new generation, stop or chat change.
+        this.clearSession();
+        this.counts.completed++;
         this.complete(session);
     }
     playIncomplete() {
@@ -61,10 +66,14 @@ export class GenerationCompletionWatcher {
         const session = this.session;
         if (!session?.ended || session.incompleteSound || this.getCurrentChatId() !== session.chatId) return;
         session.incompleteSound = true;
+        this.counts.incomplete++;
         this.incomplete(session);
     }
     reset() {
         this.completionEpoch = (this.completionEpoch || 0) + 1;
+        this.clearSession();
+    }
+    clearSession() {
         this.session = null;
         this.w.clearTimeout(this.deadline); this.deadline = null;
         this.w.clearTimeout(this.soundTimer); this.soundTimer = null;
@@ -72,7 +81,7 @@ export class GenerationCompletionWatcher {
     getLifecycleDiagnostics() {
         return { started: Boolean(this.started), eventHandlers: this.bindings.length,
             settling: false, observer: false, quietTimer: false,
-            deadline: this.deadline != null, framePending: false };
+            deadline: this.deadline != null, framePending: false, completionEvents: { ...this.counts } };
     }
     complete() {}
     incomplete() {}

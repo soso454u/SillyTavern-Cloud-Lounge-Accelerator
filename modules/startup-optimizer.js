@@ -135,7 +135,7 @@ export class StartupOptimizer {
         if (!this.started && observeStartup && !this.diagnostics.completed) {
             this.diagnostics.start();
             this.bind(this.eventTypes?.APP_READY, () => {
-                this.entries.clear();
+                this.clearReusableRequests();
                 this.clearHandlers();
             });
         }
@@ -206,7 +206,7 @@ export class StartupOptimizer {
             if (policy === 'invalidate') {
                 return nativeFetch(input, init, initiator).then(response => {
                     if (response.ok && this.fetchWrapper === fetchWrapper && this.startupFeatures) {
-                        this.entries.clear();
+                        this.clearReusableRequests();
                         this.recentGeneration += 1;
                         this.recentSnapshots.clear();
                         this.recentRefreshController?.abort();
@@ -236,11 +236,10 @@ export class StartupOptimizer {
         this.entries.set(key, { promise, expiresAt: now + FETCH_TTL_MS });
         const forget = () => {
             if (this.entries.get(key)?.promise === promise) this.entries.delete(key);
-        };
-        const timer = setTimeout(() => {
-            forget();
+            clearTimeout(timer);
             this.timers.delete(timer);
-        }, FETCH_TTL_MS + 100);
+        };
+        const timer = setTimeout(forget, FETCH_TTL_MS + 100);
         this.timers.add(timer);
         try {
             const response = await promise;
@@ -288,12 +287,16 @@ export class StartupOptimizer {
         this.handlers = [];
     }
 
-    clearRequests() {
-        this.recentRefreshController?.abort();
-        this.recentRefreshController = null;
+    clearReusableRequests() {
         for (const timer of this.timers) clearTimeout(timer);
         this.timers.clear();
         this.entries.clear();
+    }
+
+    clearRequests() {
+        this.recentRefreshController?.abort();
+        this.recentRefreshController = null;
+        this.clearReusableRequests();
         this.recentGeneration += 1;
         this.recentSnapshots.clear();
         this.recentPending.clear();

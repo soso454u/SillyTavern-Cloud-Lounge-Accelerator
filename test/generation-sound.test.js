@@ -165,7 +165,7 @@ test('ordinary foreground gestures unlock silently and suspended/interrupted com
         f.sound.context.state=state;
         const before=audio.notes;
         f.emit('GENERATION_STARTED','normal',{},false);f.emit('MESSAGE_RECEIVED',0,'normal');f.emit('GENERATION_ENDED');
-        await Promise.resolve();await Promise.resolve();
+        await settle();
         assert.equal(audio.notes,before+2,state);
     }
     assert.equal(f.w.document.hidden,false);assert.equal(audio.created,2);assert.equal(audio.resumes,4);
@@ -205,7 +205,8 @@ test('slow resume never plays an obsolete completion after chat change, new gene
 
 function iPhone(t) {
     const sources = new Map(), attempts = [];
-    let nextUrl = 0, gesture = false, block = false;
+    let nextUrl = 0, gesture = false, mode = 'playing';
+    const mounted = new Set();
     const f = fixture(t, {
         navigator: { userAgent: 'iPhone' },
         Blob,
@@ -216,28 +217,44 @@ function iPhone(t) {
         AudioContext: class { constructor() { assert.fail('iPhone cue must use the media element'); } },
         Audio: class {
             currentTime = 0;
+            paused = true;
+            listeners = new Map();
+            attrs = new Set();
+            setAttribute(key) { this.attrs.add(key); }
+            addEventListener(key, handler) { this.listeners.set(key, handler); }
+            removeEventListener(key, handler) { if (this.listeners.get(key) === handler) this.listeners.delete(key); }
+            emit(key) { this.listeners.get(key)?.(); }
+            get currentSrc() { return this.src; }
             async play() {
                 attempts.push({ audio: this, blob: sources.get(this.src) });
                 this.unlocked ||= gesture;
-                if (!this.unlocked) throw Object.assign(new Error('gesture required'), { name: 'NotAllowedError' });
-                if (block) await new Promise(() => {});
+                if (!this.unlocked || mode === 'denied') throw Object.assign(new Error('gesture required'), { name: 'NotAllowedError' });
+                if (mode === 'block') await new Promise(() => {});
+                else if (mode === 'playing') {
+                    this.paused = false;
+                    this.emit('playing');
+                }
             }
+            begin() { this.paused = false; this.emit('playing'); }
             pause() { this.paused = true; }
             removeAttribute() { this.src = ''; }
             load() {}
+            remove() { mounted.delete(this); }
         },
     });
+    f.w.document.body = { appendChild: audio => mounted.add(audio) };
     // Use the real iOS branch rather than the shared fixture's Web Audio stub.
     f.sound.context = null;
     f.sound.start();
     return {
-        ...f, attempts, sources,
+        ...f, attempts, sources, mounted,
         tap(action = () => f.visibility.get('click')({ isTrusted: true })) {
             gesture = true;
             try { return action(); }
             finally { gesture = false; }
         },
-        block() { block = true; },
+        block() { mode = 'block'; },
+        set mode(value) { mode = value; },
     };
 }
 
@@ -246,6 +263,10 @@ test('iPhone unlocks one silent media element and reuses it for completion in th
     f.tap();
     await Promise.resolve();
     const [{ audio, blob: silence }] = f.attempts;
+    assert.equal(f.mounted.has(audio), true);
+    assert.equal(audio.playsInline, true);
+    assert.equal(audio.preload, 'auto');
+    assert.ok(audio.attrs.has('playsinline') && audio.attrs.has('webkit-playsinline'));
     assert.equal(new Uint8Array(await silence.arrayBuffer()).slice(44).some(Boolean), false);
     f.w.document.hidden = true;
     f.emit('GENERATION_STARTED', 'normal', {}, false);
@@ -268,6 +289,8 @@ test('iPhone unlocks one silent media element and reuses it for completion in th
     f.sound.stop();
     assert.equal(audio.paused, true);
     assert.equal(f.sources.size, 0);
+    assert.equal(f.mounted.size, 0);
+    assert.equal(audio.listeners.size, 0);
 });
 
 test('iPhone releases a blocked preview and cancels a still-pending completion when the chat changes', async t => {
@@ -281,4 +304,107 @@ test('iPhone releases a blocked preview and cancels a still-pending completion w
     f.emit('CHAT_CHANGED');
     assert.equal(await completion, false);
     assert.equal(f.attempts.length, 2);
+});
+
+
+const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+
+test('late real completion keeps a pending incomplete cue and does not play twice', async t => {
+    const f = iPhone(t);
+    f.tap();
+    await settle();
+    f.mode = 'resolve-only';
+    f.emit('GENERATION_STARTED', 'normal', {}, false);
+    f.emit('GENERATION_ENDED');
+    t.mock.timers.tick(350);
+    const audio = f.attempts.at(-1).audio;
+    assert.equal(f.attempts.length, 2);
+    await settle();
+    assert.equal(f.sound.iosAudio.lastResult, 'pending', 'play promise is not playback proof');
+    f.emit('MESSAGE_RECEIVED', 0, 'normal');
+    assert.equal(f.sound.iosAudio.getStatus().pending, true, 'the final message must not cancel its own pending cue');
+    audio.begin();
+    await settle();
+    assert.equal(f.attempts.length, 2);
+    assert.equal(f.sound.getLifecycleDiagnostics().audio.lastCue, 'started');
+    assert.equal(audio.listeners.size, 0);
+});
+
+test('a failed incomplete attempt can retry on a late real completion, not on an unrelated gesture', async t => {
+    const f = iPhone(t);
+    f.tap();
+    await settle();
+    f.mode = 'denied';
+    f.emit('GENERATION_STARTED', 'normal', {}, false);
+    f.emit('GENERATION_ENDED');
+    t.mock.timers.tick(350);
+    await settle();
+    assert.equal(f.sound.getLifecycleDiagnostics().audio.lastCue, 'blocked');
+    assert.equal(f.sound.iosAudio.unlocked, false);
+    // The next actual user gesture re-arms silently; it must not replay the old cue.
+    f.mode = 'playing';
+    f.tap();
+    await settle();
+    assert.equal(f.attempts.length, 3);
+    assert.equal(f.sound.iosAudio.lastResult, 'primed');
+    f.emit('MESSAGE_RECEIVED', 0, 'normal');
+    await settle();
+    assert.equal(f.attempts.length, 4);
+    assert.equal(f.sound.getLifecycleDiagnostics().audio.lastCue, 'started');
+    f.emit('MESSAGE_RECEIVED', 0, 'normal');
+    await settle();
+    assert.equal(f.attempts.length, 4);
+});
+
+test('a resolved play promise with no start times out and leaves no playback listeners', async t => {
+    const f = iPhone(t);
+    f.tap();
+    await settle();
+    f.mode = 'resolve-only';
+    const pending = f.sound.playCompletion();
+    await settle();
+    t.mock.timers.tick(2000);
+    assert.equal(await pending, false);
+    assert.equal(f.sound.iosAudio.lastResult, 'timeout');
+    assert.equal(f.sound.iosAudio.unlocked, false);
+    assert.equal(f.attempts.at(-1).audio.listeners.size, 0);
+});
+
+test('chat change or disable invalidates a pending fallback even if final message arrived', async t => {
+    const f = iPhone(t);
+    f.tap();
+    await settle();
+    for (const cancel of ['CHAT_CHANGED', 'disable']) {
+        f.sound.configure(normalizeSettings({generationSound: true}));
+        f.mode = 'block';
+        f.emit('GENERATION_STARTED', 'normal', {}, false);
+        f.emit('GENERATION_ENDED');
+        t.mock.timers.tick(350);
+        f.emit('MESSAGE_RECEIVED', 0, 'normal');
+        const count = f.attempts.length;
+        if (cancel === 'disable') f.sound.configure(normalizeSettings({generationSound: false}));
+        else f.emit(cancel);
+        await settle();
+        assert.equal(f.attempts.length, count);
+        assert.equal(f.sound.getLifecycleDiagnostics().audio.lastCue, 'cancelled');
+    }
+});
+
+
+test('a stalled Web Audio resume times out, clears its cue, and never plays on a late gesture', async t => {
+    const f = fixture(t);
+    f.sound.start();
+    let release;
+    f.sound.context = { state: 'suspended', resume() { return new Promise(resolve => { release = () => { this.state = 'running'; resolve(); }; }); }, async close() { this.state = 'closed'; } };
+    f.emit('GENERATION_STARTED', 'normal', {}, false);
+    f.emit('MESSAGE_RECEIVED', 0, 'normal');
+    f.emit('GENERATION_ENDED');
+    assert.equal(f.sound.getLifecycleDiagnostics().audio.lastCue, 'pending');
+    t.mock.timers.tick(2000);
+    await settle();
+    assert.equal(f.sound.getLifecycleDiagnostics().audio.lastCue, 'unavailable');
+    assert.equal(f.sound.cancelResume, null);
+    release();
+    await settle();
+    assert.equal(f.plays, 0);
 });

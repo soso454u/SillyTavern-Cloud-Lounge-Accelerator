@@ -13,6 +13,7 @@ export class GenerationSound extends GenerationCompletionWatcher {
     constructor(options) {
         super(options);
         this.soundEnabled = true; this.audioBindings = [];
+        this.lastCue = 'none'; this.audioEpoch = 0;
         this.voices = new Set(); this.preset = 'soft'; this.volume = 100;
         if (isIosFamily(this.w.navigator) && this.w.Audio && this.w.Blob && this.w.URL?.createObjectURL) {
             this.iosAudio = new IosGenerationAudio(this.w);
@@ -44,12 +45,12 @@ export class GenerationSound extends GenerationCompletionWatcher {
         };
         const foreground = () => {
             if (this.w.document?.hidden) return;
-            if (this.iosAudio) this.iosAudio.expire();
+            if (this.iosAudio) this.iosAudio.foreground();
             else if (this.context) void this.prepareAudio();
         };
         for (const [target, type, handler] of [
             [this.w.document, 'click', gesture], [this.w.document, 'keydown', gesture],
-            [this.w.document, 'visibilitychange', foreground], [this.w, 'focus', foreground],
+            [this.w.document, 'visibilitychange', foreground], [this.w, 'focus', foreground], [this.w, 'pageshow', foreground],
         ]) {
             if (!target?.addEventListener) continue;
             target.addEventListener(type, handler, { capture: true, passive: true });
@@ -78,17 +79,60 @@ export class GenerationSound extends GenerationCompletionWatcher {
         }
         if (this.context?.state === 'running') return this.play();
         const epoch = this.completionEpoch, started = Date.now();
-        const ready = await this.prepareAudio();
+        this.cancelResume?.();
+        const ready = await new Promise(resolve => {
+            const finish = ready => {
+                if (this.cancelResume !== cancel) return;
+                this.cancelResume = null;
+                this.w.clearTimeout(timer);
+                resolve(ready);
+            };
+            const cancel = () => finish(false);
+            this.cancelResume = cancel;
+            const timer = this.w.setTimeout(cancel, 2000);
+            void this.prepareAudio().then(finish);
+        });
         // A blocked resume must not beep much later on an unrelated click.
         if (!ready || epoch !== this.completionEpoch || Date.now() - started > 2000 || !isValid()) return false;
         return this.play();
     }
+    cue(valid) {
+        const epoch = this.completionEpoch, audioEpoch = this.audioEpoch;
+        const current = () => this.started && this.soundEnabled && epoch === this.completionEpoch
+            && audioEpoch === this.audioEpoch && valid();
+        if (!current()) return Promise.resolve(false);
+        const muted = this.volume === 0;
+        this.lastCue = muted ? 'muted' : 'pending';
+        if (muted) return Promise.resolve(true);
+        const result = this.playCompletion(current);
+        return result.then(played => {
+            if (current()) this.lastCue = played ? (!this.iosAudio && this.volume === 0 ? 'muted' : 'started')
+                : (this.iosAudio?.lastResult || 'unavailable');
+            return played;
+        });
+    }
     complete(session) {
-        if (!session.incompleteSound) void this.playCompletion(() => this.getCurrentChatId() === session.chatId
-            && this.chat[session.id] === session.message && !session.signal?.aborted);
+        const epoch = this.completionEpoch, audioEpoch = this.audioEpoch;
+        const valid = () => this.getCurrentChatId() === session.chatId
+            && this.chat[session.id] === session.message && !session.signal?.aborted;
+        if (!session.incompleteCue) { void this.cue(valid); return; }
+        // An incomplete cue and a later native reply belong to one generation.
+        // Never cancel audio that may already be starting; retry only if it
+        // failed before playback started, and only while the same cue is fresh.
+        const arrived = Date.now();
+        void session.incompleteCue.then(played => {
+            if (!played && epoch === this.completionEpoch && audioEpoch === this.audioEpoch
+                && Date.now() - arrived < 2000 && valid()) void this.cue(valid);
+        });
     }
     incomplete(session) {
-        void this.playCompletion(() => this.getCurrentChatId() === session.chatId);
+        session.incompleteCue = this.cue(() => this.getCurrentChatId() === session.chatId);
+    }
+    getLifecycleDiagnostics() {
+        return { ...super.getLifecycleDiagnostics(), audio: {
+            enabled: this.soundEnabled, path: this.iosAudio ? 'native-media' : 'web-audio',
+            lastCue: this.lastCue, state: this.iosAudio ? this.iosAudio.getStatus() : (this.context?.state || 'uninitialized'),
+        } };
     }
     async preview() {
         if (this.iosAudio) return this.started && this.soundEnabled && this.playIos();
@@ -104,7 +148,9 @@ export class GenerationSound extends GenerationCompletionWatcher {
     }
     reset() {
         super.reset();
+        this.cancelResume?.();
         this.iosAudio?.cancelCompletion();
+        if (this.lastCue === 'pending') this.lastCue = 'cancelled';
     }
     play() {
         const context = this.context;
@@ -141,6 +187,9 @@ export class GenerationSound extends GenerationCompletionWatcher {
         this.voices.clear();
     }
     releaseAudio() {
+        this.audioEpoch++;
+        this.cancelResume?.();
+        if (this.lastCue === 'pending') this.lastCue = 'cancelled';
         this.iosAudio?.stop();
         this.silence();
         const context = this.context; this.context = null;

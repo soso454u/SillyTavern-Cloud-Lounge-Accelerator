@@ -1,43 +1,10 @@
 import { handleNotificationClick } from '../modules/notification-click.js';
+import { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, MAX_STATIC_CACHE_ENTRIES, isSafeStaticPath } from '../utils/static-cache-policy.js';
+export { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, isSafeStaticPath };
 
-export const ACCELERATOR_VERSION = '2.4.11';
+export const ACCELERATOR_VERSION = '2.4.12';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
-
-export const STATIC_EXACT_PATHS = Object.freeze([
-    '/script.js',
-    '/style.css',
-    '/lib.js',
-    '/favicon.ico',
-    '/manifest.json',
-]);
-
-export const STATIC_PATH_PREFIXES = Object.freeze([
-    '/css/',
-    '/img/',
-    '/lib/',
-    '/locales/',
-    '/scripts/',
-    '/sounds/',
-    '/webfonts/',
-]);
-
-export const PRIVATE_PATH_PREFIXES = Object.freeze([
-    '/api/',
-    '/backgrounds/',
-    '/characters/',
-    '/thumbnail',
-    '/user/',
-]);
-
-export function isSafeStaticPath(pathname) {
-    if (typeof pathname !== 'string' || !pathname.startsWith('/')) return false;
-    if (pathname === '/css/user.css') return false;
-    if (pathname.startsWith('/scripts/extensions/third-party/')) return false;
-    if (PRIVATE_PATH_PREFIXES.some(prefix => pathname.startsWith(prefix))) return false;
-    return STATIC_EXACT_PATHS.includes(pathname)
-        || STATIC_PATH_PREFIXES.some(prefix => pathname.startsWith(prefix));
-}
 
 export function isCacheableResponseMetadata({ status, type = 'basic', headers = {}, redirected = false } = {}) {
     const normalized = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
@@ -58,7 +25,7 @@ const LEGACY_CACHE_PREFIX = ${JSON.stringify(LEGACY_CACHE_PREFIX)};
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 const METADATA_CACHE = CACHE_PREFIX + 'metadata';
 const VERSION_SIGNATURE_KEY = '/.cloud-lounge-version-signature';
-const MAX_ENTRIES = 700;
+const MAX_ENTRIES = ${MAX_STATIC_CACHE_ENTRIES};
 const MAX_RESOURCE_BYTES = 16 * 1024 * 1024;
 const STATIC_EXACT_PATHS = ${JSON.stringify(STATIC_EXACT_PATHS)};
 const STATIC_PATH_PREFIXES = ${JSON.stringify(STATIC_PATH_PREFIXES)};
