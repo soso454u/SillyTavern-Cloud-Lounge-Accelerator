@@ -104,6 +104,10 @@ export class InteractionOptimizer {
         return this.diagnostics.getSummary();
     }
 
+    getPreviousDiagnosticReport() {
+        return this.diagnostics.getPreviousReport();
+    }
+
     getDiagnosticReport() {
         return this.diagnostics.getReport();
     }

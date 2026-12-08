@@ -164,6 +164,7 @@ export function createDeferredRuntime({
                 },
                 startup: this.startupOptimizer.getDiagnosticReport(),
                 interaction: this.interactionOptimizer.getDiagnosticReport(),
+                previousPageInteraction: this.interactionOptimizer.getPreviousDiagnosticReport(),
                 streaming: this.streamingRender.getReport(),
                 scrolling: this.chatScrollActivity.getReport(),
                 performanceCapture: this.performanceDiagnostics.stop(),

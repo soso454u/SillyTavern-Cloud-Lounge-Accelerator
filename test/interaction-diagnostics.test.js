@@ -252,3 +252,97 @@ test('an interrupted pointer keeps only a weak reference to the clicked message'
     assert.notEqual(diagnostics.activePointer.targetElement, target);
     diagnostics.stop();
 });
+
+
+test('a delayed click on a different target never inherits the earlier pointer gesture', () => {
+    const storage = memoryStorage();
+    const timers = new Map();
+    let id = 0, clock = 0;
+    const diagnostics = new InteractionDiagnostics({
+        storage, documentRef: {}, windowRef: {}, now: () => 1000 + clock, monotonicNow: () => clock,
+        setTimer(fn) { const key = ++id; timers.set(key, fn); return key; },
+        clearTimer(key) { timers.delete(key); },
+    });
+    diagnostics.started = true;
+    const a = { localName: 'b', closest: () => null, isConnected: true };
+    const b = { localName: 'div', id: 'api_button_openai', closest: selector => selector.includes('.menu_button') ? b : null, isConnected: true };
+    for (const type of ['pointerdown', 'pointerup']) {
+        for (const phase of ['capture', 'bubble']) diagnostics.onPointerEvent({type, target:a, pointerId:42}, phase);
+    }
+    clock = 1924;
+    diagnostics.onPointerEvent({type:'click', target:b, pointerType:'touch', pointerId:43, isTrusted:true, detail:1}, 'capture');
+    for (const callback of [...timers.values()]) callback();
+    const report = diagnostics.getReport();
+    assert.equal(report.pointer.target, 'div#api_button_openai');
+    assert.equal(report.pointer.clickOnly, true);
+    assert.deepEqual(report.pointer.phases, {clickCapture:true});
+    diagnostics.stop();
+});
+
+test('standalone trusted clicks track their own bubble and synthetic activation stays unclassified', () => {
+    const timers = new Map(); let id = 0;
+    const diagnostics = new InteractionDiagnostics({
+        storage: memoryStorage(), documentRef: {}, windowRef: {}, monotonicNow: () => 100,
+        setTimer(fn) { const key = ++id; timers.set(key, fn); return key; }, clearTimer(key) { timers.delete(key); },
+    });
+    diagnostics.started = true;
+    const target = { localName:'button', closest: selector => selector.includes('button') ? target : null, isConnected: true };
+    const click = {type:'click', target, pointerType:'touch', isTrusted:true, detail:1};
+    diagnostics.onPointerEvent({...click,isTrusted:false}, 'capture');
+    assert.equal(diagnostics.activePointer, null);
+    diagnostics.onPointerEvent(click, 'capture');
+    diagnostics.onPointerEvent(click, 'bubble');
+    assert.deepEqual(diagnostics.activePointer.phases, {clickCapture:true,clickBubble:true});
+    for (const callback of [...timers.values()]) callback();
+    assert.equal(diagnostics.getReport(), null);
+    diagnostics.stop();
+});
+
+test('retains the previous page report when a refresh produces another anomaly', () => {
+    const storage = memoryStorage();
+    const first = new InteractionDiagnostics({storage, now: () => 1000});
+    first.persistAnomaly('click-missing', null);
+    const previous = first.getReport();
+    const next = new InteractionDiagnostics({storage, now: () => 100000});
+    assert.equal(next.getPreviousReport(), null, 'no need to duplicate the same report');
+    next.persistAnomaly('propagation-stopped', null);
+    assert.equal(next.getReport().kind, 'propagation-stopped');
+    assert.deepEqual(next.getPreviousReport(), previous);
+});
+
+test('failed clicks include helper popup and focus metadata even if the target was removed', () => {
+    const focus = {localName:'iframe',id:'TH-message--1'};
+    const popup = {localName:'div',classList:['TH-popup'],getAttribute:key => key === 'aria-hidden' ? 'true' : null, contains:el=>el===focus};
+    const diagnostics = new InteractionDiagnostics({
+        storage: memoryStorage(), documentRef: {activeElement:focus, querySelectorAll: selector => selector === '.TH-popup' ? [popup] : [], elementsFromPoint:()=>[popup]},
+        windowRef:{getComputedStyle:()=>({opacity:'0',pointerEvents:'auto',display:'block'})},
+    });
+    const state = {targetElement:null,point:[1,1],target:'button#send_but',issues:[],elementState:[]};
+    diagnostics.persistAnomaly('click-missing',state);
+    assert.equal(diagnostics.getReport().pointer.focus,'iframe#TH-message--1');
+    assert.deepEqual(diagnostics.getReport().pointer.hitStack,['div.TH-popup']);
+    const [details] = diagnostics.getReport().pointer.popups;
+    assert.equal(details.element,'div.TH-popup');
+    assert.equal(details.ariaHidden,true);
+    assert.equal(details.containsFocus,true);
+    assert.equal(details.opacity,'0');
+});
+
+test('a native drawer with a completed click but unchanged state records evidence, not a missing click', () => {
+    const timers = new Map(); let id = 0;
+    const diagnostics = new InteractionDiagnostics({
+        storage: memoryStorage(), documentRef:{}, windowRef:{}, monotonicNow:()=>100,
+        setTimer(fn){const key=++id;timers.set(key,fn);return key;}, clearTimer(key){timers.delete(key);},
+    });
+    diagnostics.started = true;
+    const panel={localName:'div',id:'WorldInfo',classList:{contains:key=>key==='closedDrawer'},isConnected:true};
+    const drawer={parentElement:{id:'top-settings-holder'},querySelector:()=>panel};
+    const toggle={localName:'div',parentElement:drawer,closest:selector=>selector.includes('.drawer-toggle')?toggle:null,isConnected:true};
+    const click={type:'click',target:toggle,pointerType:'touch',isTrusted:true,detail:1};
+    diagnostics.onPointerEvent(click,'capture');diagnostics.onPointerEvent(click,'bubble');
+    for(const fn of [...timers.values()])fn();
+    assert.equal(diagnostics.getReport().kind,'drawer-unchanged');
+    assert.deepEqual(diagnostics.getReport().pointer.drawer,{panel:'div#WorldInfo',before:'closed',after:'closed'});
+    assert.equal(diagnostics.activePointer.drawer.ref,null);
+    diagnostics.stop();
+});

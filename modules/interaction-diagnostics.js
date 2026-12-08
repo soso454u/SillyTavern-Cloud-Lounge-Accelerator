@@ -39,6 +39,8 @@ const CONTROL_SELECTOR = [
     'select',
     '[role="button"]',
     '.menu_button',
+    '.drawer-toggle',
+    '.inline-drawer-toggle',
     '.interactable',
 ].join(',');
 const BLOCKER_SELECTOR = [
@@ -58,6 +60,7 @@ const ANOMALY_PRIORITY = Object.freeze({
     'main-thread-busy': 4,
     'control-disabled': 3,
     'control-not-hittable': 2,
+    'drawer-unchanged': 2,
     unconfirmed: 1,
 });
 
@@ -145,7 +148,8 @@ function inspectElementChain(element, windowRef) {
 
 function inspectPopups(documentRef, windowRef) {
     const dialogs = documentRef?.querySelectorAll?.('dialog[open]') || [];
-    return [...dialogs].slice(-4).map(dialog => {
+    const helperPopups = documentRef?.querySelectorAll?.('.TH-popup') || [];
+    return [...[...dialogs].slice(-4), ...[...helperPopups].slice(-4)].map(dialog => {
         let style = null;
         try {
             style = windowRef?.getComputedStyle?.(dialog) || null;
@@ -155,6 +159,9 @@ function inspectPopups(documentRef, windowRef) {
         return {
             element: describeSafeElement(dialog),
             closing: Boolean(dialog.hasAttribute?.('closing')),
+            ariaHidden: dialog.getAttribute?.('aria-hidden') === 'true',
+            guarded: dialog.getAttribute?.('data-cloudmoon-choice-hidden') === 'true',
+            containsFocus: Boolean(documentRef?.activeElement && dialog.contains?.(documentRef.activeElement)),
             loader: Boolean(dialog.querySelector?.('#loader')),
             display: String(style?.display || ''),
             visibility: String(style?.visibility || ''),
@@ -163,6 +170,25 @@ function inspectPopups(documentRef, windowRef) {
             zIndex: String(style?.zIndex || ''),
         };
     });
+}
+
+// Native top drawers have an explicit open/closed class. Capture only that
+// state, without layout reads or watching the rest of the page.
+function nativeDrawerState(target) {
+    const toggle = target?.closest?.('.drawer-toggle');
+    const drawer = toggle?.parentElement;
+    if (drawer?.parentElement?.id !== 'top-settings-holder') return null;
+    const panel = drawer.querySelector?.(':scope > .drawer-content');
+    if (!panel || panel.classList?.contains('pinnedOpen')) return null;
+    const before = readDrawerState(panel);
+    if (!before || typeof WeakRef !== 'function') return null;
+    return { ref: new WeakRef(panel), panel: describeSafeElement(panel), before };
+}
+
+function readDrawerState(panel) {
+    if (panel?.classList?.contains('openDrawer')) return 'open';
+    if (panel?.classList?.contains('closedDrawer')) return 'closed';
+    return null;
 }
 
 function isLikelyControl(target) {
@@ -351,6 +377,9 @@ export class InteractionDiagnostics {
         this.window = windowRef;
         this.navigator = navigatorRef;
         this.storage = storage;
+        // Keep the last page's bounded evidence even if opening the settings
+        // after a reload produces another diagnostic. No extra storage writes.
+        this.previousPageReport = storageRead(storage);
         this.eventSource = eventSource;
         this.eventTypes = eventTypes;
         this.now = now;
@@ -358,6 +387,7 @@ export class InteractionDiagnostics {
         this.setTimer = setTimer;
         this.clearTimer = clearTimer;
         this.events = [];
+        this.clickStates = new WeakMap();
         this.listeners = [];
         this.chatListeners = [];
         this.chatAction = null;
@@ -449,6 +479,7 @@ export class InteractionDiagnostics {
             elementState: [],
             popups: [],
             phases: {},
+            drawer: nativeDrawerState(event.target),
             // A pointer can disappear without an up/cancel event.
             targetElement: event.target && typeof WeakRef === 'function' ? new WeakRef(event.target) : null,
         };
@@ -456,20 +487,36 @@ export class InteractionDiagnostics {
 
     inspectPointerState(state) {
         const target = state?.targetElement?.deref();
-        if (!target || state.inspected || target.isConnected === false) return;
+        if (!state || state.inspected) return;
         state.inspected = true;
-        const inspected = inspectElementChain(target, this.window);
-        state.issues = inspected.issues;
-        state.elementState = inspected.chain;
+        if (target && target.isConnected !== false) {
+            const inspected = inspectElementChain(target, this.window);
+            state.issues = inspected.issues;
+            state.elementState = inspected.chain;
+        }
+        state.focus = this.document?.activeElement ? describeSafeElement(this.document.activeElement) : null;
         state.hitStack = safeHitStack(this.document, state.point?.[0], state.point?.[1]);
         state.popups = inspectPopups(this.document, this.window);
     }
 
-    matchingState(event) {
+    matchingState(event, phase) {
         if (!this.activePointer) return null;
         const age = this.monotonicNow() - this.activePointer.startedAt;
         if (age > ERROR_WINDOW_MS) return null;
-        if (event.type === 'click') return this.activePointer;
+        if (event.type === 'click') {
+            if (phase === 'bubble' && this.clickStates.get(event) === this.activePointer) return this.activePointer;
+            if (phase === 'capture' && this.activePointer.phases.clickCapture) return null;
+            const target = this.activePointer.targetElement?.deref();
+            const clickTarget = event.target;
+            // A later click can belong to a different control.
+            // A time window alone cannot establish that it is the same tap.
+            if (!target || !clickTarget) return null;
+            const control = target.closest?.(CONTROL_SELECTOR);
+            if (target !== clickTarget && (!control || clickTarget.closest?.(CONTROL_SELECTOR) !== control)) return null;
+            if (Number.isFinite(event.pointerId) && event.pointerId > 0 && this.activePointer.pointerId > 0
+                && event.pointerId !== this.activePointer.pointerId) return null;
+            return this.activePointer;
+        }
         const pointerId = finite(event.pointerId);
         return pointerId === this.activePointer.pointerId ? this.activePointer : null;
     }
@@ -502,12 +549,23 @@ export class InteractionDiagnostics {
         if (!this.started) return;
         if (event.type !== 'pointercancel' && Number.isFinite(event.button) && event.button > 0) return;
         if (event.type === 'click' && phase === 'capture') this.recordChatClick(event.target);
+        // Programmatic clicks can drive chat actions, but are not user taps.
+        if (event.type === 'click' && event.isTrusted === false) return;
         if (event.type === 'pointerdown' && phase === 'capture') {
             if (this.activePointer) this.activePointer.targetElement = null;
             this.activePointer = this.createPointerState(event);
         }
-        const state = this.matchingState(event);
+        let state = this.matchingState(event, phase);
+        if (!state && event.type === 'click' && phase === 'capture' && event.isTrusted === true
+            && (event.detail > 0 || event.pointerType === 'touch' || event.pointerType === 'mouse')) {
+            // Capture a standalone click without borrowing another gesture's
+            // pointer phases. Ignore synthetic and keyboard-only activations.
+            if (this.activePointer) this.activePointer.targetElement = null;
+            state = this.activePointer = this.createPointerState(event);
+            state.clickOnly = true;
+        }
         if (!state) return;
+        if (event.type === 'click' && phase === 'capture') this.clickStates.set(event, state);
         const phaseName = event.type === 'pointerdown' ? 'down'
             : event.type === 'pointerup' ? 'up'
                 : event.type === 'pointercancel' ? 'cancel' : 'click';
@@ -567,12 +625,22 @@ export class InteractionDiagnostics {
             } catch {
                 // Pointer capture support differs across WebKit versions.
             }
+            const drawer = state.drawer;
+            const panel = drawer?.ref?.deref();
+            if (drawer) {
+                drawer.ref = null;
+                drawer.after = panel?.isConnected !== false ? readDrawerState(panel) : null;
+            }
             const kind = classifyInteractionAnomaly(state);
             // Keep only plain metadata for later error correlation. Holding a
             // detached message element can retain an entire previous chat DOM.
             state.targetElement = null;
             if (kind) {
                 this.persistAnomaly(kind, state);
+                return;
+            }
+            if (state.phases.clickBubble && drawer?.after && drawer.before === drawer.after) {
+                this.persistAnomaly('drawer-unchanged', state);
                 return;
             }
             const sinceClipboard = this.monotonicNow() - this.lastClipboardActivityAt;
@@ -625,6 +693,7 @@ export class InteractionDiagnostics {
             environment: Number(this.navigator?.maxTouchPoints || 0) > 0 ? 'touch' : 'desktop',
             pointer: state ? {
                 pointerType: state.pointerType,
+                clickOnly: Boolean(state.clickOnly),
                 target: state.target,
                 path: state.path,
                 hitStack: state.hitStack,
@@ -637,6 +706,8 @@ export class InteractionDiagnostics {
                 pointerCaptureStuck: Boolean(state.pointerCaptureStuck),
                 elementState: state.elementState,
                 popups: state.popups,
+                focus: state.focus,
+                ...(state.drawer ? { drawer: { panel: state.drawer.panel, before: state.drawer.before, after: state.drawer.after } } : {}),
             } : null,
             ...extra,
             events: this.events.slice(-PERSISTED_EVENT_LIMIT),
@@ -652,6 +723,12 @@ export class InteractionDiagnostics {
         return storageRead(this.storage);
     }
 
+    getPreviousReport() {
+        const current = this.getReport();
+        return this.previousPageReport && this.previousPageReport.recordedAt !== current?.recordedAt
+            ? this.previousPageReport : null;
+    }
+
     getSummary() {
         const report = this.getReport();
         if (!report) return '等待异常证据';
@@ -661,6 +738,7 @@ export class InteractionDiagnostics {
             'click-missing': '未生成 click',
             'control-disabled': '控件被禁用',
             'control-not-hittable': '控件不可命中',
+            'drawer-unchanged': '顶栏状态未变化（待确认）',
             'pointer-capture-residual': '指针捕获残留',
             'business-exception': '业务处理异常',
             'main-thread-busy': '主线程繁忙',
@@ -685,5 +763,6 @@ export class InteractionDiagnostics {
         this.delayTimers.clear();
         this.activePointer = null;
         this.lastUserState = null;
+        this.clickStates = new WeakMap();
     }
 }
