@@ -28,7 +28,7 @@ test('keeps every published version source in sync', async () => {
         import('../manifest.json', { with: { type: 'json' } }),
         import('../package.json', { with: { type: 'json' } }),
     ]);
-    assert.equal(CLIENT_VERSION, '2.4.15');
+    assert.equal(CLIENT_VERSION, '2.4.16');
     assert.equal(manifest.version, CLIENT_VERSION);
     assert.equal(packageJson.version, CLIENT_VERSION);
     assert.equal(ACCELERATOR_VERSION, CLIENT_VERSION);
@@ -39,6 +39,7 @@ test('migrates legacy expert settings into three user-facing switches', () => {
         enabled: false,
         takeoverEnabled: true,
         interactionOptimization: false,
+        iosTouchRecovery: true, // Removed option from 2.4.14–2.4.15 must not be restored.
         adaptivePreviousChatTruncation: 100,
         autoLoadBatch: 20,
     });
@@ -47,7 +48,6 @@ test('migrates legacy expert settings into three user-facing switches', () => {
         chatOptimization: true,
         interactionOptimization: false,
         tavernHelperChoiceGuard: false,
-        iosTouchRecovery: false,
         autoConnect: true,
         exportOptimization: false,
         generationSound: false,

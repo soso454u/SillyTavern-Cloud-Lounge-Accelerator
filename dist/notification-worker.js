@@ -1,2 +1,2 @@
-/* CloudMoon · 云月 · 加速 2.4.15 | AGPL-3.0-only | Source: ../index.js */
+/* CloudMoon · 云月 · 加速 2.4.16 | AGPL-3.0-only | Source: ../index.js */
 function o(i){i.notification?.data?.cloudmoon===!0&&(i.notification.close(),i.waitUntil((async()=>{let t;try{t=new URL(i.notification.data.url)}catch{return}if(t.origin!==self.location.origin)return;let n=(await self.clients.matchAll({type:"window",includeUncontrolled:!0})).find(e=>{let a=new URL(e.url);return a.origin===t.origin&&a.pathname===t.pathname});if(n){await n.focus();return}await self.clients.openWindow(t.href)})()))}self.addEventListener("install",i=>i.waitUntil(self.skipWaiting()));self.addEventListener("notificationclick",o);

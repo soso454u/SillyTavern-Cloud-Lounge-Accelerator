@@ -45,7 +45,6 @@ export function createDeferredRuntime({
         preset: miniFeatures.modules.presetEntryActions?.getLifecycleDiagnostics() ?? null,
         miniFeatures: miniFeatures.getLifecycleDiagnostics(),
         generationFeedback: miniFeatures.modules.generationSound?.getLifecycleDiagnostics() ?? null,
-        iosTouchRecovery: miniFeatures.modules.iosTouchRecovery?.getLifecycleDiagnostics() ?? null,
     });
     const performanceDiagnostics = new PerformanceDiagnostics(globalThis.window, {
         eventSource, eventTypes, scheduler,
@@ -54,10 +53,6 @@ export function createDeferredRuntime({
     const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
     const generationNotification = new GenerationNotification();
     const miniFeatures = new MiniFeatures({ regexUiAdapter, regions: new MiniFeatureRegions(), factories: {
-        iosTouchRecovery: async () => {
-            const { IosTouchRecovery } = await import('./ios-touch-recovery.js');
-            return new IosTouchRecovery();
-        },
         tavernHelperChoiceGuard: async () => {
             const { TavernHelperChoiceGuard } = await import('./tavern-helper-choice-guard.js');
             return new TavernHelperChoiceGuard();
@@ -120,7 +115,6 @@ export function createDeferredRuntime({
                 closeTransfer: () => transferMenu.close(),
                 openExport: () => miniFeatures.modules.exportOptimization?.open(),
                 previewGenerationSound: () => miniFeatures.modules.generationSound?.preview(),
-                getTouchRecoveryStatus: () => miniFeatures.modules.iosTouchRecovery?.getLifecycleDiagnostics() ?? null,
                 getNotificationStatus: () => generationNotification.status(),
                 requestNotificationPermission: () => generationNotification.requestPermission(),
                 testGenerationNotification: () => generationNotification.show({ test: true }),

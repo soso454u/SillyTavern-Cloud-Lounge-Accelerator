@@ -19,7 +19,7 @@ test('default startup enables tools even when all three performance switches are
  assert.ok(Object.values(f.modules).every(module=>module.started));assert.equal(f.regexUiAdapter.started,true);
 });
 test('optional export and completion sound stay unconstructed until opted in and stop independently', async () => {
-    for (const key of ['exportOptimization', 'generationSound', 'tavernHelperChoiceGuard', 'iosTouchRecovery']) {
+    for (const key of ['exportOptimization', 'generationSound', 'tavernHelperChoiceGuard']) {
         const f = fixture(); let factories = 0, starts = 0, stops = 0;
         f.features.factories[key] = async () => {
             factories++;
