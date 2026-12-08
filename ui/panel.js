@@ -386,7 +386,7 @@ export class SettingsPanel {
         }
         const page = this.pages.get(key);
         if (page.firstChild) {
-            if (key === 'mini-features') this.startNotificationStatus();
+            if (key === 'mini-features') { this.startNotificationStatus(); this.updateTouchRecoveryStatus(); }
             return;
         }
         if (key === 'main') this.mountMainPage(page);
@@ -438,7 +438,7 @@ export class SettingsPanel {
         const grid = document.createElement('div'); grid.className = 'cla-mini-grid';
         miniPage.append(grid);
         for (const [key, title, description] of [
-            ['iosTouchRecovery', 'iOS 触控应急恢复', '默认关闭；点击失效但还能滑动时，轻点页面右侧恢复按钮，尝试释放焦点与选区，不刷新、不重放点击'],
+            ['iosTouchRecovery', 'iOS 触控应急恢复', '默认关闭；开启即显示页面右侧独立按钮。点击失效时轻点，尝试释放焦点与选区，不刷新、不重放点击'],
             ['tavernHelperChoiceGuard', '酒馆助手正则美化交互修复', '默认关闭；释放持续完全透明的助手弹窗点击层，关闭后立即恢复'],
             ['regexCollections', '正则分类与多选', '直接在合集里勾选、按住名称划选和拖动归组'],
             ['presetEntryActions', '预设条目分类与操作', '多层文件夹、长按多选与原始顺序，以及行内新建与复制'],
@@ -470,7 +470,12 @@ export class SettingsPanel {
 
     createMiniControls(key) {
         const controls = document.createElement('div'); controls.className = 'cla-feature-controls';
-        if (key === 'generationSound' && this.resourceOptions?.previewGenerationSound) {
+        if (key === 'iosTouchRecovery' && this.resourceOptions?.getTouchRecoveryStatus) {
+            this.touchRecoveryState = document.createElement('small');
+            this.touchRecoveryState.setAttribute('role', 'status');
+            controls.append(this.touchRecoveryState);
+            this.updateTouchRecoveryStatus();
+        } else if (key === 'generationSound' && this.resourceOptions?.previewGenerationSound) {
             const select = document.createElement('select');
             select.className = 'cla-sound-select'; select.setAttribute('aria-label', '提示音类型');
             for (const [value, label] of [['soft', '柔和双音'], ['bell', '清铃'], ['short', '短提示'], ['chime', '轻快三音']]) {
@@ -534,6 +539,13 @@ export class SettingsPanel {
         return controls;
     }
 
+    updateTouchRecoveryStatus() {
+        if (!this.touchRecoveryState) return;
+        const mounted = this.resourceOptions.getTouchRecoveryStatus()?.mounted;
+        this.touchRecoveryState.textContent = this.settings.iosTouchRecovery !== true
+            ? '恢复按钮：已关闭' : mounted ? '恢复按钮：已挂载（页面右侧）' : '恢复按钮：尚未挂载';
+    }
+
     updateNotificationStatus() {
         if (!this.notificationState) return;
         const status = this.resourceOptions.getNotificationStatus();
@@ -565,7 +577,7 @@ export class SettingsPanel {
     }
 
     refresh({ opening = false } = {}) {
-        if (this.activePage === 'mini-features') this.updateNotificationStatus();
+        if (this.activePage === 'mini-features') { this.updateNotificationStatus(); this.updateTouchRecoveryStatus(); }
         if (!this.root || this.activePage !== 'main' || (!opening && this.drawerIcon?.classList.contains('down'))) return;
         if (this.refreshPromise) return this.refreshPromise;
         const root = this.root;
@@ -599,7 +611,7 @@ export class SettingsPanel {
         this.performanceDiagnostics?.stop();
         this.stopChatDisplay();
         this.root?.remove();
-        this.notificationState = this.notificationAuthorize = null;
+        this.notificationState = this.notificationAuthorize = this.touchRecoveryState = null;
         this.pages = null;
         this.refreshPromise = null;
         this.root = this.drawerIcon = this.advanced = this.performance = null;

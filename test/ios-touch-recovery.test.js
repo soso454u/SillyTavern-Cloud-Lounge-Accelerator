@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { IosTouchRecovery, releaseTouchFocus } from '../modules/ios-touch-recovery.js';
 import { normalizeSettings } from '../settings.js';
 
-function fixture(navigatorRef = { userAgent: 'iPhone', maxTouchPoints: 5 }) {
+function fixture() {
     let time = 0, blurs = 0, cleared = 0;
     const listeners = new Map(), selection = {
         isCollapsed: false, rangeCount: 1,
@@ -11,7 +11,9 @@ function fixture(navigatorRef = { userAgent: 'iPhone', maxTouchPoints: 5 }) {
     };
     const body = { append(element) { element.isConnected = true; } };
     const doc = { body, getSelection: () => selection, createElement: () => button, elementFromPoint: () => button };
+    const styles = new Map();
     const button = {
+        style: { setProperty(name, value, priority) { styles.set(name, { value, priority }); } },
         isConnected: false, contains: element => element === button,
         addEventListener(type, listener, options) { assert.equal(options.passive, true); listeners.set(type, listener); },
         removeEventListener(type, listener) { assert.equal(listeners.get(type), listener); listeners.delete(type); },
@@ -23,21 +25,24 @@ function fixture(navigatorRef = { userAgent: 'iPhone', maxTouchPoints: 5 }) {
         blur() { blurs++; doc.activeElement = body; },
     };
     doc.activeElement = input;
-    const feature = new IosTouchRecovery({ documentRef: doc, navigatorRef, now: () => time });
+    const feature = new IosTouchRecovery({ documentRef: doc, now: () => time });
     const emit = (type, overrides = {}) => listeners.get(type)?.({
         isTrusted: true, isPrimary: true, pointerId: 1, button: 0,
         clientX: 100, clientY: 100, pointerType: 'touch', detail: 1, ...overrides,
     });
-    return { doc, button, input, feature, listeners, emit, selection, time: value => { time = value; }, blurs: () => blurs, cleared: () => cleared };
+    return { doc, button, input, feature, listeners, emit, selection, styles, time: value => { time = value; }, blurs: () => blurs, cleared: () => cleared };
 }
 
-test('strict opt-in and iOS-only mounting', () => {
+test('strict opt-in and device-independent mounting with isolated styles', () => {
     assert.equal(normalizeSettings({}).iosTouchRecovery, false);
     assert.equal(normalizeSettings({ iosTouchRecovery: 'true' }).iosTouchRecovery, false);
     assert.equal(normalizeSettings({ iosTouchRecovery: true }).iosTouchRecovery, true);
-    const f = fixture({ userAgent: 'Android', maxTouchPoints: 5 });
-    assert.equal(f.feature.start(), false);
-    assert.equal(f.listeners.size, 0);
+    const f = fixture();
+    assert.equal(f.feature.start(), true);
+    assert.equal(f.button.id, 'cla-ios-touch-recovery');
+    for (const [name, value] of Object.entries({ all: 'initial', position: 'fixed', 'z-index': '2147483647', display: 'inline-flex', visibility: 'visible', opacity: '1', 'pointer-events': 'auto' })) {
+        assert.deepEqual(f.styles.get(name), { value, priority: 'important' });
+    }
     assert.equal(f.blurs(), 0);
 });
 

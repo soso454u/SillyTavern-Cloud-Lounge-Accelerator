@@ -120,6 +120,7 @@ export function createDeferredRuntime({
                 closeTransfer: () => transferMenu.close(),
                 openExport: () => miniFeatures.modules.exportOptimization?.open(),
                 previewGenerationSound: () => miniFeatures.modules.generationSound?.preview(),
+                getTouchRecoveryStatus: () => miniFeatures.modules.iosTouchRecovery?.getLifecycleDiagnostics() ?? null,
                 getNotificationStatus: () => generationNotification.status(),
                 requestNotificationPermission: () => generationNotification.requestPermission(),
                 testGenerationNotification: () => generationNotification.show({ test: true }),

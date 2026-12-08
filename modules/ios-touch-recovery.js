@@ -1,7 +1,16 @@
-import { isIosWebKitTouch } from '../utils/device-profile.js';
-
 const MAX_TAP_MS = 700;
 const MAX_MOVE = 12;
+// The opt-in emergency button must remain usable under third-party theme CSS.
+// Inline important declarations only affect this single small control, not the host UI.
+const BUTTON_STYLE = {
+    all: 'initial', position: 'fixed', top: '38%', right: 'max(8px, env(safe-area-inset-right, 0px))',
+    'z-index': '2147483647', display: 'inline-flex', 'align-items': 'center', 'justify-content': 'center',
+    'box-sizing': 'border-box', 'min-height': '44px', padding: '6px 10px', 'border-radius': '12px',
+    border: '1px solid #b6b6b6', color: '#fff', background: '#343434', 'box-shadow': '0 2px 8px #0005',
+    font: '500 13px/1.4 system-ui, sans-serif', 'white-space': 'nowrap',
+    visibility: 'visible', opacity: '1', 'pointer-events': 'auto', 'touch-action': 'manipulation',
+    'user-select': 'none', '-webkit-user-select': 'none', '-webkit-touch-callout': 'none',
+};
 const EDITABLE = 'textarea, input, [contenteditable]:not([contenteditable="false"]), iframe';
 
 function clearSelection(doc) {
@@ -44,11 +53,9 @@ export function releaseTouchFocus(doc, button, previousFocus = null) {
 export class IosTouchRecovery {
     constructor({
         documentRef = globalThis.document,
-        navigatorRef = globalThis.navigator,
-        matchMediaRef = globalThis.matchMedia,
         now = () => performance.now(),
     } = {}) {
-        Object.assign(this, { document: documentRef, navigator: navigatorRef, matchMedia: matchMediaRef, now });
+        Object.assign(this, { document: documentRef, now });
         this.attempts = 0;
         this.lastResult = null;
         this.handlers = [];
@@ -56,10 +63,13 @@ export class IosTouchRecovery {
 
     start() {
         if (this.button) return true;
-        if (!this.document?.body || !isIosWebKitTouch({ navigatorRef: this.navigator, matchMediaRef: this.matchMedia })) return false;
+        // Explicit opt-in is sufficient; mobile UA / desktop-site spoofing must not hide the button.
+        if (!this.document?.body) return false;
         const button = this.document.createElement('button');
         button.type = 'button';
+        button.id = 'cla-ios-touch-recovery';
         button.className = 'cla-ios-touch-recovery';
+        for (const [name, value] of Object.entries(BUTTON_STYLE)) button.style.setProperty(name, value, 'important');
         button.textContent = '触控恢复';
         button.title = '点击失效时手动尝试恢复；释放焦点和选区，不刷新、不发送';
         this.button = button;
