@@ -435,14 +435,7 @@ export class ChatOptimizer {
             // fire after MORE_MESSAGES_LOADED has cancelled the initial auto-scroll.
             if (this.scrollToBottom) this.scrollToBottom({ waitForFrame: false });
             else chatElement.scrollTo?.(0, chatElement.scrollHeight);
-            cleanupLayout ??= this.observeEntryLayout?.(chatElement, expectedLastId, () => {
-                if (active && this.started && this.chatElement === chatElement
-                    && this.powerUser?.auto_scroll_chat_to_bottom === true && !this.powerUser.waifuMode
-                    && getRenderedChatTail(chatElement, expectedLastId)
-                    && chatElement.scrollHeight - chatElement.clientHeight - chatElement.scrollTop > 5) {
-                    this.scrollToBottom?.({ waitForFrame: false });
-                }
-            });
+            cleanupLayout ??= this.observeEntryLayout?.(chatElement, expectedLastId, this);
         };
 
         for (const delay of [0, 80, 220, 500, 900]) schedule(snapToBottom, delay);
