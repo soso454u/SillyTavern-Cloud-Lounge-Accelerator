@@ -44,3 +44,5 @@ jobs:
           git push origin HEAD:refs/heads/fix/native-chat-autoscroll-2419
 
 # Rebuild after deferring the layout observer.
+
+# Validate smaller startup bundle.
