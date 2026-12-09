@@ -188,3 +188,35 @@ test('applies a changed chat page size to the active SillyTavern setting', () =>
     assert.equal(optimizer.setPageSize(999), 50);
     assert.equal(optimizer.powerUser.chat_truncation, 50);
 });
+
+test('a same-id chat whose original rows were replaced is treated as a new entry', () => {
+    const oldFirst = { isConnected: true };
+    const newFirst = { isConnected: true };
+    let first = oldFirst;
+    const optimizer = new ChatOptimizer({ getCurrentChatId: () => 'same' });
+    optimizer.started = true;
+    optimizer.refreshChatBindings = () => {};
+    optimizer.chatElement = { querySelector: () => first, contains: node => node === first };
+    let settles = 0;
+    optimizer.settleInitialBottom = () => settles++;
+    optimizer.handleChatChanged();
+    optimizer.handleChatChanged();
+    assert.equal(settles, 1);
+    oldFirst.isConnected = false;
+    first = newFirst;
+    optimizer.handleChatChanged();
+    assert.equal(settles, 2);
+    optimizer.handleMoreMessagesLoaded();
+    optimizer.handleChatChanged();
+    assert.equal(settles, 2);
+});
+
+test('disabled native autoscroll schedules no entry work', () => {
+    const optimizer = new ChatOptimizer({ chat: [{}], getCurrentChatId: () => 'chat-a' });
+    optimizer.started = true;
+    optimizer.chatElement = createChatElement(0);
+    optimizer.powerUser = { auto_scroll_chat_to_bottom: false };
+    optimizer.settleInitialBottom();
+    assert.equal(optimizer.bottomSettleTimers.size, 0);
+    assert.equal(optimizer.chatElement.listeners.size, 0);
+});

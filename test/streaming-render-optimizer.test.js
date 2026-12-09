@@ -519,3 +519,38 @@ test('scrolling reuses the numeric complexity budget for an already heavy messag
     assert.equal(f.optimizer.current.nextAt, 1501);
     await f.processor.finalizeIntermediaryMessage(7, 'final heavy'); assert.equal(f.optimizer.current.complexity, null);
 });
+
+test('supplements native streaming scroll only when already at bottom, and cancels on user input', async t => {
+    const f = fixture(t, { trackFrames: true });
+    const chat = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 };
+    const oldQuery = f.documentRef.querySelector;
+    f.documentRef.querySelector = selector => selector === '#chat' ? chat : oldQuery(selector);
+    const settings = { auto_scroll_chat_to_bottom: true, waifuMode: false };
+    f.optimizer.getScrollSettings = () => settings;
+    let scrolls = 0;
+    f.optimizer.scrollToBottom = () => { scrolls++; chat.scrollTop = chat.scrollHeight - chat.clientHeight; };
+    await f.token('first', 0);
+    chat.scrollHeight += 80;
+    f.frame(16);
+    assert.equal(scrolls, 1);
+    await f.token('second', 200);
+    chat.scrollHeight += 80;
+    f.input('wheel', { target: chatTarget });
+    chat.scrollTop -= 100;
+    f.frame(216);
+    assert.equal(scrolls, 1);
+    await f.token('reading history', 1200);
+    chat.scrollHeight += 80;
+    f.frame(1216);
+    assert.equal(scrolls, 1);
+    chat.scrollTop = chat.scrollHeight - chat.clientHeight;
+    await f.token('back at bottom', 1600);
+    chat.scrollHeight += 80;
+    f.frame(1616);
+    assert.equal(scrolls, 2);
+    settings.auto_scroll_chat_to_bottom = false;
+    await f.token('disabled', 2000);
+    chat.scrollHeight += 80;
+    f.frame(2016);
+    assert.equal(scrolls, 2);
+});
