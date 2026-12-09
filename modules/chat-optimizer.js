@@ -405,16 +405,13 @@ export class ChatOptimizer {
         const expectedLastId = this.chat.length - 1;
         const cancelByUser = () => this.cancelInitialBottom();
         const cancelEvents = ['touchstart', 'pointerdown', 'wheel', 'click', 'keydown'];
-        let observer = null;
-        let resizeFrame = null;
-        let observedTail = null;
+        let cleanupLayout;
         let active = true;
         for (const type of cancelEvents) chatElement.addEventListener(type, cancelByUser, { passive: true, once: true });
         this.bottomSettleCleanup = () => {
             active = false;
             for (const type of cancelEvents) chatElement.removeEventListener(type, cancelByUser);
-            observer?.disconnect();
-            if (resizeFrame !== null) globalThis.cancelAnimationFrame?.(resizeFrame);
+            cleanupLayout?.();
         };
 
         const schedule = (callback, delay) => {
@@ -438,38 +435,18 @@ export class ChatOptimizer {
             // fire after MORE_MESSAGES_LOADED has cancelled the initial auto-scroll.
             if (this.scrollToBottom) this.scrollToBottom({ waitForFrame: false });
             else chatElement.scrollTo?.(0, chatElement.scrollHeight);
-            // A limited observer covers late asynchronous formatting after
-            // native media settling. Observe only this entry's rendered rows;
-            // no persistent subtree observer and no additional polling.
-            if (observedTail !== tail && this.powerUser?.auto_scroll_chat_to_bottom === true
-                && !this.powerUser.waifuMode && typeof globalThis.ResizeObserver === 'function'
-                && typeof globalThis.requestAnimationFrame === 'function') {
-                observedTail = tail;
-                observer?.disconnect();
-                observer = new globalThis.ResizeObserver(() => {
-                    if (!active || resizeFrame !== null) return;
-                    resizeFrame = globalThis.requestAnimationFrame(() => {
-                        resizeFrame = null;
-                        if (!active || !this.started || this.chatElement !== chatElement
-                            || this.powerUser?.auto_scroll_chat_to_bottom !== true || this.powerUser.waifuMode
-                            || getRenderedChatTail(chatElement, expectedLastId) !== observedTail) return;
-                        if (chatElement.scrollHeight - chatElement.clientHeight - chatElement.scrollTop > 5) {
-                            this.scrollToBottom?.({ waitForFrame: false });
-                        }
-                    });
-                });
-                // The native page may contain several messages whose height
-                // changes independently. Limit observation to rendered rows.
-                for (let row = tail, count = 0; row && count < 50; row = row.previousElementSibling) {
-                    if (row.matches?.('.mes[mesid]')) { observer.observe(row); count++; }
+            cleanupLayout ??= this.observeEntryLayout?.(chatElement, expectedLastId, () => {
+                if (active && this.started && this.chatElement === chatElement
+                    && this.powerUser?.auto_scroll_chat_to_bottom === true && !this.powerUser.waifuMode
+                    && getRenderedChatTail(chatElement, expectedLastId)
+                    && chatElement.scrollHeight - chatElement.clientHeight - chatElement.scrollTop > 5) {
+                    this.scrollToBottom?.({ waitForFrame: false });
                 }
-                observer.observe(chatElement);
-            }
+            });
         };
 
         for (const delay of [0, 80, 220, 500, 900]) schedule(snapToBottom, delay);
-        schedule(() => this.cancelInitialBottom(), this.powerUser?.auto_scroll_chat_to_bottom === true
-            && !this.powerUser.waifuMode && typeof globalThis.ResizeObserver === 'function' ? 3000 : 1100);
+        schedule(() => this.cancelInitialBottom(), this.observeEntryLayout ? 3000 : 1100);
     }
 
     async installHighlighter(generation = this.generation) {
