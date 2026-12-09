@@ -146,3 +146,24 @@ test('blur and stop cancel pending checks and remove every listener', () => {
     assert.equal(fixture.listeners.size, 0);
     assert.equal(fixture.viewportListeners.size, 0);
 });
+
+test('installed iOS PWA leaves input reveal and viewport changes to the browser', () => {
+    for (const standalone of [true, false]) {
+        const fixture = revealFixture();
+        fixture.guard.navigator.standalone = standalone;
+        fixture.guard.matchMedia = query => ({ matches: !standalone && query === '(display-mode: standalone)' });
+        assert.equal(fixture.guard.start(), false);
+        assert.equal(fixture.listeners.size, 0);
+        assert.equal(fixture.viewportListeners.size, 0);
+        assert.equal(fixture.timers.size, 0);
+        assert.equal(fixture.reveals(), 0);
+    }
+});
+
+test('ordinary iOS browser keeps existing keyboard assistance', () => {
+    const fixture = revealFixture();
+    fixture.guard.navigator.standalone = false;
+    fixture.guard.matchMedia = () => ({ matches: false });
+    assert.equal(fixture.guard.start(), true);
+    fixture.guard.stop();
+});
