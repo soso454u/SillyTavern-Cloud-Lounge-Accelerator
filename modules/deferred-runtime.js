@@ -19,8 +19,9 @@ export { SettingsPanel } from '../ui/panel.js';
 
 // Only after APP_READY. Bound observation to the currently rendered rows
 // and disconnect with the existing entry-settle lifecycle.
-function observeEntryLayout(chatElement, expectedLastId, onResize) {
-    if (typeof globalThis.ResizeObserver !== 'function' || typeof globalThis.requestAnimationFrame !== 'function') return undefined;
+function observeEntryLayout(chatElement, expectedLastId, optimizer) {
+    if (optimizer.powerUser?.auto_scroll_chat_to_bottom !== true || optimizer.powerUser.waifuMode
+        || typeof globalThis.ResizeObserver !== 'function' || typeof globalThis.requestAnimationFrame !== 'function') return undefined;
     const tail = chatElement.querySelector?.(`.mes[mesid="${expectedLastId}"]`);
     if (!tail) return undefined;
     let frame = null;
@@ -29,7 +30,12 @@ function observeEntryLayout(chatElement, expectedLastId, onResize) {
         if (!active || frame !== null) return;
         frame = requestAnimationFrame(() => {
             frame = null;
-            if (active && tail.isConnected && chatElement.contains(tail)) onResize();
+            if (!active || !optimizer.started || optimizer.chatElement !== chatElement
+                || optimizer.powerUser?.auto_scroll_chat_to_bottom !== true || optimizer.powerUser.waifuMode
+                || optimizer.chat.length - 1 !== expectedLastId || !tail.isConnected || !chatElement.contains(tail)) return;
+            if (chatElement.scrollHeight - chatElement.clientHeight - chatElement.scrollTop > 5) {
+                optimizer.scrollToBottom?.({ waitForFrame: false });
+            }
         });
     });
     for (let row = tail, count = 0; row && count < 50; row = row.previousElementSibling) {
