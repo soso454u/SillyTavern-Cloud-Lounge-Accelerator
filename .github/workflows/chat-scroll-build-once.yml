@@ -42,3 +42,5 @@ jobs:
           git rm .github/workflows/chat-scroll-build-once.yml
           git commit -m "Build and verify 2.4.19 native chat scrolling"
           git push origin HEAD:refs/heads/fix/native-chat-autoscroll-2419
+
+# Rebuild after deferring the layout observer.
