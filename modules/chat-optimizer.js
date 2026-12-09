@@ -84,6 +84,7 @@ export class ChatOptimizer {
         this.bottomSettleTimers = new Set();
         this.bottomSettleCleanup = null;
         this.activeChatKey = null;
+        this.entryFirstMessage = null;
         this.historyAnchor = null;
         this.historyAnchorFrame = null;
         this.historyAnchorTimers = new Set();
@@ -117,6 +118,7 @@ export class ChatOptimizer {
         if (!this.started || generation !== this.generation) return;
         this.bind(this.eventTypes.CHAT_CHANGED, () => this.handleChatChanged());
         this.bind(this.eventTypes.MORE_MESSAGES_LOADED, () => this.handleMoreMessagesLoaded());
+        this.bind(this.eventTypes.GENERATION_STARTED, (_type, _options, dryRun) => { if (!dryRun) this.cancelInitialBottom(); });
         this.refreshChatBindings();
         this.installHistoryAnchorGuard();
         this.installSwipeGuard();
@@ -251,12 +253,20 @@ export class ChatOptimizer {
         this.refreshChatBindings(true);
         if (nextChatKey === null) {
             this.activeChatKey = null;
+            this.entryFirstMessage = null;
             this.scrollActivity?.reset();
             this.cancelInitialBottom();
             this.cancelHistoryAnchor();
             return;
         }
-        if (nextChatKey === this.activeChatKey) return;
+        // Distinguish an actual rebuild of the same chat from metadata-only
+        // events. Pagination records its new first message separately.
+        const first = this.chatElement?.querySelector?.('.mes[mesid]');
+        const previous = this.entryFirstMessage?.deref();
+        const rebuilt = Boolean(first && this.entryFirstMessage && first !== previous
+            && (!previous || previous.isConnected === false || !this.chatElement?.contains?.(previous)));
+        if (nextChatKey === this.activeChatKey && !rebuilt) return;
+        this.entryFirstMessage = first && typeof WeakRef === 'function' ? new WeakRef(first) : null;
 
         this.cancelHistoryAnchor();
         this.scrollActivity?.reset();
@@ -267,6 +277,8 @@ export class ChatOptimizer {
     handleMoreMessagesLoaded() {
         const chatId = this.getCurrentChatId?.();
         this.activeChatKey = chatId == null ? null : String(chatId);
+        const first = this.chatElement?.querySelector?.('.mes[mesid]');
+        this.entryFirstMessage = first && typeof WeakRef === 'function' ? new WeakRef(first) : null;
         this.cancelInitialBottom();
         this.settleHistoryAnchor();
     }
@@ -388,14 +400,21 @@ export class ChatOptimizer {
     settleInitialBottom() {
         this.cancelInitialBottom();
         const chatElement = this.chatElement;
-        if (!chatElement || !this.started || this.getCurrentChatId?.() == null) return;
+        if (!chatElement || !this.started || this.getCurrentChatId?.() == null || this.powerUser?.auto_scroll_chat_to_bottom === false) return;
 
         const expectedLastId = this.chat.length - 1;
         const cancelByUser = () => this.cancelInitialBottom();
-        const cancelEvents = ['touchstart', 'pointerdown', 'wheel', 'click'];
+        const cancelEvents = ['touchstart', 'pointerdown', 'wheel', 'click', 'keydown'];
+        let observer = null;
+        let resizeFrame = null;
+        let observedTail = null;
+        let active = true;
         for (const type of cancelEvents) chatElement.addEventListener(type, cancelByUser, { passive: true, once: true });
         this.bottomSettleCleanup = () => {
+            active = false;
             for (const type of cancelEvents) chatElement.removeEventListener(type, cancelByUser);
+            observer?.disconnect();
+            if (resizeFrame !== null) globalThis.cancelAnimationFrame?.(resizeFrame);
         };
 
         const schedule = (callback, delay) => {
@@ -407,7 +426,8 @@ export class ChatOptimizer {
         };
         let swipeTail = null;
         const snapToBottom = () => {
-            if (!this.started || this.chatElement !== chatElement) return;
+            if (!active || !this.started || this.chatElement !== chatElement) return;
+            if (this.powerUser?.auto_scroll_chat_to_bottom === false) { this.cancelInitialBottom(); return; }
             const tail = getRenderedChatTail(chatElement, expectedLastId);
             if (!tail) return;
             if (swipeTail !== tail) {
@@ -418,10 +438,38 @@ export class ChatOptimizer {
             // fire after MORE_MESSAGES_LOADED has cancelled the initial auto-scroll.
             if (this.scrollToBottom) this.scrollToBottom({ waitForFrame: false });
             else chatElement.scrollTo?.(0, chatElement.scrollHeight);
+            // A limited observer covers late asynchronous formatting after
+            // native media settling. Observe only this entry's rendered rows;
+            // no persistent subtree observer and no additional polling.
+            if (observedTail !== tail && this.powerUser?.auto_scroll_chat_to_bottom === true
+                && !this.powerUser.waifuMode && typeof globalThis.ResizeObserver === 'function'
+                && typeof globalThis.requestAnimationFrame === 'function') {
+                observedTail = tail;
+                observer?.disconnect();
+                observer = new globalThis.ResizeObserver(() => {
+                    if (!active || resizeFrame !== null) return;
+                    resizeFrame = globalThis.requestAnimationFrame(() => {
+                        resizeFrame = null;
+                        if (!active || !this.started || this.chatElement !== chatElement
+                            || this.powerUser?.auto_scroll_chat_to_bottom !== true || this.powerUser.waifuMode
+                            || getRenderedChatTail(chatElement, expectedLastId) !== observedTail) return;
+                        if (chatElement.scrollHeight - chatElement.clientHeight - chatElement.scrollTop > 5) {
+                            this.scrollToBottom?.({ waitForFrame: false });
+                        }
+                    });
+                });
+                // The native page may contain several messages whose height
+                // changes independently. Limit observation to rendered rows.
+                for (let row = tail, count = 0; row && count < 50; row = row.previousElementSibling) {
+                    if (row.matches?.('.mes[mesid]')) { observer.observe(row); count++; }
+                }
+                observer.observe(chatElement);
+            }
         };
 
         for (const delay of [0, 80, 220, 500, 900]) schedule(snapToBottom, delay);
-        schedule(() => this.cancelInitialBottom(), 1100);
+        schedule(() => this.cancelInitialBottom(), this.powerUser?.auto_scroll_chat_to_bottom === true
+            && !this.powerUser.waifuMode && typeof globalThis.ResizeObserver === 'function' ? 3000 : 1100);
     }
 
     async installHighlighter(generation = this.generation) {
@@ -650,6 +698,7 @@ export class ChatOptimizer {
         this.cancelInitialBottom();
         this.cancelHistoryAnchor();
         this.activeChatKey = null;
+        this.entryFirstMessage = null;
         const chatElement = this.chatElement;
         for (const [name, handler] of this.eventHandlers) this.eventSource.removeListener(name, handler);
         this.eventHandlers = [];
