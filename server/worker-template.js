@@ -2,7 +2,7 @@ import { handleNotificationClick } from '../modules/notification-click.js';
 import { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, MAX_STATIC_CACHE_ENTRIES, isSafeStaticPath } from '../utils/static-cache-policy.js';
 export { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, isSafeStaticPath };
 
-export const ACCELERATOR_VERSION = '2.4.17';
+export const ACCELERATOR_VERSION = '2.4.18';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
 

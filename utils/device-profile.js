@@ -38,12 +38,6 @@ export function isIosWebKitTouch({
         });
 }
 
-// Installed iOS home-screen web apps have their own native input lifecycle.
-export function isIosStandalone({ navigatorRef = globalThis.navigator, matchMediaRef = globalThis.matchMedia } = {}) {
-    return isIosWebKitTouch({ navigatorRef, matchMediaRef })
-        && (navigatorRef?.standalone === true || matchesMedia('(display-mode: standalone)', matchMediaRef));
-}
-
 export function detectRenderProfile({
     userAgent = globalThis.navigator?.userAgent || '',
     platform = globalThis.navigator?.platform || '',

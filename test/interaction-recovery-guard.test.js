@@ -567,23 +567,3 @@ test('does not focus the chat input if hit-testing finds a different surface aft
     guard.started = true;
     await guard.onPointerEnd({ type: 'pointerup', button: 0, target: textarea, clientX: 100, clientY: 320 });
 });
-
-test('installed iOS PWA never schedules forced input focus after pointerup', async () => {
-    for (const standalone of [true, false]) {
-        const textarea = createTextarea();
-        const documentRef = {
-            activeElement: null,
-            querySelector: selector => selector === '#send_textarea' ? textarea : null,
-        };
-        textarea.focus = () => assert.fail('native PWA focus must not be overridden');
-        const guard = new InteractionRecoveryGuard({
-            documentRef,
-            navigatorRef: { userAgent: 'iPhone', maxTouchPoints: 5, standalone },
-            windowRef: { ...visibleWindow, matchMedia: query => ({ matches: !standalone && query === '(display-mode: standalone)' }) },
-            scheduleMicrotask: () => assert.fail('no focus microtask in PWA'),
-        });
-        guard.started = true;
-        await guard.onPointerEnd({ type: 'pointerup', pointerType: 'touch', button: 0, target: textarea });
-        assert.equal(documentRef.activeElement, null);
-    }
-});

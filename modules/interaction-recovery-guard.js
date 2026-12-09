@@ -1,5 +1,3 @@
-import { isIosStandalone } from '../utils/device-profile.js';
-
 const LOG_PREFIX = '[CloudMoon · 云月 · 加速]';
 const CLOSING_GRACE_MS = 900;
 const ORPHAN_LOADER_GRACE_MS = 1200;
@@ -466,9 +464,6 @@ export class InteractionRecoveryGuard {
         const textarea = this.document.querySelector?.('#send_textarea');
         const direct = Boolean(textarea && (event.target === textarea || event.target?.closest?.('#send_textarea') === textarea));
         if (direct) {
-            // Standalone WebKit must own focus/selection; do not refocus in
-            // a microtask between pointerup and the browser's native click.
-            if (isIosStandalone({ navigatorRef: this.navigator, matchMediaRef: this.window?.matchMedia?.bind(this.window) })) return;
             if (!isControlActionable(textarea, { windowRef: this.window })) return;
             this.scheduleMicrotask(() => {
                 if (!this.started || this.document.activeElement === textarea) return;

@@ -1,4 +1,4 @@
-import { isIosWebKitTouch, isIosStandalone } from '../utils/device-profile.js';
+import { isIosWebKitTouch } from '../utils/device-profile.js';
 
 export { isIosWebKitTouch };
 
@@ -55,9 +55,6 @@ export class InputRevealGuard {
             navigatorRef: this.navigator,
             matchMediaRef: this.matchMedia,
         })) return false;
-        // Do not drive the PWA's keyboard viewport while WebKit is completing
-        // native selection, focus and touch-to-click processing.
-        if (isIosStandalone({ navigatorRef: this.navigator, matchMediaRef: this.matchMedia })) return false;
         this.started = true;
         this.document.addEventListener('focusin', this.onFocusIn, true);
         this.document.addEventListener('focusout', this.onFocusOut, true);
