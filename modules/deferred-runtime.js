@@ -36,7 +36,11 @@ export function createDeferredRuntime({
         chat, eventSource, eventTypes, getCurrentChatId, isGenerating, scheduler, onStatus,
     });
     const regexUiAdapter = new RegexUiAdapter({ onSaved: () => regexRefresh.noteChange(), extensionSettings });
-    const streamingRender = new StreamingRenderOptimizer({ eventSource, eventTypes, getStreamingProcessor });
+    const streamingRender = new StreamingRenderOptimizer({
+        eventSource, eventTypes, getStreamingProcessor,
+        getScrollSettings: () => chatOptimizer?.powerUser,
+        scrollToBottom: typeof scriptApi?.scrollChatToBottom === 'function' ? scriptApi.scrollChatToBottom : null,
+    });
     const getLifecycleDiagnostics = () => ({
         chat: chatGenerationCode?.getDiagnostics() || null,
         streaming: streamingRender.getLifecycleDiagnostics(),
