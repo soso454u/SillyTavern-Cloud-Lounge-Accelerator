@@ -17,6 +17,32 @@ import { ChatGenerationCode } from './chat-generation-code.js';
 export { repairAccelerator } from './repair.js';
 export { SettingsPanel } from '../ui/panel.js';
 
+// Only after APP_READY. Bound observation to the currently rendered rows
+// and disconnect with the existing entry-settle lifecycle.
+function observeEntryLayout(chatElement, expectedLastId, onResize) {
+    if (typeof globalThis.ResizeObserver !== 'function' || typeof globalThis.requestAnimationFrame !== 'function') return undefined;
+    const tail = chatElement.querySelector?.(`.mes[mesid="${expectedLastId}"]`);
+    if (!tail) return undefined;
+    let frame = null;
+    let active = true;
+    const observer = new ResizeObserver(() => {
+        if (!active || frame !== null) return;
+        frame = requestAnimationFrame(() => {
+            frame = null;
+            if (active && tail.isConnected && chatElement.contains(tail)) onResize();
+        });
+    });
+    for (let row = tail, count = 0; row && count < 50; row = row.previousElementSibling) {
+        if (row.matches?.('.mes[mesid]')) { observer.observe(row); count++; }
+    }
+    observer.observe(chatElement);
+    return () => {
+        active = false;
+        observer.disconnect();
+        if (frame !== null) cancelAnimationFrame(frame);
+    };
+}
+
 export function createDeferredRuntime({
     chat, chatOptimizer, eventSource, eventTypes, getCurrentChatId, getRequestHeaders,
     isGenerating, scheduler, onStatus,
@@ -31,6 +57,7 @@ export function createDeferredRuntime({
     if (chatOptimizer) {
         chatOptimizer.scrollActivity = chatScrollActivity;
         chatOptimizer.generationCode = chatGenerationCode;
+        chatOptimizer.observeEntryLayout = observeEntryLayout;
     }
     const regexRefresh = new RegexRefreshController({
         chat, eventSource, eventTypes, getCurrentChatId, isGenerating, scheduler, onStatus,
