@@ -14,6 +14,7 @@ export class StreamingRenderOptimizer {
     constructor({
         eventSource, eventTypes = {}, getStreamingProcessor = () => null,
         documentRef = globalThis.document, navigatorRef = globalThis.navigator,
+        getScrollSettings = () => null, scrollToBottom = null,
         matchMedia = globalThis.matchMedia, now = () => performance.now(),
         requestFrame = globalThis.requestAnimationFrame?.bind(globalThis),
         cancelFrame = globalThis.cancelAnimationFrame?.bind(globalThis),
@@ -21,6 +22,9 @@ export class StreamingRenderOptimizer {
     } = {}) {
         Object.assign(this, { eventSource, eventTypes, getStreamingProcessor, now, requestFrame, cancelFrame, yieldToMain });
         this.document = documentRef;
+        this.getScrollSettings = getScrollSettings;
+        this.scrollToBottom = scrollToBottom;
+        this.scrollInputEpoch = 0;
         this.navigator = navigatorRef;
         this.matchMedia = matchMedia;
         this.started = false;
@@ -44,7 +48,7 @@ export class StreamingRenderOptimizer {
                 await this.yieldToMain();
             }
         };
-        this.onVisibilityChange = () => this.cancelPendingFrame(this.current);
+        this.onVisibilityChange = () => { this.cancelFollow(this.current); this.cancelPendingFrame(this.current); };
         this.onBegin = () => { this.retiredProcessor = null; };
         this.onEnd = () => {
             const processor = this.current?.processor;
@@ -52,7 +56,13 @@ export class StreamingRenderOptimizer {
             this.detach();
         };
         this.onPointerInput = () => {
+            this.scrollInputEpoch++;
+            this.cancelFollow(this.current);
             if (this.current) this.interactingUntil = this.now() + 180;
+        };
+        this.onKeyInput = () => {
+            this.scrollInputEpoch++;
+            this.cancelFollow(this.current);
         };
         this.onTouchStart = event => {
             const touch = event.touches?.length === 1 && event.touches[0];
@@ -84,6 +94,8 @@ export class StreamingRenderOptimizer {
     }
 
     noteScrollInput() {
+        this.scrollInputEpoch++;
+        this.cancelFollow(this.current);
         const now = this.now();
         this.scrollingUntil = now + SCROLL_SETTLE_MS;
         this.scrollDeadline = now + MAX_INERTIA_MS;
@@ -121,7 +133,7 @@ export class StreamingRenderOptimizer {
             ['touchend', this.onTouchEnd], ['touchcancel', this.onTouchEnd],
             ['wheel', this.onWheel], ['scroll', this.onScroll],
             ['pointerdown', this.onPointerInput], ['pointerup', this.onPointerInput],
-            ['visibilitychange', this.onVisibilityChange],
+            ['visibilitychange', this.onVisibilityChange], ['keydown', this.onKeyInput],
         ];
     }
 
@@ -140,7 +152,7 @@ export class StreamingRenderOptimizer {
         const state = {
             processor, ownDescriptor, original: processor.onProgressStreaming,
             nextAt: -Infinity, messageId: null, complexity: null, previewPending: false, epoch: 0,
-            frameId: null, frameStartedAt: 0, awaitingFrame: false,
+            frameId: null, frameStartedAt: 0, awaitingFrame: false, followFrame: null,
         };
         const optimizer = this;
         state.wrapper = async function (...args) {
@@ -158,6 +170,7 @@ export class StreamingRenderOptimizer {
             // Do not retain skipped text/DOM or schedule a delayed replay that
             // could overwrite a final render, tool call, stop or new chat.
             if (isFinal) {
+                optimizer.cancelFollow(state);
                 state.epoch++;
                 state.previewPending = false;
                 state.nextAt = -Infinity;
@@ -165,10 +178,12 @@ export class StreamingRenderOptimizer {
                 optimizer.cancelPendingFrame(state);
             }
             const epoch = state.epoch;
+            const follow = preview || isFinal === true ? optimizer.captureFollow(state) : null;
             if (preview) state.previewPending = true;
             let result;
             try { result = await state.original.apply(this, args); }
             finally { if (preview && epoch === state.epoch) state.previewPending = false; }
+            if (follow && epoch === state.epoch && optimizer.current === state) optimizer.finishFollow(state, follow);
             if (preview && epoch === state.epoch && optimizer.current === state) {
                 state.messageId = messageId;
                 const finishedAt = optimizer.now();
@@ -222,8 +237,46 @@ export class StreamingRenderOptimizer {
         }
     }
 
+    captureFollow(state) {
+        const settings = this.getScrollSettings();
+        if (!this.started || this.current !== state || !this.scrollToBottom || !this.requestFrame
+            || this.document?.hidden || settings?.auto_scroll_chat_to_bottom !== true || settings.waifuMode
+            || this.touch || this.now() < this.scrollingUntil || this.now() < this.interactingUntil) return null;
+        const chat = this.document?.querySelector?.('#chat');
+        if (!chat || !Number.isFinite(chat.scrollHeight) || !Number.isFinite(chat.clientHeight)
+            || !Number.isFinite(chat.scrollTop) || chat.clientHeight <= 0
+            || Math.abs(chat.scrollHeight - chat.clientHeight - chat.scrollTop) > 5) return null;
+        return { chat, top: chat.scrollTop, epoch: this.scrollInputEpoch };
+    }
+
+    finishFollow(state, follow) {
+        this.cancelFollow(state);
+        // The native render has already requested its own frame. Only check
+        // the result once, and only when the user was at the bottom before it.
+        if (follow.epoch !== this.scrollInputEpoch) return;
+        state.followFrame = this.requestFrame(() => {
+            state.followFrame = null;
+            const settings = this.getScrollSettings();
+            if (!this.started || this.current !== state || this.document?.hidden
+                || follow.epoch !== this.scrollInputEpoch || this.touch
+                || settings?.auto_scroll_chat_to_bottom !== true || settings.waifuMode
+                || this.document?.querySelector?.('#chat') !== follow.chat
+                || follow.chat.scrollTop < follow.top - 5) return;
+            if (follow.chat.scrollHeight - follow.chat.clientHeight - follow.chat.scrollTop > 5) {
+                this.scrollToBottom({ waitForFrame: false });
+            }
+        });
+    }
+
+    cancelFollow(state) {
+        if (state?.followFrame == null) return;
+        this.cancelFrame?.(state.followFrame);
+        state.followFrame = null;
+    }
+
     detach() {
         const state = this.current;
+        this.cancelFollow(state);
         this.cancelPendingFrame(state);
         if (state && state.processor.onProgressStreaming === state.wrapper) {
             if (state.ownDescriptor) Object.defineProperty(state.processor, 'onProgressStreaming', state.ownDescriptor);
