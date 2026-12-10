@@ -2,7 +2,7 @@ import { handleNotificationClick } from '../modules/notification-click.js';
 import { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, MAX_STATIC_CACHE_ENTRIES, isSafeStaticPath } from '../utils/static-cache-policy.js';
 export { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, isSafeStaticPath };
 
-export const ACCELERATOR_VERSION = '2.4.20';
+export const ACCELERATOR_VERSION = '2.4.21';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
 
@@ -27,14 +27,19 @@ const METADATA_CACHE = CACHE_PREFIX + 'metadata';
 const VERSION_SIGNATURE_KEY = '/.cloud-lounge-version-signature';
 const MAX_ENTRIES = ${MAX_STATIC_CACHE_ENTRIES};
 const MAX_RESOURCE_BYTES = 16 * 1024 * 1024;
+const MAX_CACHE_BYTES = 200 * 1024 * 1024;
+const SIZE_HEADER = 'x-cloudmoon-cache-bytes';
+const MAX_CONCURRENT_STORES = 2;
 const STATIC_EXACT_PATHS = ${JSON.stringify(STATIC_EXACT_PATHS)};
 const STATIC_PATH_PREFIXES = ${JSON.stringify(STATIC_PATH_PREFIXES)};
 const PRIVATE_PATH_PREFIXES = ${JSON.stringify(PRIVATE_PATH_PREFIXES)};
 let runtimeHits = 0;
 let runtimeMisses = 0;
 let runtimeWrites = 0;
-let writesSinceTrim = 0;
 let runtimeCachePromise = null;
+let mutations = Promise.resolve();
+let activeStores = 0;
+let clearing = false;
 
 ${isSafeStaticPath.toString()}
 
@@ -54,8 +59,11 @@ function isCacheableResponse(response) {
 }
 
 function openRuntimeCache() {
+    if (clearing) return Promise.reject(new Error('Static cache is being cleared'));
     if (!runtimeCachePromise) {
-        runtimeCachePromise = caches.open(CACHE_NAME).catch(error => {
+        runtimeCachePromise = caches.open(CACHE_NAME).then(cache => ({
+            cache, entries: null, bytes: 0, invalidated: false, recentHits: new Set(),
+        })).catch(error => {
             runtimeCachePromise = null;
             throw error;
         });
@@ -63,53 +71,139 @@ function openRuntimeCache() {
     return runtimeCachePromise;
 }
 
-async function trimCache(cache) {
-    const keys = await cache.keys();
-    const overflow = keys.length - MAX_ENTRIES;
-    if (overflow > 0) await Promise.all(keys.slice(0, overflow).map(key => cache.delete(key)));
+function mutateCache(change) {
+    const pending = mutations.then(change);
+    mutations = pending.catch(() => {});
+    return pending;
 }
 
-async function storeResponse(cache, request, response, preserveBody = false) {
-    let cacheResponse = null;
-    try {
-        const contentLength = Number(response.headers.get('content-length') || 0);
-        const withinSizeLimit = !Number.isFinite(contentLength) || contentLength <= 0 || contentLength <= MAX_RESOURCE_BYTES;
-        if (!isCacheableResponse(response) || !withinSizeLimit) return false;
-        cacheResponse = preserveBody ? response.clone() : response;
-        await cache.put(request, cacheResponse);
-        runtimeWrites += 1;
-        writesSinceTrim += 1;
-        if (writesSinceTrim >= 50) {
-            writesSinceTrim = 0;
-            await trimCache(cache).catch(() => {});
+function cancelBody(response) {
+    if (response && !response.bodyUsed) void response.body?.cancel().catch(() => {});
+}
+
+function noteHit(state, url) {
+    if (state.entries) {
+        const bytes = state.entries.get(url);
+        if (bytes === undefined) return;
+        state.entries.delete(url);
+        state.entries.set(url, bytes);
+    } else {
+        state.recentHits.delete(url);
+        state.recentHits.add(url);
+        if (state.recentHits.size > MAX_ENTRIES) state.recentHits.delete(state.recentHits.values().next().value);
+    }
+}
+
+async function loadIndex(state) {
+    if (state.entries) return;
+    const entries = new Map();
+    let bytes = 0;
+    for (const request of await state.cache.keys()) {
+        const response = await state.cache.match(request, { ignoreVary: true });
+        const storedSize = response?.headers.get(SIZE_HEADER);
+        const size = Number(storedSize);
+        cancelBody(response);
+        if (storedSize == null || !Number.isSafeInteger(size) || size < 0 || size > MAX_RESOURCE_BYTES) {
+            await state.cache.delete(request, { ignoreVary: true });
+            continue;
         }
-        return true;
+        entries.set(request.url, size);
+        bytes += size;
+    }
+    state.bytes = bytes;
+    state.entries = entries;
+    // Cache.keys() restores insertion order after a worker restart. Hits in
+    // this worker then move resources to the end without disk writes on hits.
+    for (const url of state.recentHits) noteHit(state, url);
+    state.recentHits.clear();
+}
+
+async function readBoundedBody(response) {
+    if (!response.body) return { body: null, size: 0 };
+    const reader = response.body.getReader();
+    const parts = [];
+    let size = 0, complete = false;
+    try {
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+                complete = true;
+                return { body: new Blob(parts), size };
+            }
+            size += value.byteLength;
+            if (size > MAX_RESOURCE_BYTES) return null;
+            parts.push(value);
+        }
+    } finally {
+        // With a cloned response, cancellation can wait for the original
+        // branch to finish. Never wait for it in the cache write path.
+        if (!complete) void reader.cancel().catch(() => {});
+        reader.releaseLock();
+    }
+}
+
+async function removeEntry(state, url) {
+    await state.cache.delete(url, { ignoreVary: true });
+    state.bytes -= state.entries.get(url);
+    state.entries.delete(url);
+}
+
+async function storeResponse(state, request, response, { warm = false } = {}) {
+    let source = warm ? response : null;
+    let reserved = false;
+    try {
+        if (state.invalidated || activeStores >= MAX_CONCURRENT_STORES || !isCacheableResponse(response)
+            || Number(response.headers.get('content-length')) > MAX_RESOURCE_BYTES) return false;
+        activeStores++;
+        reserved = true;
+        source ??= response.clone();
+        const measured = await readBoundedBody(source);
+        if (!measured) return false;
+        return await mutateCache(async () => {
+            if (state.invalidated) return false;
+            await loadIndex(state);
+            const previous = state.entries.get(request.url);
+            if (warm && (previous !== undefined || state.entries.size >= MAX_ENTRIES
+                || state.bytes + measured.size > MAX_CACHE_BYTES)) return false;
+            if (previous !== undefined) await removeEntry(state, request.url);
+            while (state.entries.size >= MAX_ENTRIES || state.bytes + measured.size > MAX_CACHE_BYTES) {
+                await removeEntry(state, state.entries.keys().next().value);
+            }
+            const headers = new Headers(response.headers);
+            headers.set(SIZE_HEADER, String(measured.size));
+            await state.cache.put(request, new Response(measured.body, { status: response.status, statusText: response.statusText, headers }));
+            state.entries.set(request.url, measured.size);
+            state.bytes += measured.size;
+            runtimeWrites++;
+            return true;
+        });
     } catch {
-        // Storage or quota failures must not replace the network response.
+        // Storage, body read or quota failures never replace the network response.
         return false;
     } finally {
-        const unused = preserveBody ? cacheResponse : response;
-        if (unused && !unused.bodyUsed) void unused.body?.cancel().catch(() => {});
+        cancelBody(source);
+        if (reserved) activeStores--;
     }
 }
 
 async function cacheFirst(request) {
-    let cache;
+    let state;
     try {
-        cache = await openRuntimeCache();
-        const cached = await cache.match(request);
-        if (cached) {
+        state = await openRuntimeCache();
+        const cached = !state.invalidated && await state.cache.match(request);
+        if (cached && !state.invalidated) {
             runtimeHits += 1;
-            return cached;
+            noteHit(state, request.url);
+            return { response: cached };
         }
+        cancelBody(cached);
     } catch {
         // Storage can be disabled or unavailable as a worker starts.
-        cache = null;
+        state = null;
     }
     runtimeMisses += 1;
     const response = await fetch(new Request(request, { cache: 'no-cache', credentials: 'same-origin' }));
-    if (cache) await storeResponse(cache, request, response, true);
-    return response;
+    return { response, writing: state ? storeResponse(state, request, response) : undefined };
 }
 
 function isExtensionMutation(request) {
@@ -119,14 +213,23 @@ function isExtensionMutation(request) {
     return ['/api/extensions/install', '/api/extensions/update', '/api/extensions/delete', '/api/extensions/move', '/api/extensions/switch'].includes(url.pathname);
 }
 
-async function clearResourceCaches() {
-    runtimeCachePromise = null;
-    const names = await caches.keys();
-    const ownNames = names.filter(name => (
-        name.startsWith(CACHE_PREFIX) || name.startsWith(LEGACY_CACHE_PREFIX)
-    ) && name !== METADATA_CACHE);
-    const results = await Promise.all(ownNames.map(name => caches.delete(name)));
-    return results.filter(Boolean).length;
+function clearResourceCaches() {
+    return mutateCache(async () => {
+        clearing = true;
+        try {
+            const state = await runtimeCachePromise?.catch(() => null);
+            if (state) state.invalidated = true;
+            const names = await caches.keys();
+            const ownNames = names.filter(name => (
+                name.startsWith(CACHE_PREFIX) || name.startsWith(LEGACY_CACHE_PREFIX)
+            ) && name !== METADATA_CACHE);
+            const results = await Promise.all(ownNames.map(name => caches.delete(name)));
+            return results.filter(Boolean).length;
+        } finally {
+            runtimeCachePromise = null;
+            clearing = false;
+        }
+    });
 }
 
 async function forwardMutation(request) {
@@ -147,22 +250,22 @@ async function warmUrls(urls) {
         }
     });
     let warmed = 0;
-    const cache = await openRuntimeCache();
+    const state = await openRuntimeCache();
     const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
-        while (queue.length) {
+        while (queue.length && !state.invalidated && !(state.entries?.size >= MAX_ENTRIES || state.bytes >= MAX_CACHE_BYTES)) {
             const rawUrl = queue.shift();
             try {
                 const request = new Request(new URL(rawUrl, self.location.origin), { credentials: 'same-origin' });
-                if (await cache.match(request)) continue;
+                const cached = await state.cache.match(request);
+                if (cached) { cancelBody(cached); continue; }
                 const response = await fetch(new Request(request, { cache: 'force-cache', credentials: 'same-origin' }));
-                if (await storeResponse(cache, request, response)) warmed += 1;
+                if (await storeResponse(state, request, response, { warm: true })) warmed += 1;
             } catch {
                 // Optional warm-up failures never block the remaining queue.
             }
         }
     });
     await Promise.all(workers);
-    await trimCache(cache);
     return warmed;
 }
 
@@ -178,14 +281,19 @@ async function acceptVersionSignature(signature) {
 }
 
 async function getStats() {
-    const cache = await openRuntimeCache();
-    return {
-        version: VERSION,
-        entries: (await cache.keys()).length,
-        hits: runtimeHits,
-        misses: runtimeMisses,
-        writes: runtimeWrites,
-    };
+    const state = await openRuntimeCache();
+    return mutateCache(async () => {
+        if (!state.invalidated) await loadIndex(state);
+        return {
+            version: VERSION,
+            entries: state.invalidated ? 0 : state.entries.size,
+            bytes: state.invalidated ? 0 : state.bytes,
+            maxBytes: MAX_CACHE_BYTES,
+            hits: runtimeHits,
+            misses: runtimeMisses,
+            writes: runtimeWrites,
+        };
+    });
 }
 
 ${handleNotificationClick.toString()}
@@ -210,7 +318,9 @@ self.addEventListener('fetch', event => {
         return;
     }
     if (!isEligibleRequest(event.request)) return;
-    event.respondWith(cacheFirst(event.request));
+    const pending = cacheFirst(event.request);
+    event.respondWith(pending.then(({ response }) => response));
+    event.waitUntil(pending.then(({ writing }) => writing, () => {}));
 });
 
 self.addEventListener('message', event => {

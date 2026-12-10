@@ -88,36 +88,130 @@ test('worker clears caches after extension changes and version signatures', () =
     assert.doesNotMatch(source, /importScripts\s*\(/);
 });
 
-test('worker warm-up writes the original response with one lookup and storage failure falls back to network', async () => {
-    const origin = 'https://tavern.example';
-    const entries = new Map();
-    let lookups = 0, writes = 0, clones = 0, requests = 0, failWrites = false;
+const origin = 'https://tavern.example';
+const staticRequest = name => new Request(origin + '/' + name);
+const encoder = new TextEncoder();
+
+function workerFixture({ source = createServiceWorkerSource(), entries = new Map(), network = () => new Response('native script') } = {}) {
+    const counts = { lookups: 0, writes: 0, clones: 0, requests: 0 };
+    const listeners = new Map();
     const cache = {
-        async match(request) { lookups++; return entries.get(request.url); },
-        async put(request, response) {
-            writes++;
-            if (failWrites) throw new Error('quota exceeded');
-            entries.set(request.url, new Response(await response.text()));
+        async match(request) {
+            counts.lookups++;
+            const entry = entries.get(request.url);
+            return entry && new Response(entry.body, { headers: entry.headers });
         },
-        async keys() { return [...entries.keys()]; },
+        async put(request, response) {
+            counts.writes++;
+            if (fixture.failWrites) throw new Error('quota exceeded');
+            entries.set(request.url, { body: await response.arrayBuffer(), headers: response.headers });
+        },
+        async keys() { return [...entries.keys()].map(url => new Request(url)); },
+        async delete(request) { return entries.delete(request.url ?? request); },
     };
-    const { warmUrls, cacheFirst } = runInNewContext(createServiceWorkerSource() + '\n({ warmUrls, cacheFirst });', {
-        self: { addEventListener() {}, location: { origin } }, Request, URL,
-        caches: { async open() { return cache; } },
-        async fetch() {
-            requests++;
-            const response = new Response('native script');
+    const worker = runInNewContext(source + '\n({ warmUrls, cacheFirst, getStats, clearResourceCaches });', {
+        self: { addEventListener(name, fn) { listeners.set(name, fn); }, location: { origin } },
+        Request, Response, Headers, Blob, URL,
+        caches: {
+            async open() { return cache; },
+            async keys() { return ['cloud-lounge-static-v2-' + ACCELERATOR_VERSION]; },
+            async delete() { entries.clear(); return true; },
+        },
+        async fetch(request) {
+            counts.requests++;
+            const response = await network(request);
             Object.defineProperty(response, 'type', { value: 'basic' });
-            response.clone = () => { clones++; return Response.prototype.clone.call(response); };
+            response.clone = () => { counts.clones++; return Response.prototype.clone.call(response); };
             return response;
         },
     });
-    const url = origin + '/script.js';
+    const fixture = { ...worker, counts, entries, listeners, failWrites: false };
+    return fixture;
+}
+
+function smallCache({ bytes = 10, entries = 700 } = {}) {
+    return createServiceWorkerSource()
+        .replace('const MAX_RESOURCE_BYTES = 16 * 1024 * 1024;', 'const MAX_RESOURCE_BYTES = 8;')
+        .replace('const MAX_CACHE_BYTES = 200 * 1024 * 1024;', `const MAX_CACHE_BYTES = ${bytes};`)
+        .replace('const MAX_ENTRIES = 700;', `const MAX_ENTRIES = ${entries};`);
+}
+
+test('warm-up measures the original response, while a quota error leaves runtime network responses intact', async () => {
+    const { warmUrls, counts, entries } = workerFixture();
+    const url = staticRequest('script.js').url;
     assert.equal(await warmUrls([url]), 1);
-    assert.deepEqual({ lookups, writes, clones, requests }, { lookups: 1, writes: 1, clones: 0, requests: 1 });
+    assert.deepEqual(counts, { lookups: 1, writes: 1, clones: 0, requests: 1 });
+    assert.equal(entries.get(url).headers.get('x-cloudmoon-cache-bytes'), '13');
     assert.equal(await warmUrls([url]), 0);
-    assert.equal(requests, 1);
-    failWrites = true;
-    assert.equal(await (await cacheFirst(new Request(origin + '/style.css'))).text(), 'native script');
-    assert.deepEqual({ lookups, writes, clones, requests }, { lookups: 3, writes: 2, clones: 1, requests: 2 });
+    assert.equal(counts.requests, 1);
+
+    const failing = workerFixture();
+    failing.failWrites = true;
+    const { response, writing } = await failing.cacheFirst(staticRequest('style.css'));
+    assert.equal(await response.text(), 'native script');
+    assert.equal(await writing, false);
+    assert.deepEqual(failing.counts, { lookups: 1, writes: 1, clones: 1, requests: 1 });
+});
+
+test('worker delivers responses before cache writes and rejects oversized bodies with absent or understated lengths', async () => {
+    for (const headers of [{}, { 'content-length': '2', 'content-encoding': 'gzip' }]) {
+        let stream;
+        const fixture = workerFixture({
+            source: smallCache(),
+            network: () => new Response(new ReadableStream({ start(controller) { stream = controller; } }), { headers }),
+        });
+        let response, writing;
+        fixture.listeners.get('fetch')({
+            request: staticRequest('script.js'),
+            respondWith(pending) { response = pending; },
+            waitUntil(pending) { writing = pending; },
+        });
+        const body = (await response).text();
+        stream.enqueue(encoder.encode('1234'));
+        stream.enqueue(encoder.encode('56789'));
+        stream.close();
+        assert.equal(await body, '123456789');
+        await writing;
+        assert.equal(fixture.counts.writes, 0);
+        assert.equal((await fixture.getStats()).bytes, 0);
+    }
+});
+
+test('concurrent writes respect byte limits and runtime hits protect recently used entries from eviction', async () => {
+    const source = smallCache();
+    const network = () => new Response('12345');
+    const fixture = workerFixture({ source, network });
+    const requests = ['script.js', 'style.css', 'lib.js'].map(staticRequest);
+    const first = await Promise.all(requests.slice(0, 2).map(request => fixture.cacheFirst(request)));
+    assert.deepEqual(await Promise.all(first.map(({ writing }) => writing)), [true, true]);
+    const reopened = workerFixture({ source, network, entries: fixture.entries });
+    assert.equal(await (await reopened.cacheFirst(requests[0])).response.text(), '12345');
+    const { writing } = await reopened.cacheFirst(requests[2]);
+    assert.equal(await writing, true);
+    const { bytes, entries, maxBytes } = await reopened.getStats();
+    assert.deepEqual({ bytes, entries, maxBytes }, { bytes: 10, entries: 2, maxBytes: 10 });
+    assert.deepEqual([...fixture.entries.keys()], [requests[0].url, requests[2].url]);
+    assert.equal(await reopened.warmUrls([requests[1].url]), 0);
+    assert.deepEqual([...fixture.entries.keys()], [requests[0].url, requests[2].url]);
+});
+
+test('entry limits hold on every write and cache clears invalidate in-flight measurements', async () => {
+    let stream;
+    const fixture = workerFixture({
+        source: smallCache({ bytes: 100, entries: 2 }),
+        network: request => new Response(request.url.endsWith('/manifest.json')
+            ? new ReadableStream({ start(controller) { stream = controller; } }) : '1'),
+    });
+    const requests = ['script.js', 'style.css', 'lib.js'].map(staticRequest);
+    for (const request of requests) {
+        assert.equal(await (await fixture.cacheFirst(request)).writing, true);
+    }
+    assert.deepEqual([...fixture.entries.keys()], requests.slice(1).map(request => request.url));
+    const { response, writing } = await fixture.cacheFirst(staticRequest('manifest.json'));
+    assert.equal(await fixture.clearResourceCaches(), 1);
+    stream.enqueue(encoder.encode('data'));
+    stream.close();
+    assert.equal(await response.text(), 'data');
+    assert.equal(await writing, false);
+    assert.equal((await fixture.getStats()).entries, 0);
 });

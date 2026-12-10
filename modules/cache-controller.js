@@ -2,20 +2,12 @@ import { isCloudMoonWorker } from './worker-ownership.js';
 import { CLIENT_VERSION, connectionAllowsWarmup } from '../client-core.js';
 import { isIosFamily } from '../utils/device-profile.js';
 import { cancelIdle, requestIdle } from '../utils/feature-detection.js';
-import { isSafeStaticPath, MAX_STATIC_CACHE_ENTRIES } from '../utils/static-cache-policy.js';
+import { isSafeStaticPath, MAX_STATIC_CACHE_ENTRIES, STATIC_EXACT_PATHS } from '../utils/static-cache-policy.js';
 
 const PLUGIN_ID = 'cloud-lounge-accelerator';
 const API_BASE = `/api/plugins/${PLUGIN_ID}`;
 const CACHE_PREFIXES = ['cloud-lounge-static-', 'cloud-lounge-static-v2-'];
 const WARM_KEY = 'cloud-lounge-accelerator:last-warm-signature';
-const CORE_URLS = Object.freeze([
-    '/scripts/extensions/regex/dropdown.html',
-    '/scripts/extensions/regex/editor.html',
-    '/scripts/extensions/regex/debugger.html',
-    '/scripts/extensions/regex/debugger.css',
-    '/scripts/templates/themeDelete.html',
-    '/scripts/templates/themeImportWarning.html',
-]);
 const HTTP_CACHE_PROBE_URLS = Object.freeze(['/style.css', '/script.js']);
 const MIN_NATIVE_CACHE_SECONDS = 300;
 
@@ -193,20 +185,19 @@ export class CacheController {
     }
 
     collectWarmUrls() {
-        const urls = new Set();
+        const groups = [new Set(), new Set(), new Set()];
         const origin = new URL(location.href).origin;
-        const add = value => {
-            try {
-                const url = new URL(value, location.href);
-                if (url.origin === origin && isSafeStaticPath(url.pathname)) urls.add(url.href);
-            } catch { /* Ignore malformed performance entries. */ }
-        };
-        for (const url of CORE_URLS) add(url);
         for (const entry of performance.getEntriesByType?.('resource') || []) {
-            if (urls.size >= MAX_STATIC_CACHE_ENTRIES) break;
-            add(entry.name);
+            try {
+                const url = new URL(entry.name, location.href);
+                if (url.origin !== origin || !isSafeStaticPath(url.pathname)) continue;
+                const priority = STATIC_EXACT_PATHS.includes(url.pathname) ? 0
+                    : /\.(?:js|mjs|css|woff2?)$/i.test(url.pathname) ? 1 : 2;
+                const group = groups[priority];
+                if (group.size < MAX_STATIC_CACHE_ENTRIES) group.add(url.href);
+            } catch { /* Ignore malformed performance entries. */ }
         }
-        return [...urls];
+        return groups.flatMap(group => [...group]).slice(0, MAX_STATIC_CACHE_ENTRIES);
     }
 
     readVersionSignature() {

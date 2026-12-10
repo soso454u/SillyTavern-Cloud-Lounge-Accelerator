@@ -264,6 +264,7 @@ test('warmup sends only unique allowlisted static URLs, even after hundreds of p
         { name: 'https://example.test/css/user.css' },
         { name: 'https://other.test/script.js' },
         { name: 'https://example.test/scripts/extensions/regex/dropdown.html' },
+        { name: 'https://example.test/img/logo.png' },
         { name: 'https://example.test/script.js' },
         ...Array.from({ length: 800 }, (_, i) => ({ name: 'https://example.test/css/' + i + '.css' })),
     ];
@@ -276,6 +277,8 @@ test('warmup sends only unique allowlisted static URLs, even after hundreds of p
     const urls = new CacheController().collectWarmUrls();
     assert.equal(urls.length, 700);
     assert.equal(new Set(urls).size, 700);
-    assert.ok(urls.includes('https://example.test/script.js'));
+    assert.equal(urls[0], 'https://example.test/script.js');
+    assert.equal(urls[1], 'https://example.test/css/0.css');
+    assert.ok(!urls.includes('https://example.test/scripts/extensions/regex/editor.html'));
     assert.ok(!urls.some(url => /thumbnail|\/api\/|\/characters\/|third-party|user\.css|other\.test/.test(url)));
 });
