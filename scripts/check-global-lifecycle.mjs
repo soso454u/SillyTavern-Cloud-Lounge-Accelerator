@@ -70,7 +70,7 @@ try {
             on(name, callback) { handlers.set(callback, name); }, removeListener(name, callback) { handlers.delete(callback); },
         } };
         let historyImports = 0, secretImports = 0;
-        const features = new MiniFeatures({ regions, regexUiAdapter: { setCollectionsEnabled() {}, start() {}, stop() {} }, factories: {
+        const features = new MiniFeatures({ regions, factories: {
             chatHistoryBatch: async () => { historyImports++; return new ChatHistoryBatchActions({ scriptApi, loadApis: async () => [{}, {}] }); },
             secretKeyBatch: async () => { secretImports++; return new SecretKeyBatchActions({ loadApis: async () => [{ deleteSecret() {}, SECRET_KEYS: {}, secret_state: {} }, { Popup: { show: { confirm() {} } } }] }); },
         } });

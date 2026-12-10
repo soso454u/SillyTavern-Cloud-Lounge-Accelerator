@@ -6,12 +6,9 @@ import { CacheController } from './cache-controller.js';
 import { InteractionOptimizer } from './interaction-optimizer.js';
 import { PerformanceConfigController } from './performance-config.js';
 import { RegexRefreshController } from './regex-refresh.js';
-import { RegexUiAdapter } from './regex-ui-adapter.js';
 import { StreamingRenderOptimizer } from './streaming-render-optimizer.js';
 import { TransferMenu } from './transfer-menu.js';
-import { copyDiagnosticText } from './interaction-diagnostics.js';
-import { collectMemoryDiagnostics } from './memory-diagnostics.js';
-import { PerformanceDiagnostics } from './performance-diagnostics.js';
+import { copyDiagnosticText } from '../utils/copy-diagnostic-text.js';
 import { ChatScrollActivity } from './chat-scroll-activity.js';
 import { ChatGenerationCode } from './chat-generation-code.js';
 export { repairAccelerator } from './repair.js';
@@ -68,7 +65,6 @@ export function createDeferredRuntime({
     const regexRefresh = new RegexRefreshController({
         chat, eventSource, eventTypes, getCurrentChatId, isGenerating, scheduler, onStatus,
     });
-    const regexUiAdapter = new RegexUiAdapter({ onSaved: () => regexRefresh.noteChange(), extensionSettings });
     const streamingRender = new StreamingRenderOptimizer({
         eventSource, eventTypes, getStreamingProcessor,
         getScrollSettings: () => chatOptimizer?.powerUser,
@@ -83,13 +79,26 @@ export function createDeferredRuntime({
         miniFeatures: miniFeatures.getLifecycleDiagnostics(),
         generationFeedback: miniFeatures.modules.generationSound?.getLifecycleDiagnostics() ?? null,
     });
-    const performanceDiagnostics = new PerformanceDiagnostics(globalThis.window, {
-        eventSource, eventTypes, scheduler,
-        getLifecycleDiagnostics,
-    });
+    let diagnostics, diagnosticLoad, diagnosticGeneration = 0;
+    const performanceDiagnostics = {
+        get active() { return diagnostics?.active ?? false; },
+        get report() { return diagnostics?.report ?? null; },
+        async start(onFinish, { canStart, ...options } = {}) {
+            const generation = diagnosticGeneration;
+            diagnosticLoad ??= import('./performance-diagnostics.js').then(({ PerformanceDiagnostics }) => {
+                return new PerformanceDiagnostics(globalThis.window, { eventSource, eventTypes, scheduler, getLifecycleDiagnostics });
+            }).catch(error => { diagnosticLoad = null; throw error; });
+            diagnostics = await diagnosticLoad;
+            return generation === diagnosticGeneration && (canStart?.() ?? true) && diagnostics.start(onFinish, options);
+        },
+        stop() {
+            diagnosticGeneration++;
+            return diagnostics?.stop() ?? null;
+        },
+    };
     const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
     const generationNotification = new GenerationNotification();
-    const miniFeatures = new MiniFeatures({ regexUiAdapter, regions: new MiniFeatureRegions(), factories: {
+    const miniFeatures = new MiniFeatures({ regions: new MiniFeatureRegions(), factories: {
         tavernHelperChoiceGuard: async () => {
             const { TavernHelperChoiceGuard } = await import('./tavern-helper-choice-guard.js');
             return new TavernHelperChoiceGuard();
@@ -130,6 +139,10 @@ export function createDeferredRuntime({
             const { ExportOptimizer } = await import('./export-optimizer.js');
             return new ExportOptimizer({ scriptApi, getRequestHeaders });
         },
+        regexUiAdapter: async () => {
+            const { RegexUiAdapter } = await import('./regex-ui-adapter.js');
+            return new RegexUiAdapter({ onSaved: () => regexRefresh.noteChange(), extensionSettings });
+        },
         generationSound: async () => {
             const { GenerationFeedback } = await import('./generation-feedback.js');
             return new GenerationFeedback({ notification: generationNotification, eventSource, eventTypes, chat, getCurrentChatId,
@@ -143,7 +156,6 @@ export function createDeferredRuntime({
         performanceConfig: new PerformanceConfigController({ getRequestHeaders }),
         regexRefresh,
         streamingRender,
-        regexUiAdapter,
         chatScrollActivity,
         performanceDiagnostics,
         getResourceOptions() {
@@ -185,30 +197,35 @@ export function createDeferredRuntime({
                 performance: backendMissing ? performance : (performanceConfig.status || performance),
             };
         },
-        async copyDiagnostics(settings) {
-            const report = {
-                schema: 2,
-                pluginVersion: settings.settingsVersion,
-                exportedAt: new Date().toISOString(),
-                sillyTavernVersion: document.querySelector('#version_display')?.textContent?.match(
-                    /SillyTavern \d+\.\d+\.\d+(?: '[\w./-]{1,48}' \([a-f\d]{4,40}\))?/i,
-                )?.[0] || 'unknown',
-                chatState: {
-                    active: getCurrentChatId() != null,
-                    messages: chat.length,
-                    renderedMessages: document.querySelectorAll('#chat .mes[mesid]').length,
-                    generating: Boolean(isGenerating()),
-                },
-                startup: this.startupOptimizer.getDiagnosticReport(),
-                interaction: this.interactionOptimizer.getDiagnosticReport(),
-                previousPageInteraction: this.interactionOptimizer.getPreviousDiagnosticReport(),
-                streaming: this.streamingRender.getReport(),
-                scrolling: this.chatScrollActivity.getReport(),
-                performanceCapture: this.performanceDiagnostics.stop(),
-                resourceLifecycle: getLifecycleDiagnostics(),
-                memory: collectMemoryDiagnostics({ chat, characters: scriptApi?.characters }),
-            };
-            await copyDiagnosticText(JSON.stringify(report, null, 2));
+        copyDiagnostics(settings) {
+            return copyDiagnosticText(Promise.all([
+                import('./memory-diagnostics.js'),
+                this.interactionOptimizer.loadDiagnostics(),
+            ]).then(([{ collectMemoryDiagnostics }]) => {
+                const report = {
+                    schema: 2,
+                    pluginVersion: settings.settingsVersion,
+                    exportedAt: new Date().toISOString(),
+                    sillyTavernVersion: document.querySelector('#version_display')?.textContent?.match(
+                        /SillyTavern \d+\.\d+\.\d+(?: '[\w./-]{1,48}' \([a-f\d]{4,40}\))?/i,
+                    )?.[0] || 'unknown',
+                    chatState: {
+                        active: getCurrentChatId() != null,
+                        messages: chat.length,
+                        renderedMessages: document.querySelectorAll('#chat .mes[mesid]').length,
+                        generating: Boolean(isGenerating()),
+                    },
+                    startup: this.startupOptimizer.getDiagnosticReport(),
+                    interaction: this.interactionOptimizer.getDiagnosticReport(),
+                    previousPageInteraction: this.interactionOptimizer.getPreviousDiagnosticReport(),
+                    streaming: this.streamingRender.getReport(),
+                    scrolling: this.chatScrollActivity.getReport(),
+                    performanceCapture: this.performanceDiagnostics.stop(),
+                    resourceLifecycle: getLifecycleDiagnostics(),
+                    memory: collectMemoryDiagnostics({ chat, characters: scriptApi?.characters }),
+                };
+                return JSON.stringify(report, null, 2);
+            }));
         },
     };
 }

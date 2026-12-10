@@ -27,7 +27,7 @@ async function graph(entry, { staticOnly = false } = {}) {
 test('published client preserves native module locations across bundling', async () => {
     const [source, bundled] = await Promise.all([graph('index.js'), graph('dist/index.js')]);
     assert.deepEqual([...bundled.native].sort(), [...source.native].sort());
-    assert.ok(bundled.own.size <= 22, 'bound chunks including the independent helper choice guard');
+    assert.ok(bundled.own.size <= 27, 'bound total chunks including optional UI and diagnostic imports');
 });
 
 test('manifest loads the published bundle and keeps optional runtime off the initial request path', async () => {
@@ -49,7 +49,7 @@ test('the ready runtime requests the transfer implementation only through a dyna
     assert.equal(ready.has('modules/transfer-menu.js'), true);
     assert.equal(ready.has('modules/transfer-tools.js'), false);
     assert.equal(full.has('modules/transfer-tools.js'), true);
-    for (const feature of ['preset-entry-actions', 'preset-token-preview', 'chat-history-batch', 'secret-key-batch', 'auto-connect', 'export-optimizer', 'generation-sound']) {
+    for (const feature of ['preset-entry-actions', 'preset-token-preview', 'chat-history-batch', 'secret-key-batch', 'auto-connect', 'export-optimizer', 'generation-sound', 'regex-ui-adapter', 'memory-diagnostics', 'performance-diagnostics', 'interaction-diagnostics']) {
         assert.equal(ready.has(`modules/${feature}.js`), false, `${feature} must wait for its own factory`);
         assert.equal(full.has(`modules/${feature}.js`), true);
     }
@@ -62,4 +62,9 @@ test('the ready runtime requests the transfer implementation only through a dyna
     const { own: readyOutput } = await graph(deferred, { staticOnly: true });
     assert.equal(readyOutput.has(transfer), false);
     assert.equal(readyOutput.has(resources), false);
+    assert.ok(![...readyOutput.keys()].some(path => /(?:regex-ui-adapter|memory-diagnostics|performance-diagnostics|interaction-diagnostics)-/.test(path)));
+    assert.ok([...readyOutput.values()].reduce((sum, source) => sum + Buffer.byteLength(source), 0) < 130_000);
+    const { own: resourceOutput } = await graph(resources, { staticOnly: true });
+    assert.ok(![...resourceOutput.keys()].some(path => /(?:memory-diagnostics|performance-diagnostics|interaction-diagnostics)-/.test(path)));
+
 });

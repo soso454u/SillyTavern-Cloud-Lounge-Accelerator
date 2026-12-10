@@ -1,11 +1,10 @@
-import { collectDocumentCounts, collectMemoryDiagnostics } from '../modules/memory-diagnostics.js';
-import { copyDiagnosticText } from '../modules/interaction-diagnostics.js';
+import { copyDiagnosticText } from '../utils/copy-diagnostic-text.js';
 import { button, element, number, pairs, size } from './resource-elements.js';
 
 const UNAVAILABLE = '当前环境不支持';
 const count = (value, capped) => value == null ? UNAVAILABLE : (capped ? '≥ ' : '') + number(value);
 
-function samplePage(options) {
+function samplePage(options, collectMemoryDiagnostics) {
     const snapshot = collectMemoryDiagnostics({ chat: options.chat });
     snapshot.chat.rendered = document.querySelectorAll('#chat .mes[mesid]').length;
     snapshot.lifecycle = options.getLifecycleDiagnostics?.() ?? null;
@@ -143,7 +142,7 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
     const runView = element('div');
     let run, runController;
     let snapshot, report, samples = [], owned = false, disposed = false, chatId, epoch = 0;
-    const recordSample = ({ usedBytes }) => {
+    const recordSample = collectDocumentCounts => ({ usedBytes }) => {
         if (disposed || isBusy()) return;
         const nextId = getChatId?.();
         if (nextId !== chatId) { epoch++; chatId = nextId; }
@@ -155,37 +154,60 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
             lifecycle: options.getLifecycleDiagnostics?.() ?? null,
         });
     };
-    const detect = button('立即检测', () => {
+    const detect = button('立即检测', async () => {
         if (isBusy()) { reportStatus('请在生成、更新聊天及滚动结束后检测。'); return; }
-        snapshot = samplePage(options);
-        showMemory(memory, snapshot);
-        reportStatus('浏览器内存诊断已更新');
+        detect.disabled = true;
+        try {
+            const { collectMemoryDiagnostics } = await import('../modules/memory-diagnostics.js');
+            if (disposed) return;
+            if (isBusy()) { reportStatus('请在生成、更新聊天及滚动结束后检测。'); return; }
+            snapshot = samplePage(options, collectMemoryDiagnostics);
+            showMemory(memory, snapshot);
+            reportStatus('浏览器内存诊断已更新');
+        } catch (error) {
+            if (!disposed) reportStatus(error.message);
+        } finally {
+            detect.disabled = false;
+        }
     });
     const end = button('结束记录', () => { if (owned) performanceDiagnostics.stop(); });
     end.disabled = true;
-    const start = button('记录 30 秒', () => {
+    const start = button('记录 30 秒', async () => {
         if (isBusy()) { reportStatus('请在生成、更新聊天及滚动结束后开始记录。'); return; }
         if (!performanceDiagnostics || performanceDiagnostics.active) {
             reportStatus('当前已有性能记录，或浏览器不支持记录。');
             return;
         }
-        samples = [];
-        epoch = 0;
-        if (!performanceDiagnostics.start(() => {
-            owned = false;
-            chatId = null;
-            if (disposed) return;
-            report = performanceDiagnostics.report;
-            start.disabled = false;
-            end.disabled = true;
-            showTrend(trend, report, samples);
-            reportStatus('性能记录已结束');
-        }, { onSample: recordSample })) { reportStatus('浏览器不支持性能记录。'); return; }
-        owned = true;
         start.disabled = true;
-        end.disabled = false;
-        reportStatus('正在记录 30 秒性能数据…');
-        onRecord();
+        try {
+            const { collectDocumentCounts } = await import('../modules/memory-diagnostics.js');
+            if (disposed) return;
+            samples = [];
+            epoch = 0;
+            const canStart = () => !disposed && !isBusy();
+            const started = canStart() && await performanceDiagnostics.start(() => {
+                owned = false;
+                chatId = null;
+                if (disposed) return;
+                report = performanceDiagnostics.report;
+                start.disabled = false;
+                end.disabled = true;
+                showTrend(trend, report, samples);
+                reportStatus('性能记录已结束');
+            }, { canStart, onSample: recordSample(collectDocumentCounts) });
+            if (!started) {
+                if (!disposed) reportStatus('当前无法开始性能记录，请稍后再试。');
+                return;
+            }
+            owned = true;
+            end.disabled = false;
+            reportStatus('正在记录 30 秒性能数据…');
+            onRecord();
+        } catch (error) {
+            if (!disposed) reportStatus(error.message);
+        } finally {
+            if (!disposed && !owned) start.disabled = false;
+        }
     });
     const checkRun = button('核对页面与服务端会话', async () => {
         runController?.abort();

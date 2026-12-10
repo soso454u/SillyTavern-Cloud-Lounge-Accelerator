@@ -1,5 +1,4 @@
 import { PromptToggleAdapter } from '../adapters/prompt-toggle.js';
-import { InteractionDiagnostics } from './interaction-diagnostics.js';
 import { InteractionRecoveryGuard } from './interaction-recovery-guard.js';
 import { InputRevealGuard, restoreNativeInputLayout } from './native-input.js';
 import { MobileInteractionGuard } from './mobile-interaction-guard.js';
@@ -9,7 +8,7 @@ import { TopDrawerSpeed } from './top-drawer-speed.js';
 export class InteractionOptimizer {
     constructor({ isGenerating, eventSource, eventTypes, toggleDrawer, onStatus = null } = {}) {
         this.onStatus = onStatus;
-        this.diagnostics = new InteractionDiagnostics({ eventSource, eventTypes });
+        this.diagnosticOptions = { eventSource, eventTypes };
         this.promptToggle = new PromptToggleAdapter({ isGenerating, eventSource, eventTypes });
         this.presetDragGuard = new PresetDragGuard();
         this.topDrawers = new TopDrawerSpeed({ toggleDrawer });
@@ -31,7 +30,9 @@ export class InteractionOptimizer {
         if (this.started) return;
         this.started = true;
         const generation = ++this.generation;
-        this.diagnostics.start();
+        void this.loadDiagnostics().then(diagnostics => {
+            if (this.started && generation === this.generation) diagnostics.start();
+        }).catch(error => console.debug('[CloudMoon · 云月 · 加速] 交互诊断加载失败', error));
         const presetDragGuardActive = this.presetDragGuard.start();
         const topDrawersActive = this.topDrawers.start();
         restoreNativeInputLayout();
@@ -81,7 +82,7 @@ export class InteractionOptimizer {
     }
 
     stopFeatures() {
-        this.diagnostics.stop();
+        this.diagnostics?.stop();
         this.promptToggle.stop();
         this.presetDragGuard.stop();
         this.topDrawers.stop();
@@ -100,15 +101,22 @@ export class InteractionOptimizer {
         this.recoveryCount = 0;
     }
 
+    loadDiagnostics() {
+        if (this.diagnostics) return Promise.resolve(this.diagnostics);
+        return this.diagnosticLoad ??= import('./interaction-diagnostics.js').then(({ InteractionDiagnostics }) => {
+            return this.diagnostics = new InteractionDiagnostics(this.diagnosticOptions);
+        }).finally(() => { this.diagnosticLoad = null; });
+    }
+
     getDiagnosticSummary() {
-        return this.diagnostics.getSummary();
+        return this.diagnostics?.getSummary();
     }
 
     getPreviousDiagnosticReport() {
-        return this.diagnostics.getPreviousReport();
+        return this.diagnostics?.getPreviousReport() ?? null;
     }
 
     getDiagnosticReport() {
-        return this.diagnostics.getReport();
+        return this.diagnostics?.getReport() ?? null;
     }
 }

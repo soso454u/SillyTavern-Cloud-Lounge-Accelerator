@@ -246,10 +246,15 @@ export class RegexUiAdapter {
         });
     }
 
+    configure({ regexCollections }) {
+        this.setCollectionsEnabled(regexCollections !== false);
+    }
+
     setCollectionsEnabled(enabled) {
         this.collectionsEnabled = enabled;
+        if (!this.started) return;
         if (!enabled) this.clearCollectionUi();
-        else if (this.started) { this.startNameSelection(); this.scheduleOrganizerRefresh(); }
+        else { this.startNameSelection(); this.scheduleOrganizerRefresh(); }
     }
 
     clearCollectionUi() {

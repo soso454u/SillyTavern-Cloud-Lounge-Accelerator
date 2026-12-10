@@ -57,8 +57,8 @@ async function fixture(t, previous, { optionalChatApi = true } = {}) {
             state.deferredLoads++;
             import {MiniFeatures} from '${new URL('../modules/mini-features.js', import.meta.url).href}';
             export function createDeferredRuntime() {
-                const regexUiAdapter={async start(){},stop(){},setCollectionsEnabled(){}};
                 const modules={
+                    regexUiAdapter:{async start(){},stop(){},configure(){}},
                     presetEntryActions:{async start(){},stop(){}},presetTokenPreview:{async start(){},stop(){}},
                     chatHistoryBatch:{async start(){state.batchStarts++;await state.batchGate;},stop(){state.batchStops++;}},
                     secretKeyBatch:{async start(){state.secretStarts++;await state.secretGate;},stop(){state.secretStops++;}},
@@ -66,7 +66,7 @@ async function fixture(t, previous, { optionalChatApi = true } = {}) {
                     autoConnect:{async start(){state.autoStarts++;await state.autoGate;},stop(){state.autoStops++;}},
                 };
                 return {
-                    ...modules,regexUiAdapter,miniFeatures:new MiniFeatures({factories:Object.fromEntries(Object.entries(modules).map(([key,module])=>[key,()=>module])),regexUiAdapter}),
+                    ...modules,miniFeatures:new MiniFeatures({factories:Object.fromEntries(Object.entries(modules).map(([key,module])=>[key,()=>module]))}),
                     interactionOptimizer: {async start() { state.interactionStarts++; await state.interactionGate; }, stop() {}},
                     regexRefresh: {async start() { return true; }, stop() {}},
                     streamingRender: {start() {}, stop() {}},

@@ -1,8 +1,8 @@
 // Convenience tools have independent preferences and do not inherit the three
 // performance switches. Serialize startup; disabling invalidates late imports.
 export class MiniFeatures {
-    constructor({ factories, regexUiAdapter, regions = null }) {
-        Object.assign(this, { factories, regexUiAdapter, regions }); this.modules = {}; this.active = new Set(); this.configured = {}; this.queue = Promise.resolve(); this.generation = 0;
+    constructor({ factories, regions = null }) {
+        Object.assign(this, { factories, regions }); this.modules = {}; this.active = new Set(); this.configured = {}; this.queue = Promise.resolve(); this.generation = 0;
         if (regions) regions.onChange = () => { void this.apply(this.desired, this.startOptions).catch(error => {
             if (error?.name !== 'AbortError') console.debug('[CloudMoon · 云月 · 加速] 按需功能启动失败', error);
         }); };
@@ -16,10 +16,7 @@ export class MiniFeatures {
         this.stopped = false;
         this.startOptions = { scheduleStart };
         this.regions?.configure(desired);
-        const enabled = key => (key === 'generationSound'
-            ? desired.generationSound === true || desired.generationNotification === true
-            : desired[key] !== false) && (this.regions?.allows(key) ?? true);
-        if (!previous || previous.regexCollections !== desired.regexCollections) this.regexUiAdapter.setCollectionsEnabled(desired.regexCollections !== false);
+        const enabled = key => this.isEnabled(key, desired);
         for (const key of Object.keys(this.modules)) {
             if (!enabled(key)) this.stopModule(key);
         }
@@ -31,7 +28,8 @@ export class MiniFeatures {
                 if (!enabled(key)) continue;
                 const dependencies = key === 'generationSound'
                     ? ['generationSound', 'generationNotification', 'generationSoundPreset', 'generationSoundVolume']
-                    : key === 'transferTools' ? ['transferWandShortcut'] : [key];
+                    : key === 'transferTools' ? ['transferWandShortcut']
+                        : key === 'regexUiAdapter' ? ['regexCollections'] : [key];
                 const configured = this.configured[key];
                 const needsConfigure = !configured || dependencies.some(name => configured[name] !== desired[name]);
                 if (this.active.has(key) && !needsConfigure) continue;
@@ -48,25 +46,25 @@ export class MiniFeatures {
                     if (needsConfigure) { module.configure?.(desired); this.configured[key] = Object.fromEntries(dependencies.map(name => [name, desired[name]])); }
                     if (!this.active.has(key)) {
                         this.active.add(key);
-                        try { await module.start(); }
+                        try {
+                            const started = await module.start();
+                            if (key === 'regexUiAdapter' && started === false) this.stopModule(key);
+                        }
                         catch (error) { this.stopModule(key); throw error; }
                     }
-                    if (!current() && (this.stopped || (key === 'generationSound' ? !this.desired.generationSound && !this.desired.generationNotification : this.desired[key] === false) || this.regions?.allows(key) === false)) this.stopModule(key);
+                    if (!current() && (this.stopped || !this.isEnabled(key, this.desired))) this.stopModule(key);
                 });
             }
-            if (!current()) return;
-            const adapterEnabled = Boolean(desired.chatOptimization || desired.regexCollections !== false);
-            if (this.adapterActive === adapterEnabled) return;
-            await scheduleStart(async () => {
-                if (!current()) return;
-                this.adapterActive = adapterEnabled;
-                if (adapterEnabled) await this.regexUiAdapter.start();
-                else this.regexUiAdapter.stop();
-                if (!current() && (this.stopped || (!this.desired.chatOptimization && this.desired.regexCollections === false))) { this.regexUiAdapter.stop(); this.adapterActive = false; }
-            });
+
         };
         this.queue = this.queue.then(run, run);
         return this.queue;
+    }
+    isEnabled(key, settings) {
+        if (this.regions?.allows(key) === false) return false;
+        if (key === 'generationSound') return settings.generationSound === true || settings.generationNotification === true;
+        if (key === 'regexUiAdapter') return Boolean(settings.chatOptimization || settings.regexCollections !== false);
+        return settings[key] !== false;
     }
     stopModule(key) {
         if (!this.active.delete(key)) return;
@@ -77,7 +75,6 @@ export class MiniFeatures {
         this.stopped = true; this.generation++;
         this.regions?.stop();
         for (const key of Object.keys(this.factories).reverse()) this.stopModule(key);
-        this.regexUiAdapter.stop(); this.adapterActive = false;
         this.configured = {}; this.desired = null; this.startOptions = null;
     }
 

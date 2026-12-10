@@ -40,13 +40,20 @@ export function createAdvancedPanel({ onCopyDiagnostics = null, performanceDiagn
             button.type = 'button';
             button.className = 'menu_button cla-copy-diagnostics';
             button.textContent = '记录 30 秒性能数据';
-            button.addEventListener('click', () => {
+            button.addEventListener('click', async () => {
                 if (performanceDiagnostics.active) {
                     performanceDiagnostics.stop();
-                } else if (performanceDiagnostics.start(() => {
-                    button.textContent = '重新记录 30 秒性能数据';
-                })) {
-                    button.textContent = '结束性能记录';
+                    return;
+                }
+                button.disabled = true;
+                try {
+                    if (await performanceDiagnostics.start(() => {
+                        button.textContent = '重新记录 30 秒性能数据';
+                    }, { canStart: () => button.isConnected })) button.textContent = '结束性能记录';
+                } catch (error) {
+                    if (button.isConnected) globalThis.toastr?.error?.(error.message, 'CloudMoon · 云月 · 加速');
+                } finally {
+                    button.disabled = false;
                 }
             });
             body.append(button);

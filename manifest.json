@@ -6,9 +6,9 @@
   "requires": [],
   "optional": [],
   "js": "dist/index.js",
-  "css": "dist/style.css?v=2.4.19",
+  "css": "dist/style.css?v=2.4.20",
   "author": "soso454u",
-  "version": "2.4.19",
+  "version": "2.4.20",
   "auto_update": true,
   "hooks": {
     "activate": "onActivate",

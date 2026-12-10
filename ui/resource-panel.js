@@ -5,7 +5,7 @@ import { mountResourceDiagnostics } from './resource-diagnostics.js';
 import { button, check, date, element, icon, iconButton, note, number, pairs, select, selectField, size, toolbar } from './resource-elements.js';
 import { ResourceDetails } from './resource-details.js';
 import { prepareNativeDelete, prepareNativeEdit } from '../modules/resource-native.js';
-import { copyDiagnosticText } from '../modules/interaction-diagnostics.js';
+import { copyDiagnosticText } from '../utils/copy-diagnostic-text.js';
 
 const TABS = [['overview', '存储概览'], ['files', '文件管理'], ['cache', '缓存清理'], ['memory', '内存诊断']];
 const CATEGORIES = {

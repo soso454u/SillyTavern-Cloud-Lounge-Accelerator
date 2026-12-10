@@ -1,6 +1,6 @@
 export { default as transferStyles } from '../transfer.css';
 import { WORLD_FILTERS, PRESET_FILTERS, entryStatus, countReaderTokens, readerCopy } from '../utils/transfer-reader-stats.js';
-import { copyDiagnosticText } from './interaction-diagnostics.js';
+import { copyDiagnosticText } from '../utils/copy-diagnostic-text.js';
 import { mountTransferEditorStyles } from '../utils/transfer-editor-style.js';
 import { PressSweepSelection } from '../utils/press-sweep-selection.js';
 import { TransferDrag } from '../utils/transfer-drag.js';

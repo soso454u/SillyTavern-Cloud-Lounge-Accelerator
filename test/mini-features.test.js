@@ -6,8 +6,8 @@ const keys=['regexCollections','transferTools','presetEntryActions','presetToken
 function fixture(){
  const events=[],modules={};
  for(const key of keys.filter(key=>key!=='regexCollections'))modules[key]={started:false,async start(){if(this.started)return;this.started=true;events.push(key+':start');await this.gate},stop(){this.started=false;events.push(key+':stop')}};
- const regexUiAdapter={started:false,collections:true,setCollectionsEnabled(value){this.collections=value},async start(){this.started=true},stop(){this.started=false}};
- return {events,modules,regexUiAdapter,features:new MiniFeatures({factories:Object.fromEntries(Object.entries(modules).map(([key, module]) => [key, () => module])),regexUiAdapter})};
+ const regexUiAdapter={started:false,collections:true,configure({regexCollections}){this.collections=regexCollections!==false},async start(){this.started=true},stop(){this.started=false}};
+ return {events,modules,regexUiAdapter,features:new MiniFeatures({factories:Object.fromEntries(Object.entries({...modules,regexUiAdapter}).map(([key, module]) => [key, () => module]))})};
 }
 test('all mini features default on, preserve explicit off, and are independent of performance switches',()=>{
  const defaults=normalizeSettings({pageAcceleration:false,chatOptimization:false,interactionOptimization:false});
@@ -143,4 +143,21 @@ test('notification alone shares the sound factory; disabling one output keeps th
     await f.features.apply({ ...settings, generationSound: true, generationNotification: false });
     assert.equal(starts, 1); assert.equal(stops, 0); assert.equal(configured, 3);
     await f.features.apply(normalizeSettings({})); assert.equal(stops, 1);
+});
+
+test('regex adapter is constructed only when the native region opens and either regex feature is enabled', async () => {
+    const f = fixture();
+    let open = false, imports = 0;
+    f.features.regions = { configure() {}, stop() {}, allows: key => key !== 'regexUiAdapter' || open };
+    f.features.factories.regexUiAdapter = async () => { imports++; return f.regexUiAdapter; };
+    const settings = normalizeSettings({ regexCollections: false });
+    await f.features.apply(settings);
+    assert.equal(imports, 0);
+    open = true;
+    await f.features.apply({ ...settings, chatOptimization: false });
+    assert.equal(imports, 0);
+    await f.features.apply(settings);
+    assert.equal(imports, 1);
+    assert.equal(f.regexUiAdapter.started, true);
+    assert.equal(f.regexUiAdapter.collections, false);
 });

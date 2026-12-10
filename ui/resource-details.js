@@ -1,5 +1,5 @@
 import { entryKey, resourceFileUrl } from '../modules/resource-client.js';
-import { copyDiagnosticText } from '../modules/interaction-diagnostics.js';
+import { copyDiagnosticText } from '../utils/copy-diagnostic-text.js';
 import { mountResourceChatReader } from './resource-chat-reader.js';
 import { button, check, date, element, icon, iconButton, note, pairs, select, selectField, size, toolbar } from './resource-elements.js';
 

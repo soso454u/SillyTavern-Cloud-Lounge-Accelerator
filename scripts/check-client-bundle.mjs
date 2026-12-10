@@ -83,7 +83,7 @@ const server = createServer((request, response) => {
         response.end('{"ok":false}');
     } else if (request.url === '/') {
         response.setHeader('Content-Type', 'text/html');
-        response.end('<!doctype html><html><head><link rel="stylesheet" href="' + styleUrl + '"><style>:root{--im-bubble-filter:blur(8px)}#chat .mes_block::before{content:"";backdrop-filter:var(--im-bubble-filter)}</style></head><body><div id="extensionsMenu"></div><input id="custom_api_url_text" hidden value="https://example.invalid/v1"><button id="api_button_openai" class="api_button" hidden>连接</button><script>window.apiConnections=0;document.querySelector("#api_button_openai").onclick=async()=>{window.apiConnections++;(await import("/script.js")).markConnected()};</script><div id="chat"></div><div id="extensions_settings2"></div><div id="regex_container"><div class="regex_settings"><div class="inline-drawer-content"><div class="flex-container"></div><div id="saved_regex_scripts"></div><div id="saved_preset_scripts"></div><div id="saved_scoped_scripts"></div></div></div></div></body></html>');
+        response.end('<!doctype html><html><head><link rel="stylesheet" href="' + styleUrl + '"><style>:root{--im-bubble-filter:blur(8px)}#chat .mes_block::before{content:"";backdrop-filter:var(--im-bubble-filter)}</style></head><body><div id="extensionsMenu"></div><input id="custom_api_url_text" hidden value="https://example.invalid/v1"><button id="api_button_openai" class="api_button" hidden>连接</button><script>window.apiConnections=0;document.querySelector("#api_button_openai").onclick=async()=>{window.apiConnections++;(await import("/script.js")).markConnected()};</script><div id="chat"></div><div id="extensions_settings2"></div><div id="regex_container"><div class="regex_settings"><div class="inline-drawer-content" hidden><div class="flex-container"></div><div id="saved_regex_scripts"></div><div id="saved_preset_scripts"></div><div id="saved_scoped_scripts"></div></div></div></div></body></html>');
     } else {
         response.writeHead(404);
         response.end('missing fixture');
@@ -123,11 +123,28 @@ try {
             await eventSource.emit('ready');
         });
         await page.locator('#cloud-lounge-accelerator-settings').waitFor({state:'attached'});
+        const optional = /(?:regex-ui-adapter|performance-diagnostics|memory-diagnostics|resource-panel|transfer-tools)-/;
+        assert.equal(requests.some(url => optional.test(url)), false, 'optional modules stay unloaded after APP_READY');
+        await page.locator('#regex_container .inline-drawer-content').evaluate(drawer => { drawer.hidden = false; });
         await page.waitForFunction(() => document.querySelector('.cla-regex-reorder-toggle'));
-        assert.equal(requests.filter(url => url.includes('/dist/') && url.endsWith('.js')).length, 4);
+        assert.equal(requests.filter(url => url.includes('/dist/regex-ui-adapter-')).length, 1);
+        assert.equal(requests.some(url => /(?:performance-diagnostics|memory-diagnostics)-/.test(url)), false);
+        await page.locator('#cloud-lounge-accelerator-settings .inline-drawer-toggle').click();
+        await page.locator('.cla-advanced > summary').filter({ hasText: '高级信息' }).click();
+        assert.equal(requests.some(url => /(?:performance-diagnostics|memory-diagnostics)-/.test(url)), false);
+        await page.getByRole('button', { name: '记录 30 秒性能数据', exact: true }).click();
+        await page.getByRole('button', { name: '结束性能记录', exact: true }).waitFor();
+        await page.getByRole('button', { name: '结束性能记录', exact: true }).click();
+        assert.equal(requests.filter(url => url.includes('/dist/performance-diagnostics-')).length, 1);
+        assert.equal(requests.some(url => url.includes('/dist/memory-diagnostics-')), false);
+        await page.evaluate(() => {
+            navigator.clipboard.write = async ([item]) => { window.copiedDiagnostics = await (await item.getType('text/plain')).text(); };
+        });
+        await page.getByRole('button', { name: '复制诊断', exact: true }).click();
+        await page.waitForFunction(() => Boolean(window.copiedDiagnostics && JSON.parse(window.copiedDiagnostics).memory));
+        assert.equal(requests.filter(url => url.includes('/dist/memory-diagnostics-')).length, 1);
         assert.equal(await page.evaluate(() => window.settingsSaves || 0), 0);
         assert.equal(await page.locator('#cla-transfer-menu').count(),0);
-        assert.equal(await page.locator('[data-cla-setting="autoConnect"]').isChecked(),true);
         assert.equal(requests.some(url=>/world-info|preset-manager/.test(url)),false,'transfer repositories stay lazy');
         await page.waitForFunction(()=>window.apiConnections===1);
         const idleScroll = await page.evaluate(async () => {
@@ -297,10 +314,11 @@ try {
         assert.match(await page.locator('[data-cla-secret-action="delete"]').textContent(), /1/);
         await page.getByRole('tab',{name:'小功能',exact:true}).click();
         const mini=page.locator('[data-cla-page="mini-features"]');
-        assert.equal(await mini.locator('input[type="checkbox"]').count(),8);
+        assert.equal(await mini.locator('[data-cla-setting="autoConnect"]').isChecked(), true);
+        assert.deepEqual(await mini.locator('input[type="checkbox"]:not(:checked)').evaluateAll(inputs => inputs.map(input => input.dataset.claSetting)),
+            ['tavernHelperChoiceGuard', 'exportOptimization', 'generationNotification', 'generationSound']);
         await page.screenshot({path:'/private/tmp/cla-mini-features-'+(options.isMobile?'touch':'desktop')+'.png'});
-        assert.ok(await mini.locator('input[type="checkbox"]').evaluateAll(inputs=>inputs.every(input=>input.checked)),'every mini feature defaults on');
-        await mini.locator('summary').filter({hasText:/^条目转移$/}).click();
+        await mini.locator('summary').filter({ has: page.getByText('条目转移', { exact: true }) }).click();
         await mini.locator('[data-cla-setting="transferWandShortcut"]').check();
         await page.locator('#cla-transfer-menu').waitFor();
         await mini.locator('[data-cla-setting="transferTools"]').uncheck();

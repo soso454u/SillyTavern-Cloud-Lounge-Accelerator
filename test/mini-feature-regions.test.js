@@ -46,6 +46,24 @@ test('hidden pages release popup roots; returning and closing re-evaluate only t
     assert.equal(f.regions.secret, f.secret); assert.equal(f.regions.allows('secretKeyBatch'), true);
     f.popup.style.display = 'none'; f.mutate([{ type: 'attributes', target: f.popup }]);
     assert.equal(f.regions.allows('secretKeyBatch'), false); assert.equal(changes, 3);
-    f.regions.configure({ chatHistoryBatch: false, secretKeyBatch: false });
+    f.regions.configure({ chatHistoryBatch: false, secretKeyBatch: false, regexCollections: false });
     assert.equal(f.regions.secret, null); assert.equal(f.targets.size, 0); assert.equal(f.listeners.size, 0);
+});
+
+test('the first visible regex drawer unlocks the adapter for native editor saves after closing', () => {
+    const f = fixture();
+    const drawer = { isConnected: true, parentElement: f.documentRef.body, style: { display: 'none' } };
+    f.documentRef.getElementById = id => id === 'regex_container' ? { querySelector: () => drawer } : null;
+    f.regions.configure({ chatHistoryBatch: false, secretKeyBatch: false, regexCollections: true });
+    assert.equal(f.regions.allows('regexUiAdapter'), false);
+    assert.equal(f.targets.has(drawer), true);
+    drawer.style.display = 'block';
+    f.mutate([{ type: 'attributes', target: drawer }]);
+    assert.equal(f.regions.allows('regexUiAdapter'), true);
+    assert.equal(f.targets.has(drawer), false);
+    drawer.style.display = 'none';
+    f.regions.configure({ chatHistoryBatch: false, secretKeyBatch: false, regexCollections: true });
+    assert.equal(f.regions.allows('regexUiAdapter'), true);
+    f.regions.stop();
+    assert.equal(f.regions.allows('regexUiAdapter'), false);
 });
