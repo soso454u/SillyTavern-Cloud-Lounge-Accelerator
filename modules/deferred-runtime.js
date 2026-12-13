@@ -1,4 +1,5 @@
 import { GenerationNotification } from './generation-notification.js';
+import { AvatarLoading } from './avatar-loading.js';
 import { MiniFeatures } from './mini-features.js';
 import { MiniFeatureRegions } from './mini-feature-regions.js';
 // Loaded after APP_READY so these dependencies cannot hold up extension activation.
@@ -138,6 +139,11 @@ export function createDeferredRuntime({
         exportOptimization: async () => {
             const { ExportOptimizer } = await import('./export-optimizer.js');
             return new ExportOptimizer({ scriptApi, getRequestHeaders });
+        },
+        avatarLoading: () => new AvatarLoading({ eventSource, eventTypes }),
+        chatRendering: async () => {
+            const { ChatRendering } = await import('./chat-rendering.js');
+            return new ChatRendering({ eventSource, eventTypes, getCurrentChatId, scheduler });
         },
         regexUiAdapter: async () => {
             const { RegexUiAdapter } = await import('./regex-ui-adapter.js');

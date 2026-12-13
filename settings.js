@@ -1,31 +1,8 @@
-import { CHAT_PAGE_SIZE, CLIENT_VERSION, normalizeChatPageSize, normalizeChatTags } from './client-core.js';
+import { CLIENT_VERSION, normalizeChatPageSize, normalizeChatTags } from './client-core.js';
 
-export const DEFAULT_SETTINGS = Object.freeze({
-    pageAcceleration: true,
-    chatOptimization: true,
-    interactionOptimization: true,
-    tavernHelperChoiceGuard: false,
-    exportOptimization: false,
-    generationSound: false,
-    generationNotification: false,
-    generationSoundPreset: 'soft',
-    generationSoundVolume: 100,
-    autoConnect: true,
-    separatePresetConnection: true,
-    modelListPreview: true,
-    regexCollections: true,
-    transferTools: true,
-    transferWandShortcut: false,
-    characterManagement: true,
-    worldBookManagement: true,
-    presetEntryActions: true,
-    presetTokenPreview: true,
-    secretKeyBatch: true,
-    chatHistoryBatch: true,
-    chatPageSize: CHAT_PAGE_SIZE,
-    resourceChatTags: Object.freeze(normalizeChatTags()),
-    settingsVersion: CLIENT_VERSION,
-});
+const defaults = normalizeSettings();
+Object.freeze(defaults.resourceChatTags);
+export const DEFAULT_SETTINGS = Object.freeze(defaults);
 
 export function normalizeGenerationSoundVolume(value) {
     return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
@@ -37,6 +14,7 @@ export function normalizeSettings(value) {
         pageAcceleration: source.pageAcceleration ?? source.enabled !== false,
         chatOptimization: source.chatOptimization ?? source.takeoverEnabled !== false,
         interactionOptimization: source.interactionOptimization !== false,
+        chatRendering: source.chatRendering === true,
         tavernHelperChoiceGuard: source.tavernHelperChoiceGuard === true,
         exportOptimization: source.exportOptimization === true,
         generationSound: source.generationSound === true,

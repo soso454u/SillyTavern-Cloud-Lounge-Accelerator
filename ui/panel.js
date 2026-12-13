@@ -403,6 +403,7 @@ export class SettingsPanel {
             createSwitch('pageAcceleration', '页面加载加速', '让酒馆第二次打开更快', this.settings.pageAcceleration, this.onSettingChange),
             createSwitch('chatOptimization', '聊天与重美化优化', '减少长聊天、人物面板和复杂正则造成的卡顿', this.settings.chatOptimization, this.onSettingChange),
             createSwitch('interactionOptimization', '界面操作优化', '让抽屉、弹窗、输入与拖动保持流畅可用', this.settings.interactionOptimization, this.onSettingChange),
+            createSwitch('chatRendering', '长聊天渲染优化', '显示 30 条以上消息时，延后绘制远离屏幕的普通正文', this.settings.chatRendering, this.onSettingChange),
         );
 
         const actions = document.createElement('div');

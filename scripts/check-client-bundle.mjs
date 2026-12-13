@@ -71,6 +71,133 @@ assets.set('/scripts/extensions/regex/engine.js', `
         (await import('/script.js')).saveSettingsDebounced();
     };
 `);
+async function checkRendering(page, requests) {
+    const toggle = page.locator('[data-cla-setting="chatRendering"]');
+    assert.equal(await toggle.isChecked(), false);
+    assert.equal(requests.some(url => url.includes('/dist/chat-rendering-')), false);
+    assert.equal(await page.locator('[data-cla-setting="avatarLoading"]').count(), 0);
+    await page.evaluate(() => {
+        const row = document.querySelector('#character_template .character_select').cloneNode(true);
+        row.style.cssText = 'position:absolute;top:20000px';
+        const image = row.querySelector('img');
+        image.width = image.height = 40;
+        image.onerror = () => { image.alt = 'native fallback'; };
+        image.src = '/distant-avatar.png';
+        document.getElementById('rm_print_characters_block').append(row);
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.ok(!requests.includes('/distant-avatar.png'));
+    await page.locator('#rm_print_characters_block .character_select').evaluate(row => { row.style.top = '0px'; });
+    await page.waitForFunction(() => document.querySelector('#rm_print_characters_block img').alt === 'native fallback');
+    assert.equal(requests.filter(url => url === '/distant-avatar.png').length, 1);
+    const avatars = await page.evaluate(async () => {
+        const images = [];
+        for (const [template, list] of [['character_template', 'rm_print_characters_block'], ['user_avatar_template', 'user_avatar_block']]) {
+            const row = document.getElementById(template).firstElementChild.cloneNode(true);
+            const image = row.querySelector('img');
+            images.push([image.loading, image.decoding, image.fetchPriority]);
+            image.src = '/avatar-missing.png';
+            document.getElementById(list).replaceChildren(row);
+        }
+        const chat = document.getElementById('chat');
+        chat.innerHTML = '<div class="welcomePanel"><div class="recentChatList"><div class="recentChat"><div class="avatar"><img src="/avatar-missing.png"></div></div></div></div>';
+        await Promise.resolve();
+        const recent = chat.querySelector('img');
+        images.push([recent.getAttribute('loading'), recent.decoding, recent.fetchPriority]);
+        const list = document.getElementById('user_avatar_block');
+        list.innerHTML = '<div class="avatar-container"><div class="avatar"><img loading="eager" src="/avatar-missing.png"></div></div>';
+        await Promise.resolve();
+        const replacement = list.querySelector('img');
+        images.push([replacement.loading, replacement.decoding, replacement.getAttribute('src')]);
+        return images;
+    });
+    assert.deepEqual(avatars, [['lazy', 'async', 'low'], ['lazy', 'async', 'low'], [null, 'async', 'low'], ['eager', 'async', '/avatar-missing.png']]);
+    await page.evaluate(() => {
+        const chat = document.getElementById('chat');
+        chat.style.cssText = 'height:260px;width:320px;overflow:auto;overflow-anchor:none';
+        window.makeRow = id => {
+            const row = document.createElement('div');
+            row.className = 'mes';
+            row.setAttribute('mesid', id);
+            row.innerHTML = '<div class="mes_block"><div class="mes_text"><p>Plain text '.concat('content '.repeat(45), '</p></div></div>');
+            return row;
+        };
+        const style = document.createElement('style');
+        style.textContent = '#chat .mes_text {padding:5px 0;line-height:20px} #chat p {margin:0}';
+        document.head.append(style);
+        chat.replaceChildren(...Array.from({ length: 29 }, (_, index) => makeRow(index + 15)));
+        chat.scrollTop = 850;
+    });
+    await toggle.check();
+    await page.waitForFunction(() => !document.querySelector('[data-cla-setting="chatRendering"]').disabled);
+    assert.equal(await page.locator('#chat [style*="content-visibility"]').count(), 0);
+    const before = await page.evaluate(() => {
+        const chat = document.getElementById('chat');
+        const anchor = chat.children[4];
+        const top = anchor.getBoundingClientRect().top - chat.getBoundingClientRect().top;
+        chat.prepend(...Array.from({ length: 15 }, (_, index) => makeRow(index)));
+        chat.scrollTop += anchor.getBoundingClientRect().top - chat.getBoundingClientRect().top - top;
+        return { top: chat.scrollTop, height: chat.scrollHeight };
+    });
+    const distant = '#chat [mesid="0"] .mes_text';
+    await page.waitForFunction(selector => document.querySelector(selector).style.contentVisibility === 'auto', distant);
+    const after = await page.evaluate(() => {
+        const chat = document.getElementById('chat');
+        return { top: chat.scrollTop, height: chat.scrollHeight };
+    });
+    assert.deepEqual(after, before);
+    assert.equal(await page.locator('#chat [mesid="19"] .mes_text').evaluate(node => node.style.contentVisibility), '');
+    assert.equal(await page.locator('#chat .mes:last-child .mes_text').evaluate(node => node.style.contentVisibility), '');
+    await page.locator(distant).evaluate(node => { node.innerHTML = '<textarea class="edit_textarea">edit</textarea>'; });
+    await page.waitForFunction(selector => !document.querySelector(selector).style.contentVisibility, distant);
+    await page.locator(distant).evaluate(node => { node.textContent = 'edited'; });
+    await page.waitForFunction(selector => document.querySelector(selector).style.containIntrinsicHeight === 'auto 20px', distant);
+    await page.evaluate(() => {
+        const chat = document.getElementById('chat');
+        ['<img src="/avatar-missing.png">', '<pre><code>code</code></pre>', '<video></video>', '<div class="custom">theme</div>']
+            .forEach((html, index) => { chat.children[index].querySelector('.mes_text').innerHTML = html; });
+        chat.append(makeRow(44));
+    });
+    await page.waitForFunction(() => [...document.querySelectorAll('#chat .mes_text')].slice(0, 4).every(node => !node.style.contentVisibility));
+    await page.waitForFunction(() => document.querySelector('#chat [mesid="43"] .mes_text').style.contentVisibility === 'auto');
+    const size = await page.locator('#chat [mesid="5"] .mes_text').evaluate(node => node.style.containIntrinsicHeight);
+    await page.locator('#chat').evaluate(chat => { chat.style.width = '180px'; });
+    await page.waitForFunction(previous => {
+        const node = document.querySelector('#chat [mesid="5"] .mes_text');
+        return node.style.contentVisibility === 'auto' && node.style.containIntrinsicHeight !== previous;
+    }, size);
+    const narrow = await page.locator('#chat [mesid="5"] .mes_text').evaluate(node => node.style.containIntrinsicHeight);
+    await page.evaluate(() => {
+        document.getElementById('chat').style.fontSize = '22px';
+        document.fonts.dispatchEvent(new Event('loadingdone'));
+    });
+    await page.waitForFunction(previous => {
+        const node = document.querySelector('#chat [mesid="5"] .mes_text');
+        return node.style.contentVisibility === 'auto' && node.style.containIntrinsicHeight !== previous;
+    }, narrow);
+    await page.evaluate(() => { document.getElementById('chat').lastElementChild.remove(); });
+    await page.waitForFunction(() => !document.querySelector('#chat [mesid="43"] .mes_text').style.contentVisibility);
+    await page.evaluate(() => {
+        const chat = document.getElementById('chat');
+        while (chat.children.length > 29) chat.firstElementChild.remove();
+    });
+    await page.waitForFunction(() => !document.querySelector('#chat [style*="content-visibility"]'));
+    await page.evaluate(() => document.getElementById('chat').append(makeRow(44)));
+    await page.waitForFunction(() => document.querySelector('#chat [style*="content-visibility"]'));
+    await toggle.uncheck();
+    assert.equal(await page.locator('#chat [style*="contain-intrinsic"], #chat [style*="content-visibility"]').count(), 0);
+    await toggle.check();
+    await page.waitForFunction(() => document.querySelector('#chat [style*="content-visibility"]'));
+    await page.evaluate(async () => {
+        const chat = document.getElementById('chat');
+        window.detachedRow = chat.querySelector('[style*="content-visibility"]');
+        chat.replaceChildren(makeRow(0));
+        await (await import('/script.js')).eventSource.emit('chat');
+    });
+    assert.equal(await page.evaluate(() => detachedRow.style.contentVisibility), '');
+    await toggle.uncheck();
+}
+
 let deferredDelay = 0;
 const server = createServer((request, response) => {
     if (assets.has(request.url)) {
@@ -104,6 +231,10 @@ try {
         page.on('pageerror', error => errors.push(error.message));
         page.on('request', request => requests.push(new URL(request.url()).pathname));
         await page.goto(`http://127.0.0.1:${server.address().port}`);
+        await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', `
+            <div id="character_template" hidden><div class="character_select"><div class="avatar"><img></div></div></div>
+            <div id="user_avatar_template" hidden><div class="avatar-container"><div class="avatar"><img></div></div></div>
+            <div id="rm_print_characters_block"></div><div id="user_avatar_block"></div>`));
         await page.evaluate(async entry => {
             window.accelerator = await import(entry);
             accelerator.onActivate();
@@ -332,12 +463,16 @@ try {
         await mini.locator('[data-cla-setting="regexCollections"]').check();
         await page.waitForFunction(()=>document.querySelector('[data-cla-regex-fold]'));
         await page.getByRole('tab',{name:'常用',exact:true}).click();
+        await checkRendering(page, requests);
         await page.evaluate(async()=>{
             const native=await import('/script.js');
             window.streamingFixture=native.beginStream();window.originalProgress=streamingFixture.onProgressStreaming;
             await native.eventSource.emit('token','pending');
         });
         await page.evaluate(() => accelerator.onDisable());
+        assert.equal(await page.locator('[data-cla-avatar-hints]').count(), 0);
+        assert.equal(await page.locator('#user_avatar_block img').getAttribute('loading'), 'eager');
+        assert.equal(await page.locator('#character_template img').getAttribute('loading'), null);
         assert.equal(await page.evaluate(()=>streamingFixture.onProgressStreaming===originalProgress),true,'disable during generation restores the native method');
         assert.equal(await page.locator('#cloud-lounge-accelerator-settings').count(), 0);
         assert.equal(await page.evaluate(async () => (await import('/scripts/power-user.js')).power_user.chat_truncation), 100);
@@ -367,7 +502,7 @@ try {
     await page.waitForTimeout(450);
     assert.equal(await page.locator('#cloud-lounge-accelerator-settings').count(), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS production bundle on desktop/mobile: unified grip and native order saving in collection view, recognition, empty groups, startup budget, scroll/stream glass preservation, streaming/finalization, disable and delayed startup');
+    console.log('PASS production bundle on desktop/mobile: avatar requests, history pagination, edit/resize/font remeasurement, rendering cleanup, unified grip and native order saving in collection view, recognition, empty groups, startup budget, scroll/stream glass preservation, streaming/finalization, disable and delayed startup');
 } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
