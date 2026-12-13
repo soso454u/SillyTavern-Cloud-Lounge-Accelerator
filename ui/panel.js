@@ -2,8 +2,7 @@ import { icon } from './resource-elements.js';
 import { openManual } from './manual-entry.js';
 import { createAdvancedPanel } from './advanced-panel.js';
 import { createPerformancePanel } from './performance-panel.js';
-import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize } from '../client-core.js';
-import { normalizeEmptyReplyRetryCount } from '../settings.js';
+import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize, normalizeEmptyReplyRetryCount } from '../client-core.js';
 
 import { WorldInfoPageSize, WORLD_INFO_PAGE_SIZES, WORLD_INFO_DEFAULT_PAGE_SIZE, WORLD_INFO_PAGER_SELECTOR } from '../modules/worldinfo-page-size.js';
 
@@ -387,7 +386,7 @@ export class SettingsPanel {
         }
         const page = this.pages.get(key);
         if (page.firstChild) {
-            if (key === 'mini-features') { this.startNotificationStatus(); this.startChatGuardStatus(); }
+            if (key === 'mini-features') this.startNotificationStatus();
             return;
         }
         if (key === 'main') this.mountMainPage(page);
@@ -441,7 +440,7 @@ export class SettingsPanel {
         miniPage.append(grid);
         for (const [key, title, description] of [
             ['emptyReplyRetry', '空回自动 Roll', '默认关闭；空白或 ... 回复自动重试，没有收到角色回复时也会重试'],
-            ['chatGuard', '聊天安全保护', '默认关闭；原始聊天本地快照、保存校验、版本对比与 JSONL 恢复备份'],
+            ['chatGuard', '聊天安全保护', '默认关闭；本地快照与恢复'],
             ['regexCollections', '正则分类与多选', '直接在合集里勾选、按住名称划选和拖动归组'],
             ['presetEntryActions', '预设条目分类与操作', '多层文件夹、长按多选与原始顺序，以及行内新建与复制'],
             ['presetTokenPreview', '预设实时 token', '编辑条目时即时统计原文 token'],
@@ -489,17 +488,10 @@ export class SettingsPanel {
             label.append(document.createTextNode('重试次数'), input, document.createTextNode('次（1–10）'));
             controls.append(label);
         } else if (key === 'chatGuard') {
-            const state = document.createElement('small'); state.className = 'cla-chat-guard-status'; state.setAttribute('role', 'status');
-            this.chatGuardState = state;
-            controls.append(state, createButton('检查保存状态', 'fa-solid fa-shield-halved', async () => {
-                if (this.settings.chatGuard !== true) { globalThis.toastr?.info?.('请先开启「聊天安全保护」。', 'CloudMoon · ChatGuard'); return; }
-                const result = await this.resourceOptions.checkChatGuard();
-                globalThis.toastr?.[result?.state === 'saved' ? 'success' : 'warning']?.(result?.detail ?? (result?.state === 'saved' ? '服务器内容已与本地逐字比对一致。' : '无法确认保存结果'), 'CloudMoon · ChatGuard');
-            }, 'cla-feature-action'), createButton('恢复备份', 'fa-solid fa-clock-rotate-left', async () => {
+            controls.append(createButton('恢复', 'fa-solid fa-shield-halved', async () => {
                 if (this.settings.chatGuard !== true) { globalThis.toastr?.info?.('请先开启「聊天安全保护」。', 'CloudMoon · ChatGuard'); return; }
                 await this.resourceOptions.openChatGuard();
             }, 'cla-feature-action'));
-            this.updateChatGuardStatus();
         } else if (key === 'generationSound' && this.resourceOptions?.previewGenerationSound) {
             const select = document.createElement('select');
             select.className = 'cla-sound-select'; select.setAttribute('aria-label', '提示音类型');
@@ -580,28 +572,6 @@ export class SettingsPanel {
         document.addEventListener('visibilitychange', this.notificationStatusListener);
     }
 
-    startChatGuardStatus() {
-        this.updateChatGuardStatus();
-        if (!this.resourceOptions?.subscribeChatGuardStatus || this.chatGuardStatusListener) return;
-        this.chatGuardStatusListener = this.resourceOptions.subscribeChatGuardStatus(status => {
-            this.chatGuardCurrentStatus = status; this.updateChatGuardStatus();
-        });
-    }
-
-    updateChatGuardStatus() {
-        if (!this.chatGuardState) return;
-        const status = this.chatGuardCurrentStatus ?? this.resourceOptions?.getChatGuardStatus?.();
-        if (!status) { this.chatGuardState.textContent = '本地保护未开启'; return; }
-        const size = Number.isFinite(status.bytes) ? `${(status.bytes / 1048576).toFixed(1)} MiB` : '未知';
-        const confirmed = status.confirmedAt ? ` · 最近确认 ${new Date(status.confirmedAt).toLocaleTimeString()}` : '';
-        this.chatGuardState.textContent = `${status.label ?? '本地保护未开启'} · 备份 ${size}${confirmed}${status.storageError ? ` · ${status.storageError}` : ''}`;
-    }
-
-    stopChatGuardStatus() {
-        this.chatGuardStatusListener?.();
-        this.chatGuardStatusListener = null;
-    }
-
     stopNotificationStatus() {
         if (!this.notificationStatusListener) return;
         window.removeEventListener('focus', this.notificationStatusListener);
@@ -617,10 +587,7 @@ export class SettingsPanel {
     }
 
     refresh({ opening = false } = {}) {
-        if (this.activePage === 'mini-features') {
-            this.updateNotificationStatus();
-            this.stopChatGuardStatus(); this.startChatGuardStatus();
-        }
+        if (this.activePage === 'mini-features') this.updateNotificationStatus();
         if (!this.root || this.activePage !== 'main' || (!opening && this.drawerIcon?.classList.contains('down'))) return;
         if (this.refreshPromise) return this.refreshPromise;
         const root = this.root;
@@ -644,7 +611,6 @@ export class SettingsPanel {
 
     closeEntries() {
         this.stopNotificationStatus();
-        this.stopChatGuardStatus();
         this.resourceEntry?.close();
         this.transferEntry?.close();
     }
@@ -656,7 +622,6 @@ export class SettingsPanel {
         this.stopChatDisplay();
         this.root?.remove();
         this.notificationState = this.notificationAuthorize = null;
-        this.chatGuardState = null; this.chatGuardCurrentStatus = null;
         this.pages = null;
         this.refreshPromise = null;
         this.root = this.drawerIcon = this.advanced = this.performance = null;

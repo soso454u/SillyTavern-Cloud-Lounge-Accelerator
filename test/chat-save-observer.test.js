@@ -45,7 +45,7 @@ test('does not trust a resolved native save when the server differs or cannot be
     assert.equal(unreadable.protectedSnapshots.length, 1);
 });
 
-test('preserves native arguments, failures and never adds force or retries a save', async t => {
+test('a thrown request can still be confirmed when the server wrote it; native arguments and errors are preserved', async t => {
     const original = captured();
     let calls = 0, received;
     const f = fixture(t);
@@ -54,9 +54,21 @@ test('preserves native arguments, failures and never adds force or retries a sav
     await assert.rejects(f.host.getContext().saveChat({ chatName: 'chat' }), /save failed/);
     assert.equal(calls, 1); assert.equal(received.args.length, 1);
     assert.equal(received.args[0].force, undefined);
-    assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.SAVE_FAILED);
-    assert.equal(f.protectedSnapshots.length, 1);
+    assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.SAVED);
+    assert.equal(f.protectedSnapshots.length, 0);
     assert.deepEqual(original.messages, captured().messages);
+});
+
+test('a thrown request with an unreadable server is unknown, protected and never retried', async t => {
+    let saves = 0;
+    const f = fixture(t);
+    f.host.getContext = () => ({ async saveChat() { saves++; throw new Error('client disconnected'); } });
+    f.observer.stop(); f.observer.start(f.host);
+    f.observer.fetchImpl = async () => { throw new Error('still offline'); };
+    await assert.rejects(f.host.getContext().saveChat(), /client disconnected/);
+    assert.equal(saves, 1);
+    assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.UNKNOWN);
+    assert.equal(f.protectedSnapshots.length, 1);
 });
 
 test('discards stale verification responses after a newer target check', async t => {
@@ -73,6 +85,17 @@ test('discards stale verification responses after a newer target check', async t
     assert.equal(oldResult, 'native-result');
     assert.notEqual(newResult.state, undefined);
     assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.SAVED);
+});
+
+test('verification timeout aborts only the read and leaves save result unknown', async t => {
+    const f = fixture(t); f.observer.timeoutMs = 5;
+    f.observer.fetchImpl = (url, init) => new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+    const result = await f.host.getContext().saveChat();
+    assert.equal(result, 'native-result');
+    assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.UNKNOWN);
+    assert.match(f.statuses.at(-1).detail, /aborted/);
 });
 
 test('stop restores the original context API and does not delete recovery data', () => {

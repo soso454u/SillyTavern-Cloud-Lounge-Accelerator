@@ -24,7 +24,7 @@ const methodStart = nativeManager.indexOf('    makeDraggable() {');
 assert.ok(methodStart>=0);
 const method = nativeManager.slice(methodStart,nativeManager.indexOf('\n    }',methodStart)+6).trim();
 sources.set('/native-sortable.js', `const isMobile=()=>matchMedia('(pointer:coarse)').matches;export function ${method}`);
-for (const file of ['style.css', ...['preset-drag-guard', 'preset-entry-actions', 'preset-entry-groups', 'preset-grouped-drag', 'preset-fold-motion', 'preset-entry-selection', 'preset-scroll-anchor', 'preset-folder-model', 'preset-section-boundaries', 'preset-row-index', 'preset-method-hooks', 'preset-sortable-setup'].map(name => `modules/${name}.js`)]) {
+for (const file of ['style.css', ...['preset-drag-guard', 'preset-entry-actions', 'preset-entry-groups', 'preset-grouped-drag', 'preset-fold-motion', 'preset-entry-selection', 'preset-scroll-anchor', 'preset-folder-model', 'preset-section-boundaries', 'preset-row-index', 'preset-method-hooks', 'preset-sortable-setup', 'preset-name-fit'].map(name => `modules/${name}.js`)]) {
     sources.set(`/${file}`, await readFile(new URL(`../${file === 'style.css' ? 'dist/style.css' : file}`, import.meta.url), 'utf8'));
 }
 sources.set('/adapters/preset-panel.js', await readFile(new URL('../adapters/preset-panel.js', import.meta.url), 'utf8'));

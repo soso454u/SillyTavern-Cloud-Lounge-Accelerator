@@ -1,4 +1,6 @@
-import { CLIENT_VERSION, normalizeChatPageSize, normalizeChatTags } from './client-core.js';
+import { CLIENT_VERSION, normalizeChatPageSize, normalizeChatTags, normalizeEmptyReplyRetryCount } from './client-core.js';
+
+export { normalizeEmptyReplyRetryCount } from './client-core.js';
 
 const defaults = normalizeSettings();
 Object.freeze(defaults.resourceChatTags);
@@ -6,10 +8,6 @@ export const DEFAULT_SETTINGS = Object.freeze(defaults);
 
 export function normalizeGenerationSoundVolume(value) {
     return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
-}
-
-export function normalizeEmptyReplyRetryCount(value) {
-    return Number.isFinite(value) ? Math.round(Math.max(1, Math.min(10, value))) : 3;
 }
 
 export function normalizeSettings(value) {

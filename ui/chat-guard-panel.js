@@ -1,5 +1,3 @@
-import { snapshotToJsonl } from '../modules/chat-guard-core.js';
-
 function node(tag, text, className) {
     const element = document.createElement(tag);
     if (className) element.className = className;
@@ -22,8 +20,8 @@ function bytes(value) {
     while (value >= 1024 && index < units.length - 1) { value /= 1024; index++; }
     return `${value.toFixed(index ? 1 : 0)} ${units[index]}`;
 }
-function download(snapshot) {
-    const blob = new Blob([snapshotToJsonl(snapshot)], { type: 'application/x-ndjson;charset=utf-8' });
+function download(snapshot, guard) {
+    const blob = new Blob([guard.exportSnapshot(snapshot)], { type: 'application/x-ndjson;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url; anchor.download = `CloudMoon-${snapshot.identity.kind === 'group' ? 'group' : snapshot.identity.avatar}-${snapshot.identity.chatId}-${snapshot.recordId}.jsonl`
@@ -57,7 +55,7 @@ export async function openChatGuardPanel(guard) {
                 preview.textContent = JSON.stringify({ chat_metadata: snapshot.header.chat_metadata,
                     messages: snapshot.messages.slice(0, 3), omittedMessages: Math.max(0, snapshot.messages.length - 3) }, null, 2);
                 preview.hidden = false;
-            }), button('下载 JSONL', async () => download(await guard.readSnapshot(record.id))), button('对比服务器', async () => {
+            }), button('下载 JSONL', async () => download(await guard.readSnapshot(record.id), guard)), button('对比服务器', async () => {
                 const result = await guard.compareSnapshot(record.id);
                 preview.textContent = JSON.stringify({ result: result.state, detail: result.detail,
                     localHash: result.localHash, serverHash: result.remoteHash,
@@ -68,7 +66,11 @@ export async function openChatGuardPanel(guard) {
             row.append(title, detail, actions, preview); list.append(row);
         }
     };
-    body.append(status, button('检查当前聊天保存状态', async () => {
+    body.append(status, button('导出当前聊天', async () => {
+        const snapshot = guard.currentSnapshot();
+        if (!snapshot) throw new Error('当前没有可导出的聊天');
+        download(snapshot, guard);
+    }), button('检查当前聊天保存状态', async () => {
         const result = await guard.checkNow();
         globalThis.toastr?.[result.state === 'saved' ? 'success' : 'warning']?.(result.detail ?? (result.state === 'saved' ? '服务器内容已与本地逐字比对一致。' : '未能确认保存，请检查版本或网络。'), 'CloudMoon · ChatGuard');
         await refresh();

@@ -26,6 +26,7 @@ export class ChatGuard {
     }
 
     async start() {
+        if (this.stopPromise) await this.stopPromise;
         if (this.started) return true;
         if (!this.eventSource?.on || !this.getAccountHandle || !this.store) return false;
         const generation = ++this.generation;
@@ -78,6 +79,11 @@ export class ChatGuard {
         if (!snapshot) return null;
         let draft = this.drafts.get(snapshot.key);
         if (draft) {
+            const active = this.drafts.get(this.activeKey);
+            if (active && active !== draft && active.dirty) {
+                this.w.clearTimeout(active.timer); active.full = true; active.protect = true;
+                this.enqueue(() => this.flush(active, 'chat-switch'));
+            }
             this.activeKey = snapshot.key;
             return draft;
         }
@@ -121,9 +127,15 @@ export class ChatGuard {
         if (!this.started || !this.account) return;
         const snapshot = this.contextSnapshot();
         if (!snapshot) return;
-        const previous = this.drafts.get(snapshot.key) ?? this.drafts.get(this.activeKey);
-        if (previous?.dirty) this.scheduleFlush(previous, 'chat-switch', true, true);
-        if (previous) this.w.clearTimeout(previous.timer);
+        const previous = this.drafts.get(snapshot.key);
+        const active = this.drafts.get(this.activeKey);
+        for (const old of new Set([previous, active].filter(Boolean))) {
+            this.w.clearTimeout(old.timer);
+            if (old.dirty) {
+                old.full = true; old.protect = true;
+                this.enqueue(() => this.flush(old, 'chat-switch'));
+            }
+        }
         const draft = { snapshot, parent: previous?.parent ?? null, changes: new Map(), dirty: true, full: true,
             sinceCheckpoint: 0, timer: null, revision: 0, loading: true };
         this.drafts.set(snapshot.key, draft); this.activeKey = snapshot.key;
@@ -170,6 +182,7 @@ export class ChatGuard {
         if (draft.loading) { this.scheduleFlush(draft, reason, draft.full, draft.protect); return draft.snapshot; }
         if (this.scheduler?.schedule) await this.scheduler.schedule(() => undefined, { priority: 1 });
         const checkpoint = draft.full || !draft.parent || draft.sinceCheckpoint >= SNAPSHOT_LIMITS.checkpointInterval;
+        const revision = draft.revision;
         const snapshot = { ...draft.snapshot, header: cloneChatValue(draft.snapshot.header),
             messages: cloneChatValue(draft.snapshot.messages) };
         const hash = await snapshotHash(snapshot);
@@ -179,7 +192,9 @@ export class ChatGuard {
         const result = await this.store.append(record);
         if (!result) return snapshot;
         snapshot.recordId = record.id; draft.snapshot.recordId = record.id;
-        draft.parent = record; draft.changes.clear(); draft.dirty = draft.loading;
+        draft.parent = record;
+        for (const { index, message } of changes) if (draft.changes.get(index) === message) draft.changes.delete(index);
+        draft.dirty = draft.revision !== revision;
         draft.full = false; draft.protect = false; draft.sinceCheckpoint = checkpoint ? 0 : draft.sinceCheckpoint + 1;
         this.afterUsage(result);
         return snapshot;
@@ -203,6 +218,7 @@ export class ChatGuard {
 
     async protectSnapshot(captured, reason, remote = null) {
         if (!this.started || !captured?.key) return;
+        if (captured.recordId) this.enqueue(() => this.store.update(captured.recordId, { protected: true }));
         const draft = this.drafts.get(captured.key);
         if (draft) {
             draft.dirty = true;
@@ -269,9 +285,15 @@ export class ChatGuard {
     }
 
     exportSnapshot(snapshot) { return snapshotToJsonl(snapshot); }
+    currentSnapshot() {
+        const draft = this.drafts.get(this.activeKey);
+        const snapshot = draft?.snapshot ?? this.contextSnapshot();
+        return snapshot ? { ...snapshot, header: cloneChatValue(snapshot.header), messages: cloneChatValue(snapshot.messages), recordId: snapshot.recordId ?? 'current-memory' } : null;
+    }
 
     stop() {
-        if (!this.started && !this.observer.started) { this.store.close(); return; }
+        if (this.stopPromise) return this.stopPromise;
+        if (!this.started && !this.observer.started) { this.store.close(); return Promise.resolve(); }
         this.started = false; this.generation++;
         for (const [event, callback] of this.bindings) this.eventSource.removeListener(event, callback);
         this.bindings = []; this.observer.stop();
@@ -282,7 +304,9 @@ export class ChatGuard {
             return this.enqueue(() => this.flush(draft, 'stop'));
         })) : Promise.resolve();
         // Stop must not delete data. Closing happens after already captured work.
-        void pending.finally(() => { this.drafts.clear(); this.store.close(); });
+        this.stopPromise = pending.finally(() => { this.drafts.clear(); this.store.close(); })
+            .finally(() => { this.stopPromise = null; });
         this.listeners.clear(); this.account = null; this.activeKey = null;
+        return this.stopPromise;
     }
 }

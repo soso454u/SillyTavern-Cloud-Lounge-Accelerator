@@ -1,4 +1,8 @@
 export const CLIENT_VERSION = '2.4.24';
+
+export function normalizeEmptyReplyRetryCount(value) {
+    return Number.isFinite(value) ? Math.round(Math.max(1, Math.min(10, value))) : 3;
+}
 export const CHAT_PAGE_SIZE = 5;
 export const CHAT_PAGE_SIZE_MIN = 1;
 export const CHAT_PAGE_SIZE_MAX = 50;

@@ -101,17 +101,17 @@ export function createDeferredRuntime({
     const generationNotification = new GenerationNotification();
     const miniFeatures = new MiniFeatures({ regions: new MiniFeatureRegions(), factories: {
         chatGuard: async () => {
-            const { ChatGuard } = await import('./chat-guard.js');
+            const { ChatGuard } = await import('./chat-safety.js');
             return new ChatGuard({ eventSource, eventTypes, scheduler, host: globalThis.SillyTavern,
                 getContext: () => scriptApi.getContext(), getRequestHeaders,
                 getAccountHandle: async () => {
                     const users = await import('../../../../user.js');
-                    if (typeof users.getCurrentUserHandle !== 'function') throw new Error('当前酒馆版本不支持账户隔离，已停用聊天备份');
+                    if (typeof users.getCurrentUserHandle !== 'function') throw new Error('酒馆账户接口不可用');
                     return users.getCurrentUserHandle();
                 } });
         },
         emptyReplyRetry: async () => {
-            const { EmptyReplyRetry } = await import('./empty-reply-retry.js');
+            const { EmptyReplyRetry } = await import('./chat-safety.js');
             return new EmptyReplyRetry({ eventSource, eventTypes,
                 getContext: () => scriptApi.getContext?.() ?? { chat, chatId: getCurrentChatId() } });
         },
@@ -177,10 +177,7 @@ export function createDeferredRuntime({
         performanceDiagnostics,
         getResourceOptions() {
             return {
-                getChatGuardStatus: () => miniFeatures.modules.chatGuard?.getStatus() ?? { enabled: false, label: '聊天安全保护未开启', bytes: 0 },
-                subscribeChatGuardStatus: listener => miniFeatures.modules.chatGuard?.subscribe(listener) ?? (() => {}),
-                openChatGuard: () => import('../ui/chat-guard-panel.js').then(({ openChatGuardPanel }) => openChatGuardPanel(miniFeatures.modules.chatGuard)),
-                checkChatGuard: () => miniFeatures.modules.chatGuard?.checkNow(),
+                openChatGuard: () => import('./chat-safety.js').then(({ openChatGuardPanel }) => openChatGuardPanel(miniFeatures.modules.chatGuard)),
                 openTransfer: () => transferMenu.open(),
                 closeTransfer: () => transferMenu.close(),
                 openExport: () => miniFeatures.modules.exportOptimization?.open(),

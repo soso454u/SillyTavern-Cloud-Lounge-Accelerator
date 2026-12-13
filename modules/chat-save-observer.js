@@ -43,8 +43,14 @@ export class ChatSaveObserver {
         let result;
         try { result = await original.apply(thisArg, args); }
         catch (error) {
-            if (key) this.setState(key, CHAT_GUARD_STATES.SAVE_FAILED, error.message);
-            if (captured) await this.protectSnapshot(captured, 'save-failed');
+            if (captured) {
+                const verification = await this.verify(captured, generation);
+                if (!verification.stale) {
+                    this.setState(key, verification.state, verification.detail ?? error.message);
+                    if (verification.state === CHAT_GUARD_STATES.SAVED) await this.confirmSnapshot(captured);
+                    else await this.protectSnapshot(captured, verification.state === CHAT_GUARD_STATES.CONFLICT ? 'save-conflict' : 'save-unknown', verification.remote);
+                }
+            } else if (key) this.setState(key, CHAT_GUARD_STATES.SAVE_FAILED, error.message);
             throw error;
         }
         // Native 1.19.1 can resolve after catching a failed request. Verify the

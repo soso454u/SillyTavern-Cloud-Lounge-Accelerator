@@ -10,7 +10,7 @@ const sources = new Map(await Promise.all([
     'index.js', 'client-core.js', 'settings.js', 'ui/panel.js', 'ui/advanced-panel.js',
     'ui/performance-panel.js', 'modules/performance-config.js', 'modules/startup-optimizer.js',
     'utils/device-profile.js', 'modules/deferred-runtime.js', 'modules/startup-diagnostics.js', 'modules/interaction-diagnostics.js', 'modules/diagnostic-source.js',
-    'modules/native-input.js', 'modules/interaction-recovery-guard.js', 'modules/mini-features.js',
+    'modules/native-input.js', 'modules/interaction-recovery-guard.js', 'modules/mini-features.js', 'ui/resource-elements.js',
 ].map(async path => [`/${path}`, await readFile(new URL(`../${path}`, import.meta.url), 'utf8')])));
 sources.set('/script.js', `
     export const chat = [];
@@ -51,6 +51,7 @@ for (const [path, name] of [
         export class ${name} {
             constructor({ onStatus } = {}) { this.onStatus = onStatus; }
             async start() { for (let i = 0; i < 4; i++) this.onStatus?.('chat', '自动'); return true; }
+            startCodeObservation() {}
             getDiagnosticSummary() { return "自动"; }
             getDiagnosticReport() { return {}; }
             setCollectionsEnabled() {}
@@ -59,6 +60,15 @@ for (const [path, name] of [
     `);
 }
 sources.set('/modules/repair.js', 'export const repairAccelerator = async () => ({});');
+sources.set('/ui/manual-entry.js', 'export const openManual = async () => {};');
+sources.set('/modules/worldinfo-page-size.js', 'export const WORLD_INFO_PAGE_SIZES=[10,25,50,100];export const WORLD_INFO_DEFAULT_PAGE_SIZE=25;export const WORLD_INFO_PAGER_SELECTOR="#world_info_pagination";export class WorldInfoPageSize {async read(){return 25}async write(){return true}}');
+sources.set('/modules/generation-notification.js', 'export class GenerationNotification {status(){return {state:"default",label:"未请求"}}show(){}stop(){}}');
+sources.set('/modules/avatar-loading.js', 'export class AvatarLoading {start(){}stop(){}}');
+sources.set('/modules/mini-feature-regions.js', 'export class MiniFeatureRegions {configure(){}allows(){return true}stop(){}getDiagnostics(){return {}}}');
+sources.set('/modules/chat-scroll-activity.js', 'export class ChatScrollActivity {constructor(){this.active=false}getReport(){return {}}stop(){}}');
+sources.set('/modules/chat-generation-code.js', 'export class ChatGenerationCode {getDiagnostics(){return {}}stop(){}}');
+sources.set('/modules/connection-tools.js', 'export class PresetConnectionSeparation {start(){}stop(){}} export class ModelListPreview {start(){}stop(){}}');
+sources.set('/utils/copy-diagnostic-text.js', 'export const copyDiagnosticText = async () => "fixture";');
 sources.set('/utils/scheduler.js', await readFile(new URL('../utils/scheduler.js', import.meta.url), 'utf8'));
 let performanceReads = 0;
 const moduleRequests = [];
@@ -108,7 +118,7 @@ try {
         eventSource.emit('ready');
     });
     const panelSelector = '#cloud-lounge-accelerator-settings';
-    await page.locator(panelSelector).waitFor();
+    await page.locator(panelSelector).waitFor().catch(error=>{throw new Error(pageErrors.join('\n')||error.message)});
     assert.equal(performanceReads, 0, 'closed settings drawer must leave cloud settings unread');
     await page.locator(`${panelSelector} .inline-drawer-toggle`).click();
     await page.waitForFunction(() => document.querySelector('[data-cla-performance="lazyCharacters"]')?.disabled === false);

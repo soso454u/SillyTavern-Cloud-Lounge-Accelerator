@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const types = { '.js': 'application/javascript', '.html': 'text/html' };
@@ -12,6 +12,10 @@ const server = createServer(async (request, response) => {
     try {
         const pathname = new URL(request.url, 'http://localhost').pathname;
         if (pathname === '/') { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><title>ChatGuard isolated test</title>'); return; }
+        if (pathname === '/api/chats/get') {
+            response.setHeader('Content-Type', 'application/json');
+            response.end(JSON.stringify([{ chat_metadata: { integrity: 'fake' } }, { mes: 'one', extra: { reasoning: 'raw' }, swipes: ['one', 'alternative'] }])); return;
+        }
         const file = path.resolve(root, '.' + pathname);
         if (!file.startsWith(path.resolve(root) + path.sep)) { response.writeHead(403).end(); return; }
         response.setHeader('Content-Type', types[path.extname(file)] ?? 'text/plain');
@@ -21,9 +25,13 @@ const server = createServer(async (request, response) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}`;
 const systemChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const executablePath = process.env.CHROME_PATH ?? (existsSync(systemChrome) ? systemChrome : undefined);
-const browser = await chromium.launch({ headless: true, executablePath });
-const context = await browser.newContext();
+const engine = process.env.CLA_BROWSER_ENGINE === 'webkit' ? webkit : chromium;
+const executablePath = engine === chromium ? process.env.CHROME_PATH ?? (existsSync(systemChrome) ? systemChrome : undefined) : undefined;
+const browser = await engine.launch({ headless: true, executablePath });
+const context = await browser.newContext(process.env.CLA_MOBILE === '1' ? {
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1',
+} : {});
 const page = await context.newPage();
 try {
     await page.goto(url);
@@ -55,6 +63,31 @@ try {
     });
     assert.equal(result.same, true); assert.equal(result.messages, 2); assert.equal(result.reasoning, 'raw');
     assert.match(result.hash, /^[a-f0-9]{64}$/); assert.equal(result.protected, true); assert.ok(result.usage > 0);
+
+    const onlineCheck = await page.evaluate(async () => {
+        const { ChatSaveObserver } = await import('/modules/chat-save-observer.js');
+        const identity = { account: 'test-account', kind: 'character', avatar: 'fake.png', chatId: 'fake-chat', characterName: 'Fake' };
+        const snapshot = { identity, key: JSON.stringify([identity.account, identity.kind, identity.avatar, identity.chatId]),
+            header: { chat_metadata: { integrity: 'fake' } }, messages: [{ mes: 'one', extra: { reasoning: 'raw' }, swipes: ['one', 'alternative'] }] };
+        const observer = new ChatSaveObserver({ getRequestHeaders: () => ({}), fetchImpl: (...args) => fetch(...args) });
+        window.fakeObserver = observer; window.fakeSnapshot = snapshot;
+        return observer.check(snapshot);
+    });
+    assert.equal(onlineCheck.state, 'saved');
+    await context.setOffline(true);
+    const offlineCheck = await page.evaluate(() => window.fakeObserver.check(window.fakeSnapshot));
+    assert.equal(offlineCheck.state, 'unknown');
+    await context.setOffline(false);
+
+    const closingPage = await context.newPage(); await closingPage.goto(url);
+    await closingPage.evaluate(async () => { const { ChatSnapshotStore } = await import('/modules/chat-snapshot-store.js'); const store = new ChatSnapshotStore(); await store.open(); });
+    await closingPage.close();
+    const reopenedPage = await context.newPage(); await reopenedPage.goto(url);
+    const afterClose = await reopenedPage.evaluate(async () => {
+        const { ChatSnapshotStore } = await import('/modules/chat-snapshot-store.js');
+        const store = new ChatSnapshotStore(); await store.open(); const snapshot = await store.read('delta'); store.close(); return snapshot.messages.length;
+    });
+    assert.equal(afterClose, 2); await reopenedPage.close();
 
     const other = await context.newPage(); await other.goto(url);
     const concurrent = await Promise.all([page, other].map((tab, index) => tab.evaluate(async index => {
@@ -106,5 +139,6 @@ try {
         return { elapsed, bytes, messages: restored.messages.length, edited: restored.messages[11].mes };
     });
     assert.equal(performance.messages, 2000); assert.equal(performance.edited, 'edited-11');
-    console.log(JSON.stringify({ indexedDB: result, concurrentPages: concurrent, largeChat: performance }, null, 2));
+    console.log(JSON.stringify({ engine: process.env.CLA_BROWSER_ENGINE ?? 'chromium', mobile: process.env.CLA_MOBILE === '1',
+        indexedDB: result, concurrentPages: concurrent, largeChat: performance }, null, 2));
 } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }

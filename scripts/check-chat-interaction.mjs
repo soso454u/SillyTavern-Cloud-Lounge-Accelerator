@@ -8,7 +8,7 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const prefix='/scripts/extensions/third-party/cla/';
 const assets=new Map(await Promise.all([
-    'modules/chat-optimizer.js','modules/chat-generation-code.js','modules/interaction-diagnostics.js', 'modules/diagnostic-source.js','modules/interaction-recovery-guard.js','client-core.js','utils/scheduler.js',
+    'modules/chat-optimizer.js','modules/chat-generation-code.js','modules/interaction-diagnostics.js', 'modules/diagnostic-source.js','modules/interaction-recovery-guard.js','client-core.js','utils/scheduler.js','utils/copy-diagnostic-text.js',
 ].map(async file=>[prefix+file,await readFile(new URL('../'+file,import.meta.url),'utf8')])));
 assets.set('/scripts/power-user.js','export const power_user={chat_truncation:100};');
 assets.set('/lib.js',`export const hljs={highlightElement(code){window.highlights++;code.innerHTML='<span class="hljs-keyword">'+code.textContent+'</span>';code.dataset.highlighted='yes';}};`);
@@ -49,7 +49,7 @@ try{
         const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1100,height:900},isMobile:mobile,hasTouch:mobile});
         const errors=[];page.on('pageerror',error=>errors.push(error.message));
         await page.goto('http://127.0.0.1:'+server.address().port);
-        await page.waitForFunction(()=>window.ready&&highlights===18);
+        await page.waitForFunction(()=>window.ready&&highlights===18).catch(error=>{throw new Error(errors.join('\n')||error.message);});
         assert.equal(await page.evaluate(()=>originalButtons.every(button=>button.isConnected)),true,'preserve native button identities across all highlights');
         assert.equal(await page.locator('.code-copy').count(),18);
         assert.equal(await page.locator('code').first().textContent(),'const value0 = 0;','highlighting preserves the original code text');

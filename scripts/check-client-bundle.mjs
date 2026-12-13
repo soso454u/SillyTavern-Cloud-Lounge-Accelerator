@@ -17,10 +17,14 @@ const styleUrl = pluginRoot + manifest.css;
 assets.set(styleUrl, await readFile(new URL('../' + manifest.css.split('?')[0], import.meta.url), 'utf8'));
 assets.set('/script.js', `
     export const chat = [];
+    export const characters = [{avatar:'fixture.png',name:'Fixture',chat:'fixture-chat'}];
+    export const groups = [];
+    export let chat_metadata = {integrity:'fixture-integrity'};
     export const main_api='openai'; export let online_status='no_connection';
     export const markConnected=()=>{online_status='online'};
     export const event_types = {SETTINGS_LOADED:'settings', APP_INITIALIZED:'initialized', APP_READY:'ready', CHAT_CHANGED:'chat',
-        STREAM_TOKEN_RECEIVED:'token', GENERATION_STARTED:'start', GENERATION_ENDED:'end', GENERATION_STOPPED:'stop'};
+        STREAM_TOKEN_RECEIVED:'token', GENERATION_STARTED:'start', GENERATION_ENDED:'end', GENERATION_STOPPED:'stop',
+        MESSAGE_SENT:'sent', MESSAGE_RECEIVED:'received', MESSAGE_EDITED:'edited', MESSAGE_SWIPED:'swiped', MESSAGE_DELETED:'deleted'};
     export let streamingProcessor = null;
     const handlers = new Map();
     export const eventSource = {
@@ -35,6 +39,9 @@ assets.set('/script.js', `
     export const refreshSwipeButtons = () => {};
     export const scrollChatToBottom = () => {};
     export const saveSettingsDebounced = () => { window.settingsSaves = (window.settingsSaves || 0) + 1; };
+    export const getContext = () => ({chat,characters,groups,characterId:0,groupId:null,chatId:characters[0].chat,chatMetadata:chat_metadata,
+        saveChat:async()=>undefined});
+    globalThis.SillyTavern = {getContext};
     class FixtureProcessor {
         constructor() { this.type='normal'; this.running=true; this.renders=[]; }
         async onProgressStreaming(id, text, final) {
@@ -57,7 +64,8 @@ assets.set('/scripts/extensions.js', `export const extension_settings = {cloud_l
 assets.set('/scripts/power-user.js', 'export const power_user = {chat_truncation:100,streaming_fps:30,stream_fade_in:true};');
 assets.set('/lib.js', 'export const hljs = {highlightElement() {}, highlightBlock() {}, highlightAll() {}};');
 assets.set('/scripts/openai.js', 'export const promptManager = null;');
-assets.set('/scripts/popup.js', 'export const Popup = {util:{popups:[]},show:{confirm:async()=>0}};');
+assets.set('/scripts/popup.js', `export const POPUP_TYPE={TEXT:'text'};export class Popup{constructor(body){this.body=body;this.dlg=document.createElement('div');this.dlg.append(body)}show(){document.body.append(this.dlg);return Promise.resolve(0)}}Popup.util={popups:[]};Popup.show={confirm:async()=>true};`);
+assets.set('/scripts/user.js', 'export const getCurrentUserHandle=()=>"fixture-user";');
 assets.set('/scripts/secrets.js', 'export const SECRET_KEYS={CUSTOM:"api_key_custom"}; export const resolveSecretKey=()=>"api_key_custom";export const secret_state={}; export async function deleteSecret() {}');
 assets.set('/scripts/tokenizers.js','export const countTokensOpenAIAsync=async()=>0;export const getTokenizerModel=()=>"fixture";');
 assets.set('/scripts/group-chats.js', 'export const selected_group=null; export const groups=[];');
@@ -566,6 +574,31 @@ try {
             window.streamingFixture=native.beginStream();window.originalProgress=streamingFixture.onProgressStreaming;
             await native.eventSource.emit('token','pending');
         });
+        await page.getByRole('tab',{name:'小功能',exact:true}).click();
+        await page.evaluate(async()=>{
+            const native=await import('/script.js');
+            native.chat.splice(0,native.chat.length,{mes:'raw chat',swipes:['raw chat','candidate'],extra:{reasoning:'raw reasoning'}});
+            window.guardNotices=[];
+            window.toastr={error:(...args)=>guardNotices.push(['error',...args]),warning:(...args)=>guardNotices.push(['warning',...args]),info:(...args)=>guardNotices.push(['info',...args]),success:(...args)=>guardNotices.push(['success',...args])};
+            window.fixtureNativeFetch=window.fetch;
+            window.fetch=async(input,init)=>String(input).includes('/api/chats/get')
+                ? new Response(JSON.stringify([{chat_metadata:native.chat_metadata},...native.chat]),{status:200,headers:{'Content-Type':'application/json'}})
+                : window.fixtureNativeFetch(input,init);
+        });
+        await mini.locator('[data-cla-setting="chatGuard"]').check();
+        await page.waitForTimeout(500);
+        assert.equal(await page.evaluate(()=>new Promise((resolve,reject)=>{
+            const request=indexedDB.open('cloudmoon-chat-guard',1);
+            request.onsuccess=()=>{const db=request.result;const read=db.transaction('snapshots').objectStore('snapshots').getAll();read.onsuccess=()=>{resolve(read.result.length>0);db.close()};read.onerror=()=>reject(read.error)};
+            request.onerror=()=>reject(request.error);
+        })), true, 'enabling ChatGuard writes the initial raw snapshot');
+        await mini.locator('[data-cla-feature="chatGuard"] button').click();
+        await page.locator('.cla-chat-guard-popup .cla-chat-guard-record').waitFor();
+        await page.locator('.cla-chat-guard-popup button').filter({hasText:'检查当前聊天保存状态'}).click();
+        await page.waitForFunction(()=>document.querySelector('.cla-chat-guard-storage')?.textContent.includes('已确认保存'));
+        await page.locator('.cla-chat-guard-record button').filter({hasText:'预览'}).first().click();
+        await page.waitForFunction(()=>document.querySelector('.cla-chat-guard-preview')?.textContent.includes('raw reasoning'));
+        await page.evaluate(()=>document.querySelector('.cla-chat-guard-popup')?.remove());
         await page.evaluate(() => accelerator.onDisable());
         assert.equal(await page.locator('[data-cla-avatar-hints]').count(), 0);
         assert.equal(await page.locator('#user_avatar_block img').getAttribute('loading'), 'eager');
@@ -580,6 +613,9 @@ try {
         assert.equal(await page.locator('.cla-secret-batch-toolbar, .cla-secret-batch-choice').count(), 0);
         assert.equal(await page.locator('.cla-secret-batch-mode').count(), 0);
         assert.equal(await page.locator('#cla-transfer-menu').count(), 0);
+        assert.equal(await page.evaluate(()=>new Promise((resolve,reject)=>{
+            const request=indexedDB.open('cloudmoon-chat-guard',1);request.onsuccess=()=>{const db=request.result;const read=db.transaction('snapshots').objectStore('snapshots').getAll();read.onsuccess=()=>{resolve(read.result.length>0);db.close()};read.onerror=()=>reject(read.error)};request.onerror=()=>reject(request.error);
+        })), true, 'disabling ChatGuard preserves recovery data');
         assert.deepEqual(errors, []);
         await page.close();
     }

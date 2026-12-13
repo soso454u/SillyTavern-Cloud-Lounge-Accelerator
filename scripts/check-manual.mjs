@@ -17,7 +17,6 @@ const prefix = '/scripts/extensions/third-party/cloudmoon-fixture/';
 const chunks = await readdir(path.join(root, 'dist'));
 const manualChunk = chunks.find(name => /^manual-.*\.js$/.test(name));
 const exportChunk = chunks.find(name => /^export-optimizer-.*\.js$/.test(name));
-const soundChunk = chunks.find(name => /^generation-sound-.*\.js$/.test(name));
 assert.ok(manualChunk);
 const nativeStyle = await readFile(path.join(native, 'style.css'), 'utf8');
 const buttonStyle = nativeStyle.match(/^\.menu_button \{[\s\S]*?^\}/m)?.[0];
@@ -48,7 +47,7 @@ ${template}<script src="/lib/jquery.js"></script><script>window.toastr={options:
 <script type="module">
 import {SettingsPanel} from '${prefix}ui/panel.js';import {normalizeSettings} from '${prefix}settings.js';
 import {openManual} from '${prefix}dist/${manualChunk}';window.openBuiltManual=openManual;
-import {ExportOptimizer} from '${prefix}dist/${exportChunk}';import {GenerationSound} from '${prefix}dist/${soundChunk}';
+import {ExportOptimizer} from '${prefix}dist/${exportChunk}';import {GenerationSound} from '${prefix}modules/generation-sound.js';
 import {eventSource,event_types} from '/scripts/events.js';window.events=eventSource;window.eventTypes=event_types;
 window.generating=false;window.message={mes:'正文'};window.soundPlays=0;
 window.sound=new GenerationSound({eventSource,eventTypes:event_types,chat:[message],getCurrentChatId:()=> 'chat',isGenerating:()=>generating});
