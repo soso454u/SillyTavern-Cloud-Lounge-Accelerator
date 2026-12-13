@@ -21,6 +21,7 @@ export function normalizeSettings(value) {
         chatRendering: source.chatRendering === true,
         emptyReplyRetry: source.emptyReplyRetry === true,
         emptyReplyRetryCount: normalizeEmptyReplyRetryCount(source.emptyReplyRetryCount),
+        chatGuard: source.chatGuard === true,
         exportOptimization: source.exportOptimization === true,
         generationSound: source.generationSound === true,
         generationNotification: source.generationNotification === true,

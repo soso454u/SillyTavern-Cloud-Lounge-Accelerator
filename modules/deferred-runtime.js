@@ -100,6 +100,16 @@ export function createDeferredRuntime({
     const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
     const generationNotification = new GenerationNotification();
     const miniFeatures = new MiniFeatures({ regions: new MiniFeatureRegions(), factories: {
+        chatGuard: async () => {
+            const { ChatGuard } = await import('./chat-guard.js');
+            return new ChatGuard({ eventSource, eventTypes, scheduler, host: globalThis.SillyTavern,
+                getContext: () => scriptApi.getContext(), getRequestHeaders,
+                getAccountHandle: async () => {
+                    const users = await import('../../../../user.js');
+                    if (typeof users.getCurrentUserHandle !== 'function') throw new Error('当前酒馆版本不支持账户隔离，已停用聊天备份');
+                    return users.getCurrentUserHandle();
+                } });
+        },
         emptyReplyRetry: async () => {
             const { EmptyReplyRetry } = await import('./empty-reply-retry.js');
             return new EmptyReplyRetry({ eventSource, eventTypes,
@@ -167,6 +177,10 @@ export function createDeferredRuntime({
         performanceDiagnostics,
         getResourceOptions() {
             return {
+                getChatGuardStatus: () => miniFeatures.modules.chatGuard?.getStatus() ?? { enabled: false, label: '聊天安全保护未开启', bytes: 0 },
+                subscribeChatGuardStatus: listener => miniFeatures.modules.chatGuard?.subscribe(listener) ?? (() => {}),
+                openChatGuard: () => import('../ui/chat-guard-panel.js').then(({ openChatGuardPanel }) => openChatGuardPanel(miniFeatures.modules.chatGuard)),
+                checkChatGuard: () => miniFeatures.modules.chatGuard?.checkNow(),
                 openTransfer: () => transferMenu.open(),
                 closeTransfer: () => transferMenu.close(),
                 openExport: () => miniFeatures.modules.exportOptimization?.open(),

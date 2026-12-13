@@ -50,6 +50,7 @@ test('migrates legacy expert settings into three user-facing switches', () => {
         chatRendering: false,
         emptyReplyRetry: false,
         emptyReplyRetryCount: 3,
+        chatGuard: false,
         autoConnect: true,
         exportOptimization: false,
         generationSound: false,

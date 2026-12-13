@@ -49,7 +49,7 @@ export class MiniFeatures {
                         this.active.add(key);
                         try {
                             const started = await module.start();
-                            if (key === 'regexUiAdapter' && started === false) this.stopModule(key);
+                            if (started === false) this.stopModule(key);
                         }
                         catch (error) { this.stopModule(key); throw error; }
                     }
@@ -65,6 +65,7 @@ export class MiniFeatures {
         if (this.regions?.allows(key) === false) return false;
         if (key === 'generationSound') return settings.generationSound === true || settings.generationNotification === true;
         if (key === 'emptyReplyRetry') return settings.emptyReplyRetry === true;
+        if (key === 'chatGuard') return settings.chatGuard === true;
         if (key === 'regexUiAdapter') return Boolean(settings.chatOptimization || settings.regexCollections !== false);
         return settings[key] !== false;
     }

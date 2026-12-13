@@ -83,6 +83,15 @@
 .cla-panel .cla-sound-volume output { min-width: 3.5em; font-variant-numeric: tabular-nums; }
 .cla-panel .cla-empty-retry-count { display: flex; align-items: center; gap: 0.4em; flex-wrap: wrap; font-size: 0.85em; }
 .cla-panel .cla-empty-retry-count input { box-sizing: border-box; width: 4.5em; min-width: 0; margin: 0; padding: 0.2em 0.35em; font: inherit; }
+.cla-panel .cla-chat-guard-status { flex-basis: 100%; overflow-wrap: anywhere; }
+.cla-chat-guard-panel { display: grid; gap: 0.75rem; min-width: 0; }
+.cla-chat-guard-panel > p { margin: 0; }
+.cla-chat-guard-list { display: grid; gap: 0.55rem; min-width: 0; }
+.cla-chat-guard-record { display: grid; gap: 0.3rem; min-width: 0; padding: 0.55rem; border: 1px solid var(--SmartThemeBorderColor, currentColor); border-radius: 0.5rem; }
+.cla-chat-guard-record small { overflow-wrap: anywhere; }
+.cla-chat-guard-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.cla-chat-guard-actions .menu_button { width: auto; min-width: 0; margin: 0; }
+.cla-chat-guard-preview { max-height: 20rem; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8em; }
 
 [data-cloudmoon-export] .cla-export-actions {
     display: flex;

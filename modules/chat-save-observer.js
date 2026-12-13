@@ -2,8 +2,8 @@ import { CHAT_GUARD_STATES, chatKey, chatRequest, readChatResponse, snapshotHash
 
 export class ChatSaveObserver {
     constructor({ getContext, getRequestHeaders, fetchImpl = globalThis.fetch, onStatus = () => {},
-        captureForSave = () => null, protectSnapshot = async () => {}, timeoutMs = 20000, windowRef = globalThis }) {
-        Object.assign(this, { getContext, getRequestHeaders, fetchImpl, onStatus, captureForSave, protectSnapshot, timeoutMs, w: windowRef });
+        captureForSave = () => null, protectSnapshot = async () => {}, confirmSnapshot = async () => {}, timeoutMs = 20000, windowRef = globalThis }) {
+        Object.assign(this, { getContext, getRequestHeaders, fetchImpl, onStatus, captureForSave, protectSnapshot, confirmSnapshot, timeoutMs, w: windowRef });
         this.states = new Map(); this.generations = new Map(); this.started = false;
     }
 
@@ -54,6 +54,7 @@ export class ChatSaveObserver {
         if (verification.stale) return result;
         if (verification.state === CHAT_GUARD_STATES.SAVED) {
             this.setState(key, CHAT_GUARD_STATES.SAVED);
+            await this.confirmSnapshot(captured);
         } else {
             this.setState(key, verification.state, verification.detail);
             await this.protectSnapshot(captured, verification.state === CHAT_GUARD_STATES.CONFLICT ? 'save-conflict' : 'save-unknown', verification.remote);

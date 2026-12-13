@@ -543,7 +543,7 @@ try {
         const mini=page.locator('[data-cla-page="mini-features"]');
         assert.equal(await mini.locator('[data-cla-setting="autoConnect"]').isChecked(), true);
         assert.deepEqual(await mini.locator('input[type="checkbox"]:not(:checked)').evaluateAll(inputs => inputs.map(input => input.dataset.claSetting)),
-            ['emptyReplyRetry', 'exportOptimization', 'generationNotification', 'generationSound']);
+            ['emptyReplyRetry', 'chatGuard', 'exportOptimization', 'generationNotification', 'generationSound']);
         await page.screenshot({ path: join(tmpdir(), 'cla-mini-features-' + (options.isMobile ? 'touch' : 'desktop') + '.png') });
         await mini.locator('summary').filter({ has: page.getByText('条目转移', { exact: true }) }).click();
         await mini.locator('[data-cla-setting="transferWandShortcut"]').check();
