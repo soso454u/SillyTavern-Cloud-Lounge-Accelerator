@@ -199,3 +199,44 @@ test('an immediate restart waits for the previous stop flush and does not close 
     assert.equal(f.guard.started, true);
     assert.ok(f.store.records.some(record => record.length === 2));
 });
+
+test('empty or greeting-only memory requires an unverified export warning', async t => {
+    const f = fixture(t, context([{ mes: 'one' }, { mes: 'two' }])); await f.guard.start(); await f.guard.queue;
+    f.current.chat = [{ mes: 'greeting' }]; f.guard.captureLoad('chat-load'); await f.guard.queue;
+    const assessment = await f.guard.assessCurrentSnapshot();
+    assert.ok(assessment.warnings.some(message => message.includes('一条消息')));
+    f.current.chat = []; f.guard.captureLoad('chat-load'); await f.guard.queue;
+    const empty = await f.guard.assessCurrentSnapshot();
+    assert.ok(empty.warnings.some(message => message.includes('没有任何消息')));
+    assert.ok(empty.warnings.some(message => message.includes('无法证明内存完整')));
+});
+
+test('pagehide immediately queues dirty drafts without waiting for a frame or the debounce timer', async t => {
+    const listeners = new Map();
+    const documentListeners = new Map();
+    const f = fixture(t);
+    f.guard.w = { setTimeout, clearTimeout, document: { hidden: false,
+        addEventListener: (name, callback) => documentListeners.set(name, callback),
+        removeEventListener: name => documentListeners.delete(name) },
+        addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) };
+    f.guard.scheduler = { schedule: () => { throw new Error('pagehide must not wait for a frame'); } };
+    await f.guard.start(); await f.guard.queue;
+    f.current.chat.push({ mes: 'last before close' }); f.guard.captureMutation('MESSAGE_RECEIVED', 1);
+    listeners.get('pagehide')(); await f.guard.queue;
+    const latest = await f.store.latest(f.store.records[0].key);
+    assert.equal(latest.length, 2);
+    assert.equal(latest.reason, 'pagehide');
+});
+
+test('a corrupt latest chain is isolated while valid memory receives a new full checkpoint', async t => {
+    const f = fixture(t); await f.guard.start(); await f.guard.queue;
+    const original = f.store.records[0];
+    f.store.read = async () => { throw new Error('damaged snapshot'); };
+    f.current.chat = [{ mes: 'valid memory after corruption' }]; f.guard.captureLoad('chat-load'); await f.guard.queue;
+    assert.equal(f.store.records.find(record => record.id === original.id).protected, true);
+    const replacement = f.store.records.find(record => record.id !== original.id);
+    assert.equal(replacement.checkpoint, true);
+    assert.equal(replacement.parentId, null);
+    assert.equal(replacement.messages[0].mes, 'valid memory after corruption');
+    assert.match(f.guard.getStatus().storageError, /damaged snapshot/);
+});

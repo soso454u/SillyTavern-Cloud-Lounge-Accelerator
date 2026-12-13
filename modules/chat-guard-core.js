@@ -2,6 +2,7 @@ export const CHAT_GUARD_STATES = Object.freeze({
     UNLOADED: 'unloaded', LOADING: 'loading', LOADED: 'loaded', LOAD_FAILED: 'load-failed',
     SAVING: 'saving', SAVED: 'saved', SAVE_FAILED: 'save-failed', UNKNOWN: 'unknown', CONFLICT: 'conflict',
 });
+export const SNAPSHOT_HASH_VERSION = 2;
 
 const SECRET_KEYS = new Set([
     'api-key', 'api_key', 'apikey', 'password', 'cookie', 'cookies', 'authorization',
@@ -87,6 +88,14 @@ function canonical(value) {
 }
 
 export function snapshotText(snapshot) {
+    const header = { ...(snapshot.header ?? {}) };
+    // Native saves intentionally replace these two display fields with
+    // "unused". Preserve and hash every other header extension field.
+    header.user_name = 'unused'; header.character_name = 'unused';
+    return JSON.stringify(canonical({ header, messages: snapshot.messages ?? [] }));
+}
+
+export function snapshotTextV1(snapshot) {
     return JSON.stringify(canonical({ chat_metadata: snapshot.header?.chat_metadata ?? {}, messages: snapshot.messages ?? [] }));
 }
 
@@ -99,6 +108,18 @@ export async function sha256Text(text, cryptoRef = globalThis.crypto) {
 
 export function snapshotHash(snapshot, cryptoRef) {
     return sha256Text(snapshotText(snapshot), cryptoRef);
+}
+
+export function snapshotHashV1(snapshot, cryptoRef) {
+    return sha256Text(snapshotTextV1(snapshot), cryptoRef);
+}
+
+export async function verifySnapshotRecordHash(snapshot, record, cryptoRef) {
+    if (!record?.hash) throw new Error('快照缺少完整性哈希，已停止恢复');
+    const actual = record.hashVersion === SNAPSHOT_HASH_VERSION
+        ? await snapshotHash(snapshot, cryptoRef) : await snapshotHashV1(snapshot, cryptoRef);
+    if (actual !== record.hash) throw new Error('快照内容哈希不匹配，可能已损坏，已停止恢复');
+    return actual;
 }
 
 export function snapshotToJsonl(snapshot) {

@@ -20,11 +20,11 @@ function bytes(value) {
     while (value >= 1024 && index < units.length - 1) { value /= 1024; index++; }
     return `${value.toFixed(index ? 1 : 0)} ${units[index]}`;
 }
-function download(snapshot, guard) {
+function download(snapshot, guard, unverified = false) {
     const blob = new Blob([guard.exportSnapshot(snapshot)], { type: 'application/x-ndjson;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
-    anchor.href = url; anchor.download = `CloudMoon-${snapshot.identity.kind === 'group' ? 'group' : snapshot.identity.avatar}-${snapshot.identity.chatId}-${snapshot.recordId}.jsonl`
+    anchor.href = url; anchor.download = `CloudMoon-${snapshot.identity.kind === 'group' ? 'group' : snapshot.identity.avatar}-${snapshot.identity.chatId}-${unverified ? 'UNVERIFIED-' : ''}${snapshot.recordId}.jsonl`
         .replace(/[^\w.\-\u4e00-\u9fff]+/g, '_');
     anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -40,7 +40,8 @@ export async function openChatGuardPanel(guard) {
     const list = node('div', null, 'cla-chat-guard-list');
     const refresh = async () => {
         const [records, current] = await Promise.all([guard.listSnapshots(), Promise.resolve(guard.getStatus())]);
-        status.textContent = `${current.label} · 本地占用 ${bytes(current.bytes)}${current.storageError ? ` · ${current.storageError}` : ''}`;
+        const persistence = current.persistence === 'granted' ? '持久存储已授权' : '浏览器可能清理存储，请导出重要副本';
+        status.textContent = `${current.label} · 本地占用 ${bytes(current.bytes)} · ${persistence}${current.pruneDegraded ? ' · 已暂停自动清理以保护其他页面版本' : ''}${current.storageError ? ` · ${current.storageError}` : ''}`;
         list.replaceChildren();
         if (!records.length) { list.append(node('p', '暂无可恢复备份。')); return; }
         for (const record of records.slice(0, 80)) {
@@ -66,10 +67,14 @@ export async function openChatGuardPanel(guard) {
             row.append(title, detail, actions, preview); list.append(row);
         }
     };
-    body.append(status, button('导出当前聊天', async () => {
-        const snapshot = guard.currentSnapshot();
+    body.append(status, button('导出当前内存', async () => {
+        const { snapshot, warnings } = await guard.assessCurrentSnapshot();
         if (!snapshot) throw new Error('当前没有可导出的聊天');
-        download(snapshot, guard);
+        if (warnings.length) {
+            const confirmed = await Popup.show.confirm('当前内存可能不完整', `${warnings.join('；')}。导出文件将标记 UNVERIFIED，不能视为完整备份。仍要导出吗？`);
+            if (!confirmed) return;
+        }
+        download(snapshot, guard, warnings.length > 0);
     }), button('检查当前聊天保存状态', async () => {
         const result = await guard.checkNow();
         globalThis.toastr?.[result.state === 'saved' ? 'success' : 'warning']?.(result.detail ?? (result.state === 'saved' ? '服务器内容已与本地逐字比对一致。' : '未能确认保存，请检查版本或网络。'), 'CloudMoon · ChatGuard');

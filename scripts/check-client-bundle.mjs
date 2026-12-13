@@ -592,8 +592,19 @@ try {
             request.onsuccess=()=>{const db=request.result;const read=db.transaction('snapshots').objectStore('snapshots').getAll();read.onsuccess=()=>{resolve(read.result.length>0);db.close()};read.onerror=()=>reject(read.error)};
             request.onerror=()=>reject(request.error);
         })), true, 'enabling ChatGuard writes the initial raw snapshot');
+        await page.evaluate(async()=>{
+            const native=await import('/script.js');
+            native.chat.push({mes:'last hidden message',extra:{reasoning:'hidden raw'}});
+            await native.eventSource.emit('received',1,'normal');
+            Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+            document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await page.waitForFunction(()=>new Promise((resolve,reject)=>{
+            const request=indexedDB.open('cloudmoon-chat-guard',1);request.onsuccess=()=>{const db=request.result;const read=db.transaction('snapshots').objectStore('snapshots').getAll();read.onsuccess=()=>{const records=read.result.sort((a,b)=>(b.sequence??b.createdAt)-(a.sequence??a.createdAt));resolve(records[0]?.length===2&&records[0]?.reason==='hidden');db.close()};read.onerror=()=>reject(read.error)};request.onerror=()=>reject(request.error);
+        }), undefined, {polling:100});
+        await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'))});
         await mini.locator('[data-cla-feature="chatGuard"] button').click();
-        await page.locator('.cla-chat-guard-popup .cla-chat-guard-record').waitFor();
+        await page.locator('.cla-chat-guard-popup .cla-chat-guard-record').first().waitFor();
         await page.locator('.cla-chat-guard-popup button').filter({hasText:'检查当前聊天保存状态'}).click();
         await page.waitForFunction(()=>document.querySelector('.cla-chat-guard-storage')?.textContent.includes('已确认保存'));
         await page.locator('.cla-chat-guard-record button').filter({hasText:'预览'}).first().click();

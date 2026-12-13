@@ -56,3 +56,13 @@ test('full records bound JSONL size and deltas avoid storing the whole message a
     assert.equal(delta.messages, undefined);
     assert.ok(delta.bytes < base.bytes / 2);
 });
+
+test('write sequence, not an older device timestamp, determines the latest retained version', () => {
+    const older = record('r1', [{ mes: 'newer content written first' }]);
+    older.createdAt = 999999; older.sequence = 1;
+    const newer = record('r2', [{ mes: 'stale content written last' }]);
+    newer.createdAt = 1; newer.sequence = 2;
+    const plan = snapshotPrunePlan([older, newer], { perChat: 1, totalBytes: 1e9 });
+    assert.equal(plan.keep.has('r2'), true);
+    assert.ok(plan.remove.includes('r1'));
+});

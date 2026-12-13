@@ -1,4 +1,4 @@
-import { snapshotToJsonl } from './chat-guard-core.js';
+import { SNAPSHOT_HASH_VERSION, snapshotToJsonl } from './chat-guard-core.js';
 
 export const SNAPSHOT_LIMITS = Object.freeze({ perChat: 8, totalBytes: 80 * 1024 * 1024, checkpointInterval: 8 });
 
@@ -41,7 +41,7 @@ export function createSnapshotRecord({ snapshot, parent = null, reason, checkpoi
     const full = checkpoint || !parent;
     const record = {
         schema: 1, id: id ?? globalThis.crypto?.randomUUID?.() ?? `${now}-${Math.random().toString(36).slice(2)}`,
-        key: snapshot.key, identity: snapshot.identity, createdAt: now, reason,
+        key: snapshot.key, identity: snapshot.identity, createdAt: now, reason, hashVersion: SNAPSHOT_HASH_VERSION,
         parentId: full ? null : parent.id, baseId: full ? null : (parent.baseId ?? parent.id),
         checkpoint: full, protected: protectedSnapshot === true, confirmedAt: null,
         header: snapshot.header, hash, length: snapshot.messages.length,
@@ -73,7 +73,7 @@ export function snapshotPrunePlan(records, { perChat = SNAPSHOT_LIMITS.perChat, 
     }
     const keep = new Set();
     for (const chatRecords of byChat.values()) {
-        chatRecords.sort((a, b) => b.createdAt - a.createdAt);
+        chatRecords.sort((a, b) => snapshotOrder(b) - snapshotOrder(a));
         const latest = chatRecords.slice(0, keepLatestOnly ? 1 : perChat);
         for (const record of [...latest, ...chatRecords.filter(item => item.protected)]) ancestors(record, byId, keep);
     }
@@ -83,7 +83,7 @@ export function snapshotPrunePlan(records, { perChat = SNAPSHOT_LIMITS.perChat, 
     // Under total pressure, ordinary non-anchor history can go first. Never
     // delete the only latest version, a protected version, or its checkpoint.
     if (bytes > totalBytes) {
-        for (const record of records.sort((a, b) => a.createdAt - b.createdAt)) {
+        for (const record of records.sort((a, b) => snapshotOrder(a) - snapshotOrder(b))) {
             if (bytes <= totalBytes) break;
             if (!keep.has(record.id) || record.protected) continue;
             const isLatest = byChat.get(record.key)?.[0]?.id === record.id;
@@ -96,6 +96,8 @@ export function snapshotPrunePlan(records, { perChat = SNAPSHOT_LIMITS.perChat, 
     return { keep, remove: records.filter(record => !keep.has(record.id) && !record.protected).map(record => record.id),
         bytes, overCapacity: bytes > totalBytes };
 }
+
+export function snapshotOrder(record) { return record.sequence ?? record.createdAt ?? 0; }
 
 function isAncestor(ancestor, record, byId) {
     let current = record;

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chatKey, chatRequest, getChatIdentity, readChatResponse, sanitizeChatValue,
-    snapshotFromContext, snapshotFromServer, snapshotHash, snapshotToJsonl } from '../modules/chat-guard-core.js';
+    snapshotFromContext, snapshotFromServer, snapshotHash, snapshotHashV1, snapshotToJsonl,
+    verifySnapshotRecordHash } from '../modules/chat-guard-core.js';
 
 const identity = { account: 'a'.repeat(64), kind: 'character', avatar: 'alice.png', chatId: 'chat-1', characterName: 'Alice' };
 const response = (value, ok = true, status = 200) => ({ ok, status, json: async () => typeof value === 'string' ? JSON.parse(value) : value });
@@ -57,4 +58,13 @@ test('SHA-256 is deterministic across object key order and detects every content
     assert.match(await snapshotHash(a), /^[a-f0-9]{64}$/);
     b.messages[0].extra.x = 2;
     assert.notEqual(await snapshotHash(a), await snapshotHash(b));
+    b.messages[0].extra.x = 1;
+    b.header.extension = { revision: 1 };
+    assert.notEqual(await snapshotHash(a), await snapshotHash(b), 'header extension data participates in the hash');
+    a.header.extension = { revision: 1 };
+    assert.equal(await snapshotHash(a), await snapshotHash(b));
+    a.header.user_name = 'native-a'; b.header.user_name = 'native-b';
+    assert.equal(await snapshotHash(a), await snapshotHash(b), 'native unused display fields are normalized');
+    await verifySnapshotRecordHash(a, { hashVersion: 1, hash: await snapshotHashV1(a) });
+    await assert.rejects(verifySnapshotRecordHash(a, { hashVersion: 2, hash: await snapshotHashV1(a) }), /哈希不匹配/);
 });
