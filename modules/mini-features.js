@@ -28,7 +28,8 @@ export class MiniFeatures {
                 if (!enabled(key)) continue;
                 const dependencies = key === 'generationSound'
                     ? ['generationSound', 'generationNotification', 'generationSoundPreset', 'generationSoundVolume']
-                    : key === 'transferTools' ? ['transferWandShortcut']
+                    : key === 'emptyReplyRetry' ? ['emptyReplyRetry', 'emptyReplyRetryCount']
+                        : key === 'transferTools' ? ['transferWandShortcut']
                         : key === 'regexUiAdapter' ? ['regexCollections'] : [key];
                 const configured = this.configured[key];
                 const needsConfigure = !configured || dependencies.some(name => configured[name] !== desired[name]);
@@ -63,6 +64,7 @@ export class MiniFeatures {
     isEnabled(key, settings) {
         if (this.regions?.allows(key) === false) return false;
         if (key === 'generationSound') return settings.generationSound === true || settings.generationNotification === true;
+        if (key === 'emptyReplyRetry') return settings.emptyReplyRetry === true;
         if (key === 'regexUiAdapter') return Boolean(settings.chatOptimization || settings.regexCollections !== false);
         return settings[key] !== false;
     }

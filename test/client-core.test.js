@@ -28,7 +28,7 @@ test('keeps every published version source in sync', async () => {
         import('../manifest.json', { with: { type: 'json' } }),
         import('../package.json', { with: { type: 'json' } }),
     ]);
-    assert.equal(CLIENT_VERSION, '2.4.23');
+    assert.equal(CLIENT_VERSION, '2.4.24');
     assert.equal(manifest.version, CLIENT_VERSION);
     assert.equal(packageJson.version, CLIENT_VERSION);
     assert.equal(ACCELERATOR_VERSION, CLIENT_VERSION);
@@ -48,7 +48,8 @@ test('migrates legacy expert settings into three user-facing switches', () => {
         chatOptimization: true,
         interactionOptimization: false,
         chatRendering: false,
-        tavernHelperChoiceGuard: false,
+        emptyReplyRetry: false,
+        emptyReplyRetryCount: 3,
         autoConnect: true,
         exportOptimization: false,
         generationSound: false,
@@ -64,6 +65,9 @@ test('migrates legacy expert settings into three user-facing switches', () => {
     });
     assert.equal(getLegacyChatTruncation({ adaptivePreviousChatTruncation: 80 }), 80);
     assert.equal(getLegacyChatTruncation({ previousChatTruncation: 50 }), 50);
+    assert.equal(normalizeSettings({ emptyReplyRetryCount: 0 }).emptyReplyRetryCount, 1);
+    assert.equal(normalizeSettings({ emptyReplyRetryCount: 99 }).emptyReplyRetryCount, 10);
+    assert.equal(normalizeSettings({ emptyReplyRetryCount: NaN }).emptyReplyRetryCount, 3);
 });
 
 test('defaults to five rendered messages and accepts a bounded user page size', () => {

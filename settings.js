@@ -8,6 +8,10 @@ export function normalizeGenerationSoundVolume(value) {
     return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
 }
 
+export function normalizeEmptyReplyRetryCount(value) {
+    return Number.isFinite(value) ? Math.round(Math.max(1, Math.min(10, value))) : 3;
+}
+
 export function normalizeSettings(value) {
     const source = value && typeof value === 'object' ? value : {};
     return {
@@ -15,7 +19,8 @@ export function normalizeSettings(value) {
         chatOptimization: source.chatOptimization ?? source.takeoverEnabled !== false,
         interactionOptimization: source.interactionOptimization !== false,
         chatRendering: source.chatRendering === true,
-        tavernHelperChoiceGuard: source.tavernHelperChoiceGuard === true,
+        emptyReplyRetry: source.emptyReplyRetry === true,
+        emptyReplyRetryCount: normalizeEmptyReplyRetryCount(source.emptyReplyRetryCount),
         exportOptimization: source.exportOptimization === true,
         generationSound: source.generationSound === true,
         generationNotification: source.generationNotification === true,

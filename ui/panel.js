@@ -3,6 +3,7 @@ import { openManual } from './manual-entry.js';
 import { createAdvancedPanel } from './advanced-panel.js';
 import { createPerformancePanel } from './performance-panel.js';
 import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize } from '../client-core.js';
+import { normalizeEmptyReplyRetryCount } from '../settings.js';
 
 import { WorldInfoPageSize, WORLD_INFO_PAGE_SIZES, WORLD_INFO_DEFAULT_PAGE_SIZE, WORLD_INFO_PAGER_SELECTOR } from '../modules/worldinfo-page-size.js';
 
@@ -17,7 +18,7 @@ function createSwitch(key, title, description, checked, onChange) {
     const note = document.createElement('small');
     note.textContent = description;
     text.append(name, note);
-    const glyph = icon(({regexCollections:'presets',presetEntryActions:'presets',presetTokenPreview:'storage',secretKeyBatch:'backups',chatHistoryBatch:'chats',autoConnect:'transfer',separatePresetConnection:'settings',modelListPreview:'memory'})[key] ?? 'settings');
+    const glyph = icon(({emptyReplyRetry:'refresh',regexCollections:'presets',presetEntryActions:'presets',presetTokenPreview:'storage',secretKeyBatch:'backups',chatHistoryBatch:'chats',autoConnect:'transfer',separatePresetConnection:'settings',modelListPreview:'memory'})[key] ?? 'settings');
     row.prepend(glyph);
     const input = document.createElement('input');
     input.type = 'checkbox';
@@ -439,7 +440,7 @@ export class SettingsPanel {
         const grid = document.createElement('div'); grid.className = 'cla-mini-grid';
         miniPage.append(grid);
         for (const [key, title, description] of [
-            ['tavernHelperChoiceGuard', '酒馆助手正则美化交互修复', '默认关闭；释放持续完全透明的助手弹窗点击层，关闭后立即恢复'],
+            ['emptyReplyRetry', '空回自动 Roll', '默认关闭；空白或 ... 回复自动重试，没有收到角色回复时也会重试'],
             ['regexCollections', '正则分类与多选', '直接在合集里勾选、按住名称划选和拖动归组'],
             ['presetEntryActions', '预设条目分类与操作', '多层文件夹、长按多选与原始顺序，以及行内新建与复制'],
             ['presetTokenPreview', '预设实时 token', '编辑条目时即时统计原文 token'],
@@ -470,7 +471,23 @@ export class SettingsPanel {
 
     createMiniControls(key) {
         const controls = document.createElement('div'); controls.className = 'cla-feature-controls';
-        if (key === 'generationSound' && this.resourceOptions?.previewGenerationSound) {
+        if (key === 'emptyReplyRetry') {
+            const label = document.createElement('label'); label.className = 'cla-empty-retry-count';
+            const input = document.createElement('input');
+            input.type = 'number'; input.min = '1'; input.max = '10'; input.step = '1';
+            input.value = String(this.settings.emptyReplyRetryCount ?? 3);
+            input.dataset.claSetting = 'emptyReplyRetryCount'; input.setAttribute('aria-label', '空回自动重试次数');
+            input.addEventListener('change', async () => {
+                const previous = this.settings.emptyReplyRetryCount ?? 3;
+                const value = normalizeEmptyReplyRetryCount(input.valueAsNumber);
+                input.value = String(value); input.disabled = true;
+                try { await this.onSettingChange('emptyReplyRetryCount', value); }
+                catch (error) { input.value = String(previous); globalThis.toastr?.error?.(error.message, 'CloudMoon · 云月 · 加速'); }
+                finally { input.disabled = false; }
+            });
+            label.append(document.createTextNode('重试次数'), input, document.createTextNode('次（1–10）'));
+            controls.append(label);
+        } else if (key === 'generationSound' && this.resourceOptions?.previewGenerationSound) {
             const select = document.createElement('select');
             select.className = 'cla-sound-select'; select.setAttribute('aria-label', '提示音类型');
             for (const [value, label] of [['soft', '柔和双音'], ['bell', '清铃'], ['short', '短提示'], ['chime', '轻快三音']]) {

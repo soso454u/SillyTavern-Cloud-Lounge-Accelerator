@@ -100,9 +100,10 @@ export function createDeferredRuntime({
     const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
     const generationNotification = new GenerationNotification();
     const miniFeatures = new MiniFeatures({ regions: new MiniFeatureRegions(), factories: {
-        tavernHelperChoiceGuard: async () => {
-            const { TavernHelperChoiceGuard } = await import('./tavern-helper-choice-guard.js');
-            return new TavernHelperChoiceGuard();
+        emptyReplyRetry: async () => {
+            const { EmptyReplyRetry } = await import('./empty-reply-retry.js');
+            return new EmptyReplyRetry({ eventSource, eventTypes,
+                getContext: () => scriptApi.getContext?.() ?? { chat, chatId: getCurrentChatId() } });
         },
         presetEntryActions: async () => {
             const { PresetEntryActions } = await import('./preset-entry-actions.js');
