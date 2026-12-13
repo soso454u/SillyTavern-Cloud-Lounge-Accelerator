@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
 const themeStyles = process.env.CLA_REGEX_THEME_CSS ? await readFile(process.env.CLA_REGEX_THEME_CSS,'utf8') : '';
 const pluginRoot = '/scripts/extensions/third-party/cloud-lounge-accelerator/';
 const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
@@ -71,6 +72,88 @@ assets.set('/scripts/extensions/regex/engine.js', `
         (await import('/script.js')).saveSettingsDebounced();
     };
 `);
+async function checkStreamingBudget(page, moduleUrl) {
+    const result = await page.evaluate(async url => {
+        const { ChatRendering } = await import(url);
+        const { eventSource } = await import('/script.js');
+        const chat = document.getElementById('chat');
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        let callbacks = 0, scheduled = 0, maxPending = 0, pending = 0;
+        class Probe extends ChatRendering {
+            collect(records) {
+                callbacks++;
+                super.collect(records);
+            }
+        }
+        const rendering = new Probe({
+            eventSource, eventTypes: { MESSAGE_UPDATED: 'fixture-update' }, getCurrentChatId: () => 'fixture',
+            scheduler: {
+                async schedule(callback, { signal }) {
+                    scheduled++;
+                    maxPending = Math.max(maxPending, ++pending);
+                    await frame();
+                    pending--;
+                    signal.throwIfAborted();
+                    callback(performance.now() + 4);
+                },
+            },
+        });
+        const settle = async count => {
+            let idle = 0;
+            for (let i = 0; i < 100; i++) {
+                await frame();
+                if (pending || rendering.job || rendering.tracked.size !== count) idle = 0;
+                else if (++idle === 3) return;
+            }
+            throw new Error('Chat rendering failed to settle');
+        };
+        const samples = [];
+        chat.replaceChildren(...Array.from({ length: 40 }, (_, id) => makeRow(id)));
+        rendering.start();
+        try {
+            for (const size of [40, 160]) {
+                const added = Array.from({ length: size - chat.children.length }, (_, i) => makeRow(chat.children.length + i));
+                if (added.length) chat.append(...added);
+                await settle(size - 1);
+                const tail = chat.lastElementChild.querySelector('.mes_text');
+                const initial = { callbacks, scheduled };
+                for (let i = 0; i < 100; i++) {
+                    tail.innerHTML = '<p>token</p>';
+                    tail.firstChild.firstChild.data = 'token ' + i;
+                    await Promise.resolve();
+                }
+                await settle(size - 1);
+                samples.push([callbacks - initial.callbacks, scheduled - initial.scheduled, rendering.tracked.has(tail)]);
+            }
+            const oldTail = chat.lastElementChild;
+            oldTail.remove();
+            await settle(158);
+            callbacks = scheduled = 0;
+            chat.lastElementChild.querySelector('.mes_text').replaceChildren('regenerating');
+            await settle(158);
+            samples.push([callbacks, scheduled, rendering.tracked.has(chat.lastElementChild.querySelector('.mes_text'))]);
+            const edited = chat.children[60].querySelector('.mes_text');
+            edited.firstChild.firstChild.data = 'short';
+            await eventSource.emit('fixture-update', 60);
+            await settle(158);
+            const height = edited.style.containIntrinsicHeight;
+            rendering.stop();
+            callbacks = scheduled = 0;
+            edited.textContent = 'after stop';
+            await eventSource.emit('fixture-update', 60);
+            await frame();
+            return { samples, maxPending, height, stopped: [callbacks, scheduled, pending, rendering.tracked.size, rendering.changes.size] };
+        } finally {
+            rendering.stop();
+            chat.replaceChildren();
+        }
+    }, moduleUrl);
+    assert.deepEqual(result.samples, [[0, 0, false], [0, 0, false], [0, 0, false]]);
+    assert.equal(result.maxPending, 1);
+    assert.equal(result.height, 'auto 20px');
+    assert.deepEqual(result.stopped, [0, 0, 0, 0, 0]);
+}
+
 async function checkRendering(page, requests) {
     const toggle = page.locator('[data-cla-setting="chatRendering"]');
     assert.equal(await toggle.isChecked(), false);
@@ -86,18 +169,21 @@ async function checkRendering(page, requests) {
         document.getElementById('rm_print_characters_block').append(row);
         return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
+    await page.waitForFunction(() => document.querySelector('#rm_print_characters_block img').fetchPriority === 'low');
     assert.ok(!requests.includes('/distant-avatar.png'));
     await page.locator('#rm_print_characters_block .character_select').evaluate(row => { row.style.top = '0px'; });
     await page.waitForFunction(() => document.querySelector('#rm_print_characters_block img').alt === 'native fallback');
     assert.equal(requests.filter(url => url === '/distant-avatar.png').length, 1);
+    assert.equal(await page.locator('#rm_print_characters_block img').getAttribute('fetchpriority'), null);
     const avatars = await page.evaluate(async () => {
         const images = [];
         for (const [template, list] of [['character_template', 'rm_print_characters_block'], ['user_avatar_template', 'user_avatar_block']]) {
             const row = document.getElementById(template).firstElementChild.cloneNode(true);
             const image = row.querySelector('img');
-            images.push([image.loading, image.decoding, image.fetchPriority]);
             image.src = '/avatar-missing.png';
             document.getElementById(list).replaceChildren(row);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            images.push([image.loading, image.decoding, image.fetchPriority]);
         }
         const chat = document.getElementById('chat');
         chat.innerHTML = '<div class="welcomePanel"><div class="recentChatList"><div class="recentChat"><div class="avatar"><img src="/avatar-missing.png"></div></div></div></div>';
@@ -109,9 +195,19 @@ async function checkRendering(page, requests) {
         await Promise.resolve();
         const replacement = list.querySelector('img');
         images.push([replacement.loading, replacement.decoding, replacement.getAttribute('src')]);
+        const custom = document.createElement('img');
+        custom.setAttribute('loading', 'eager');
+        custom.setAttribute('decoding', 'sync');
+        custom.setAttribute('fetchpriority', 'high');
+        replacement.replaceWith(custom);
+        await Promise.resolve();
+        images.push([custom.loading, custom.decoding, custom.fetchPriority, replacement.getAttribute('decoding')]);
         return images;
     });
-    assert.deepEqual(avatars, [['lazy', 'async', 'low'], ['lazy', 'async', 'low'], [null, 'async', 'low'], ['eager', 'async', '/avatar-missing.png']]);
+    assert.deepEqual(avatars, [
+        ['lazy', 'async', 'auto'], ['lazy', 'async', 'auto'], [null, 'async', 'auto'],
+        ['eager', 'async', '/avatar-missing.png'], ['eager', 'sync', 'high', null],
+    ]);
     await page.evaluate(() => {
         const chat = document.getElementById('chat');
         chat.style.cssText = 'height:260px;width:320px;overflow:auto;overflow-anchor:none';
@@ -448,7 +544,7 @@ try {
         assert.equal(await mini.locator('[data-cla-setting="autoConnect"]').isChecked(), true);
         assert.deepEqual(await mini.locator('input[type="checkbox"]:not(:checked)').evaluateAll(inputs => inputs.map(input => input.dataset.claSetting)),
             ['tavernHelperChoiceGuard', 'exportOptimization', 'generationNotification', 'generationSound']);
-        await page.screenshot({path:'/private/tmp/cla-mini-features-'+(options.isMobile?'touch':'desktop')+'.png'});
+        await page.screenshot({ path: join(tmpdir(), 'cla-mini-features-' + (options.isMobile ? 'touch' : 'desktop') + '.png') });
         await mini.locator('summary').filter({ has: page.getByText('条目转移', { exact: true }) }).click();
         await mini.locator('[data-cla-setting="transferWandShortcut"]').check();
         await page.locator('#cla-transfer-menu').waitFor();
@@ -464,6 +560,7 @@ try {
         await page.waitForFunction(()=>document.querySelector('[data-cla-regex-fold]'));
         await page.getByRole('tab',{name:'常用',exact:true}).click();
         await checkRendering(page, requests);
+        await checkStreamingBudget(page, requests.find(url => url.includes('/dist/chat-rendering-')));
         await page.evaluate(async()=>{
             const native=await import('/script.js');
             window.streamingFixture=native.beginStream();window.originalProgress=streamingFixture.onProgressStreaming;
@@ -472,6 +569,8 @@ try {
         await page.evaluate(() => accelerator.onDisable());
         assert.equal(await page.locator('[data-cla-avatar-hints]').count(), 0);
         assert.equal(await page.locator('#user_avatar_block img').getAttribute('loading'), 'eager');
+        assert.equal(await page.locator('#user_avatar_block img').getAttribute('decoding'), 'sync');
+        assert.equal(await page.locator('#user_avatar_block img').getAttribute('fetchpriority'), 'high');
         assert.equal(await page.locator('#character_template img').getAttribute('loading'), null);
         assert.equal(await page.evaluate(()=>streamingFixture.onProgressStreaming===originalProgress),true,'disable during generation restores the native method');
         assert.equal(await page.locator('#cloud-lounge-accelerator-settings').count(), 0);
@@ -502,7 +601,7 @@ try {
     await page.waitForTimeout(450);
     assert.equal(await page.locator('#cloud-lounge-accelerator-settings').count(), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS production bundle on desktop/mobile: avatar requests, history pagination, edit/resize/font remeasurement, rendering cleanup, unified grip and native order saving in collection view, recognition, empty groups, startup budget, scroll/stream glass preservation, streaming/finalization, disable and delayed startup');
+    console.log('PASS production bundle on desktop/mobile: avatar requests and priority, bounded rendering and streaming callbacks, history pagination, edit/resize/font remeasurement, rendering cleanup, unified grip and native order saving in collection view, recognition, empty groups, startup budget, scroll/stream glass preservation, streaming/finalization, disable and delayed startup');
 } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

@@ -112,6 +112,12 @@ cd ~/SillyTavern
 
 ![资源管理与条目转移入口](assets/feature-guide/04-management.png)
 
+## 本地测试
+
+使用 Node.js 20 或更高版本，在仓库目录运行 `npm ci`。执行 `npm test` 可检查构建产物并运行 Node 测试。
+
+浏览器测试使用本地模拟酒馆页面。首次运行前执行 `npx playwright install chromium`，或将环境变量 `CLA_BROWSER_EXECUTABLE` 设为已安装的 Chrome 可执行文件路径。随后运行 `npm run test:browser`，验证桌面和移动端模拟页面。
+
 ## 更新与更多说明
 
 在酒馆扩展管理器中更新，完成后刷新页面。完整安装用户重新执行安装命令，再重启酒馆；全局扩展需要管理员账号更新。

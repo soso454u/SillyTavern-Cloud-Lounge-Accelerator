@@ -1,4 +1,6 @@
 const MIN_MESSAGES = 30;
+const ROW_BATCH = 24;
+const STYLE_BATCH = 48;
 const ROW = '.mes[mesid]';
 const TEXT = ':scope > .mes_block > .mes_text';
 const RICH = ':not(p, br, b, i, em, strong, q, s, del, u, hr, blockquote, ul, ol, li), [class], [style], [contenteditable], [tabindex]';
@@ -25,11 +27,21 @@ export class ChatRendering {
     constructor({ eventSource, eventTypes, getCurrentChatId, scheduler }) {
         this.events = eventSource;
         this.changed = eventTypes.CHAT_CHANGED;
+        this.edits = [eventTypes.MESSAGE_EDITED, eventTypes.MESSAGE_UPDATED, eventTypes.MESSAGE_SWIPED].filter(Boolean);
+        this.onEdit = id => {
+            if (!this.resize || !Number.isInteger(id) || id < 0 || this.tail?.getAttribute('mesid') === String(id)) return;
+            const row = this.chat.querySelector(`:scope > .mes[mesid="${id}"]`);
+            if (row && row !== this.tail && this.rows.has(row)) {
+                this.updated.add(row);
+                this.schedule();
+            }
+        };
         this.scheduler = scheduler;
         this.getCurrentChatId = getCurrentChatId;
         this.rows = new Set();
         this.tracked = new Map();
         this.updated = new Set();
+        this.changes = new Map();
         this.pending = new Set();
         this.bind = this.bind.bind(this);
         this.remeasure = this.remeasure.bind(this);
@@ -61,18 +73,19 @@ export class ChatRendering {
     updateMode() {
         if (this.rows.size < MIN_MESSAGES) {
             if (this.resize) {
+                this.observer.disconnect();
                 this.releaseMeasurements();
                 this.observer.observe(this.chat, { childList: true });
             }
             return;
         }
         if (this.resize) return;
-        this.observer.observe(this.chat, { childList: true, subtree: true, characterData: true });
+        for (const event of this.edits) this.events.on(event, this.onEdit);
         this.visibility = new IntersectionObserver((entries, observer) => {
             if (observer !== this.visibility) return;
             for (const entry of entries) {
                 const state = this.tracked.get(entry.target);
-                if (!state) continue;
+                if (!state || state.row === this.tail) continue;
                 state.distant = !entry.isIntersecting;
                 this.pending.add(entry.target);
             }
@@ -88,7 +101,7 @@ export class ChatRendering {
                     continue;
                 }
                 const state = this.tracked.get(target);
-                if (!state) continue;
+                if (!state || state.row === this.tail) continue;
                 if (state.applied && state.width !== contentRect.width) this.updated.add(state.row);
                 state.width = contentRect.width;
                 state.height = contentRect.height;
@@ -114,10 +127,9 @@ export class ChatRendering {
         let structural = false;
         for (const { target, addedNodes, removedNodes } of records) {
             if (target !== this.chat) {
-                const element = target.nodeType === 1 ? target : target.parentElement;
-                const row = element?.closest(ROW);
-                if (row && row !== this.tail && this.rows.has(row) && (element.closest('.mes_text')
-                    || element === row || element.matches('.mes_block'))) this.updated.add(row);
+                const row = target.closest?.(ROW);
+                if (row && row !== this.tail && this.rows.has(row) && (target === row
+                    || target.matches('.mes_block') || target.closest('.mes_text'))) this.updated.add(row);
                 continue;
             }
             for (const row of removedNodes) {
@@ -139,7 +151,10 @@ export class ChatRendering {
             if (tail !== this.tail) {
                 if (this.tail) this.updated.add(this.tail);
                 this.tail = tail;
-                if (tail) this.updated.add(tail);
+                if (tail) {
+                    if (this.observed.delete(tail)) this.observer.observe(tail, { childList: true });
+                    this.updated.add(tail);
+                }
             }
         }
         this.schedule();
@@ -151,29 +166,38 @@ export class ChatRendering {
     }
 
     schedule() {
-        if (!this.resize || this.job || !(this.updated.size || this.pending.size)) return;
+        if (!this.resize || this.job || !(this.updated.size || this.changes.size || this.pending.size)) return;
         const job = this.job = new AbortController();
-        void this.scheduler.schedule(deadline => {
+        void this.scheduler.schedule(deadline => this.flush(deadline), {
+            priority: 3, signal: job.signal,
+        }).then(() => {
+            if (this.job !== job) return;
             this.job = null;
-            this.flush(deadline);
             this.schedule();
-        }, { priority: 3, signal: job.signal }).catch(error => {
+        }).catch(error => {
             if (this.job === job) this.job = null;
             if (error?.name !== 'AbortError') console.debug('[CloudMoon] 聊天渲染调度失败', error);
         });
     }
 
     flush(deadline) {
-        const changes = [];
-        for (const row of this.updated) {
-            this.updated.delete(row);
-            const text = this.rows.has(row) && row !== this.tail && row.parentElement === this.chat
-                ? row.querySelector(TEXT) : null;
-            const eligible = isPlain(text, row, this.tracked.get(text));
-            changes.push([row, eligible ? text : null]);
-            if (performance.now() >= deadline) break;
+        if (!this.changes.size) {
+            for (const row of this.updated) {
+                if (this.changes.size >= ROW_BATCH || performance.now() >= deadline) break;
+                this.updated.delete(row);
+                const historical = row !== this.tail && row.parentElement === this.chat && this.rows.has(row);
+                if (historical && !this.observed.has(row)) {
+                    this.observer.observe(row, { childList: true, subtree: true });
+                    this.observed.add(row);
+                }
+                const text = historical ? row.querySelector(TEXT) : null;
+                this.changes.set(row, isPlain(text, row, this.tracked.get(text)) ? text : null);
+            }
         }
-        for (const [row, text] of changes) {
+        for (const [row, text] of this.changes) {
+            if (performance.now() >= deadline) return;
+            this.changes.delete(row);
+            if (this.updated.has(row)) continue;
             const previous = this.byRow.get(row);
             if (previous) {
                 this.resize.unobserve(previous);
@@ -189,7 +213,9 @@ export class ChatRendering {
             this.resize.observe(text);
             this.visibility.observe(text);
         }
+        let remaining = STYLE_BATCH;
         for (const text of this.pending) {
+            if (remaining-- <= 0 || performance.now() >= deadline) break;
             this.pending.delete(text);
             const state = this.tracked.get(text);
             if (state?.distant && state.height > 0 && !this.updated.has(state.row)) {
@@ -199,11 +225,13 @@ export class ChatRendering {
                 state.applied = text.style.containIntrinsicHeight;
                 text.style.contentVisibility = 'auto';
             } else restore(text, state);
-            if (performance.now() >= deadline) break;
         }
     }
 
     releaseMeasurements() {
+        if (this.resize) {
+            for (const event of this.edits) this.events.removeListener(event, this.onEdit);
+        }
         this.job?.abort();
         this.resize?.disconnect();
         this.visibility?.disconnect();
@@ -212,6 +240,8 @@ export class ChatRendering {
         for (const [text, state] of this.tracked) restore(text, state);
         this.tracked.clear();
         this.byRow = new WeakMap();
+        this.observed = new WeakSet();
+        this.changes.clear();
         this.updated.clear();
         this.pending.clear();
         this.resize = this.visibility = this.job = this.tail = this.width = null;

@@ -1,12 +1,13 @@
 {
   "name": "cloudmoon",
-  "version": "2.4.22",
+  "version": "2.4.23",
   "description": "CloudMoon · 云月 · 加速 — optional page, chat, interaction and safe export tools for SillyTavern.",
   "author": "soso454u",
   "type": "module",
   "main": "server/index.js",
   "scripts": {
     "test": "node scripts/build-client.mjs --check && node --test",
+    "test:browser": "node scripts/check-client-bundle.mjs",
     "build": "node scripts/build-client.mjs",
     "check:build": "node scripts/build-client.mjs --check"
   },
@@ -15,6 +16,7 @@
   },
   "license": "AGPL-3.0-only",
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "playwright": "1.65.2"
   }
 }
