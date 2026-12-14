@@ -21,7 +21,7 @@ function fixture(t, onOwnerChange = () => {}) {
     };
     const document = {
         hidden: false,
-        body: { owner: null, getAttribute() { return this.owner; } },
+        body: { dataset: { fqScrollOwner: null } },
         addEventListener(name, callback) { listeners.set(name, callback); },
         removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name); },
     };
@@ -82,7 +82,7 @@ test('background, stop and reenable release pending waits and listeners', t => {
     f.activity.start(f.chat);
     f.activity.start(f.chat);
     assert.equal(f.listeners.size, 1);
-    assert.equal(f.chatListeners.size, 6);
+    assert.equal(f.chatListeners.size, 7);
     f.activity.bind(null);
     assert.equal(f.chatListeners.size, 0);
 });
@@ -92,6 +92,11 @@ test('touch gestures cancel delayed positioning immediately and momentum ends on
     f.emitChat('scroll');
     assert.equal(f.cancellations, 0, 'native programmatic scrolling does not cancel positioning');
     f.emitChat('touchstart', { touches: [{ identifier: 1, clientX: 20, clientY: 100 }] });
+    assert.equal(f.cancellations, 0, 'a plain touch does not cancel positioning');
+    f.emitChat('touchend', { touches: [] });
+    assert.equal(f.cancellations, 0);
+    f.emitChat('touchstart', { touches: [{ identifier: 1, clientX: 20, clientY: 100 }] });
+    f.emitChat('touchmove', { touches: [{ identifier: 1, clientX: 20, clientY: 70 }] });
     assert.equal(f.cancellations, 1);
     assert.equal(f.activity.userActive, true);
     f.emitChat('touchmove', { touches: [{ identifier: 1, clientX: 20, clientY: 70 }] });
@@ -105,7 +110,19 @@ test('touch gestures cancel delayed positioning immediately and momentum ends on
     assert.equal(f.resumes, 1);
     assert.equal(f.activity.userActive, false);
     f.emitChat('touchstart', { touches: [{ identifier: 2, clientX: 20, clientY: 100 }] });
+    f.emitChat('touchmove', { touches: [{ identifier: 2, clientX: 20, clientY: 70 }] });
     assert.equal(f.cancellations, 2, 'a new gesture cancels again even after the previous inertia');
+});
+
+test('scrollend finishes touch inertia before the compatibility timeout', t => {
+    const f = fixture(t);
+    f.emitChat('touchstart', { touches: [{ identifier: 1, clientX: 20, clientY: 100 }] });
+    f.emitChat('touchmove', { touches: [{ identifier: 1, clientX: 20, clientY: 70 }] });
+    f.emitChat('touchend', { touches: [] });
+    assert.equal(f.activity.userActive, true);
+    f.emitChat('scrollend');
+    assert.equal(f.activity.userActive, false);
+    assert.equal(f.resumes, 1);
 });
 
 test('reader ownership uses one body attribute observer and releases cleanly', t => {
@@ -121,9 +138,9 @@ test('reader ownership uses one body attribute observer and releases cleanly', t
     const f = fixture(t, owned => owners.push(owned));
     assert.equal(observers.length, 1);
     assert.deepEqual(observers[0].options, { attributes: true, attributeFilter: ['data-fq-scroll-owner'] });
-    f.document.body.owner = 'reader'; observers[0].callback();
+    f.document.body.dataset.fqScrollOwner = 'reader'; observers[0].callback();
     assert.equal(f.activity.reader, true);
-    f.document.body.owner = null; observers[0].callback();
+    f.document.body.dataset.fqScrollOwner = null; observers[0].callback();
     assert.equal(f.activity.reader, false);
     assert.deepEqual(owners, [true, false]);
     f.activity.stop();

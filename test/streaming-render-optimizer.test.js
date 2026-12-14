@@ -520,7 +520,7 @@ test('scrolling reuses the numeric complexity budget for an already heavy messag
     await f.processor.finalizeIntermediaryMessage(7, 'final heavy'); assert.equal(f.optimizer.current.complexity, null);
 });
 
-test('supplements native streaming scroll only when already at bottom, and cancels on user input', async t => {
+test('native autoscroll stays native without duplicate CloudMoon positioning', async t => {
     const f = fixture(t, { trackFrames: true });
     const chat = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 };
     const oldQuery = f.documentRef.querySelector;
@@ -532,28 +532,28 @@ test('supplements native streaming scroll only when already at bottom, and cance
     await f.token('first', 0);
     chat.scrollHeight += 80;
     f.frame(16);
-    assert.equal(scrolls, 1);
+    assert.equal(scrolls, 0);
     await f.token('second', 200);
     chat.scrollHeight += 80;
     f.input('wheel', { target: chatTarget });
     chat.scrollTop -= 100;
     f.frame(216);
-    assert.equal(scrolls, 1);
+    assert.equal(scrolls, 0);
     await f.token('reading history', 1200);
     chat.scrollHeight += 80;
     f.frame(1216);
-    assert.equal(scrolls, 1);
+    assert.equal(scrolls, 0);
     chat.scrollTop = chat.scrollHeight - chat.clientHeight;
     await f.token('back at bottom', 1600);
     chat.scrollHeight += 80;
     f.frame(1616);
-    assert.equal(scrolls, 2);
+    assert.equal(scrolls, 0);
     settings.auto_scroll_chat_to_bottom = false;
-    f.optimizer.getFollow = () => false;
+    f.optimizer.scrollActivity = { getFollow: () => false };
     await f.token('disabled', 2000);
     chat.scrollHeight += 80;
     f.frame(2016);
-    assert.equal(scrolls, 2);
+    assert.equal(scrolls, 0);
 });
 
 test('independent follow works only with native autoscroll off and pauses for reader ownership', async t => {
@@ -578,7 +578,6 @@ test('independent follow works only with native autoscroll off and pauses for re
     assert.equal(f.optimizer.captureFollow(state), null);
     f.optimizer.scrollActivity = { reader: false, userActive: true };
     assert.equal(f.optimizer.captureFollow(state), null);
-    f.optimizer.getFollow = () => false;
-    f.optimizer.scrollActivity = { reader: false, userActive: false };
+    f.optimizer.scrollActivity = { reader: false, userActive: false, getFollow: () => false };
     assert.equal(f.optimizer.captureFollow(state), null);
 });

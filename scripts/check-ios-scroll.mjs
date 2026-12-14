@@ -46,10 +46,16 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
             };
             chat.dispatchEvent(new Event('scroll'));
             const programmaticCancellations = cancellations;
+            chat.dispatchEvent(touchEvent('touchstart', [{ identifier: 0, clientX: 20, clientY: 200 }]));
+            chat.dispatchEvent(touchEvent('touchend', []));
+            const plainTouchCancellations = cancellations;
             chat.dispatchEvent(touchEvent('touchstart', [{ identifier: 1, clientX: 20, clientY: 200 }]));
             chat.dispatchEvent(touchEvent('touchmove', [{ identifier: 1, clientX: 20, clientY: 150 }]));
             chat.dispatchEvent(touchEvent('touchend', []));
             const activeAfterLift = activity.userActive;
+            chat.dispatchEvent(new Event('scrollend'));
+            await new Promise(resolve => setTimeout(resolve, 20));
+            const scrollEndIdle = !activity.userActive;
             await new Promise(resolve => setTimeout(resolve, 260));
 
             const optimizer = new ChatOptimizer({ getCurrentChatId: () => 'chat' });
@@ -74,6 +80,9 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
                 scrollToBottom: () => {}, requestFrame: callback => requestAnimationFrame(callback) });
             follow.started = true; follow.current = {};
             const independentCapture = follow.captureFollow(follow.current) !== null;
+            follow.getScrollSettings = () => ({ auto_scroll_chat_to_bottom: true, waifuMode: false });
+            const nativeCapture = follow.captureFollow(follow.current);
+            follow.getScrollSettings = () => ({ auto_scroll_chat_to_bottom: false, waifuMode: false });
             document.body.setAttribute('data-fq-scroll-owner', 'reader');
             await new Promise(resolve => setTimeout(resolve, 0));
             const readerCapture = follow.captureFollow(follow.current);
@@ -106,15 +115,18 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
             preset.scrollTop = 123;
             await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
             const presetStable = preset.scrollTop === 123;
-            return { programmaticCancellations, cancellations, activeAfterLift, idles, anchorCancelled,
-                reader, readerTimers, readerReleased, independentCapture, readerCapture,
+            return { programmaticCancellations, plainTouchCancellations, cancellations, activeAfterLift, scrollEndIdle, idles, anchorCancelled,
+                reader, readerTimers, readerReleased, independentCapture, readerCapture, nativeCapture,
                 addressBarReveals, keyboardReveals, visibleReveals, viewportListeners: viewportListeners.size, presetStable };
         });
         assert.equal(result.programmaticCancellations, 0);
+        assert.equal(result.plainTouchCancellations, 0);
         assert.equal(result.cancellations, 1); assert.equal(result.activeAfterLift, true); assert.ok(result.idles >= 1);
+        assert.equal(result.scrollEndIdle, true);
         assert.equal(result.anchorCancelled, true);
         assert.equal(result.reader, true); assert.equal(result.readerTimers, 0); assert.equal(result.readerReleased, true);
         assert.equal(result.independentCapture, true); assert.equal(result.readerCapture, null);
+        assert.equal(result.nativeCapture, null);
         assert.equal(result.addressBarReveals, 0); assert.equal(result.keyboardReveals, 1); assert.equal(result.visibleReveals, 1);
         assert.equal(result.viewportListeners, 0); assert.equal(result.presetStable, true);
         assert.deepEqual(errors, []);

@@ -1,5 +1,12 @@
 # 更新记录
 
+## 2.7.2 — 阅读器所有权与原生滚动去重
+
+- 原生自动滚动开启时完全交给 SillyTavern，云月不再重复执行底部定位或流式跟随；仅在原生关闭且云月独立自动跟随开启时，由云月执行初始定位和布局补偿。
+- 统一 canFollow、ChatOptimizer、observeEntryLayout 与 StreamingRenderOptimizer 的判断，不再分别依赖原生开关。
+- 普通触摸点击不再误判为滚动；只有超过阈值的垂直滑动才取消过期任务。惯性结束优先使用 scrollend，保留有限静默窗口回退。
+- data-fq-scroll-owner 接管时暂停云月主动滚动，释放后不立即拉回底部，按当前实际位置恢复。保留历史分页、聊天切换、编辑、Swipe 和功能停用清理。
+
 ## 2.7.1 — ChatGuard 全局上下文 API 兼容修复
 
 - 修复开启聊天安全保护后出现的 `getContext is not a function`：统一使用经过能力检查的 `globalThis.SillyTavern.getContext()`，不再假设 `script.js` 模块命名空间导出该方法。

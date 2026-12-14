@@ -1,5 +1,6 @@
 import { detectRenderProfile, matchesMedia } from '../utils/device-profile.js';
 import { getComplexityInterval, measureRenderComplexity } from './render-complexity.js';
+import { canFollow } from '../client-core.js';
 
 // Limit expensive native preview passes, never the incoming token stream.
 // Native finalization always calls onProgressStreaming(id, fullText, true).
@@ -272,9 +273,7 @@ export class StreamingRenderOptimizer {
     }
 
     followAllowed() {
-        if (this.scrollActivity?.reader || this.scrollActivity?.userActive) return false;
-        const native = this.getScrollSettings()?.auto_scroll_chat_to_bottom;
-        return native === true || (native === false && this.getFollow?.() !== false);
+        return canFollow({ powerUser: this.getScrollSettings(), scrollActivity: this.scrollActivity });
     }
 
     cancelFollow(state) {

@@ -58,6 +58,8 @@ test('settles a switched chat synchronously and stops on user input', () => {
         });
         optimizer.started = true;
         optimizer.chatElement = chatElement;
+        optimizer.powerUser = { auto_scroll_chat_to_bottom: false };
+        optimizer.scrollActivity = { getFollow: () => true };
         optimizer.settleInitialBottom();
 
         const firstTimer = [...timers].sort((left, right) => left[1].delay - right[1].delay)[0];
@@ -76,6 +78,15 @@ test('settles a switched chat synchronously and stops on user input', () => {
         globalThis.setTimeout = originalSetTimeout;
         globalThis.clearTimeout = originalClearTimeout;
     }
+});
+
+test('native autoscroll owns positioning without duplicate CloudMoon bottom tasks', () => {
+    const optimizer = new ChatOptimizer({ chat: [{}], getCurrentChatId: () => 'chat-a' });
+    optimizer.started = true;
+    optimizer.chatElement = createChatElement(0);
+    optimizer.powerUser = { auto_scroll_chat_to_bottom: true };
+    optimizer.settleInitialBottom();
+    assert.equal(optimizer.bottomSettleTimers.size, 0);
 });
 
 test('settles only once per actual chat entry and not for same-chat history updates', () => {
