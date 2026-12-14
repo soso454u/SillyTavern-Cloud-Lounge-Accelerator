@@ -16,6 +16,14 @@ import { canFollow } from '../client-core.js';
 export { repairAccelerator } from './repair.js';
 export { SettingsPanel } from '../ui/panel.js';
 
+function getChatGuardContext() {
+    const host = globalThis.SillyTavern;
+    if (typeof host?.getContext !== 'function') {
+        throw new Error('ChatGuard 兼容性错误：globalThis.SillyTavern.getContext() 不可用');
+    }
+    return host.getContext();
+}
+
 // Only after APP_READY. Bound observation to the currently rendered rows
 // and disconnect with the existing entry-settle lifecycle.
 function observeEntryLayout(chatElement, expectedLastId, optimizer) {
@@ -120,7 +128,7 @@ export function createDeferredRuntime({
         chatGuard: async () => {
             const { ChatGuard } = await import('./chat-safety.js');
             return new ChatGuard({ eventSource, eventTypes, scheduler, host: globalThis.SillyTavern,
-                getContext: () => scriptApi.getContext(), getRequestHeaders,
+                getContext: getChatGuardContext, getRequestHeaders,
                 getAccountHandle: async () => {
                     const users = await import('../../../../user.js');
                     if (typeof users.getCurrentUserHandle !== 'function') throw new Error('酒馆账户接口不可用');

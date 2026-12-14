@@ -9,7 +9,7 @@ export class ChatSaveObserver {
 
     start(host = globalThis.SillyTavern) {
         if (this.started) return true;
-        if (!host?.getContext || !this.fetchImpl) return false;
+        if (typeof host?.getContext !== 'function' || !this.fetchImpl) return false;
         this.started = true; this.host = host; this.originalGetContext = host.getContext;
         const observer = this;
         this.wrappedGetContext = function (...args) {

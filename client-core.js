@@ -1,4 +1,4 @@
-export const CLIENT_VERSION = '2.7.0';
+export const CLIENT_VERSION = '2.7.1';
 
 export const normalizeEmptyReplyRetryCount = value => Number.isFinite(value) ? Math.max(1, Math.round(value)) : 3;
 

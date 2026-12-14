@@ -32,6 +32,7 @@ export class ChatGuard {
         if (!this.eventSource?.on || !this.getAccountHandle || !this.store) return false;
         const generation = ++this.generation;
         try {
+            this.getContext();
             const handle = await this.getAccountHandle();
             if (typeof handle !== 'string' || !handle) throw new Error('无法确认当前酒馆账户');
             this.account = await sha256Text(handle);
@@ -39,7 +40,7 @@ export class ChatGuard {
             const created = await this.store.open();
             if (created && this.status.bytes > 0) this.onStorageUnavailable('浏览器本地备份已被清空或重新创建');
             if (generation !== this.generation) return false;
-            if (!this.observer.start(this.host)) throw new Error('当前酒馆不支持保存状态观察');
+            if (!this.observer.start(this.host)) throw new Error('ChatGuard 兼容性错误：保存上下文接口不可用');
             this.started = true;
             const bind = (key, callback) => {
                 const event = this.eventTypes[key];

@@ -39,7 +39,7 @@ assets.set('/script.js', `
     export const refreshSwipeButtons = () => {};
     export const scrollChatToBottom = () => {};
     export const saveSettingsDebounced = () => { window.settingsSaves = (window.settingsSaves || 0) + 1; };
-    export const getContext = () => ({chat,characters,groups,characterId:0,groupId:null,chatId:characters[0].chat,chatMetadata:chat_metadata,
+    const getContext = () => ({chat,characters,groups,characterId:0,groupId:null,chatId:characters[0].chat,chatMetadata:chat_metadata,
         saveChat:async()=>undefined});
     globalThis.SillyTavern = {getContext};
     class FixtureProcessor {
@@ -596,6 +596,8 @@ try {
         assert.equal(await page.locator('[data-cla-setting="follow"]').isChecked(), true, 'independent follow is enabled by default');
         await page.getByRole('tab',{name:'小功能',exact:true}).click();
         await mini.locator('[data-cla-setting="chatGuard"]').check();
+        assert.equal(await page.evaluate(async()=>{const native=await import('/script.js');return native.getContext===undefined&&typeof SillyTavern.getContext==='function'}), true,
+            'SillyTavern 1.19.1 exposes getContext through the global API, not script.js exports');
         await page.waitForTimeout(500);
         assert.equal(await page.evaluate(()=>new Promise((resolve,reject)=>{
             const request=indexedDB.open('cloudmoon-chat-guard',1);
@@ -619,6 +621,12 @@ try {
         await page.waitForFunction(()=>document.querySelector('.cla-chat-guard-storage')?.textContent.includes('已确认保存'));
         await page.locator('.cla-chat-guard-record button').filter({hasText:'预览'}).first().click();
         await page.waitForFunction(()=>document.querySelector('.cla-chat-guard-preview')?.textContent.includes('raw reasoning'));
+        await page.evaluate(()=>document.querySelector('.cla-chat-guard-popup')?.remove());
+        await mini.locator('[data-cla-setting="chatGuard"]').uncheck();
+        await mini.locator('[data-cla-setting="chatGuard"]').check();
+        await page.waitForTimeout(500);
+        await mini.locator('[data-cla-feature="chatGuard"] button').click();
+        await page.locator('.cla-chat-guard-popup .cla-chat-guard-record').first().waitFor();
         await page.evaluate(()=>document.querySelector('.cla-chat-guard-popup')?.remove());
         await page.evaluate(() => accelerator.onDisable());
         assert.equal(await page.locator('[data-cla-avatar-hints]').count(), 0);
