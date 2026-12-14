@@ -1,0 +1,39 @@
+--- a/src/endpoints/backends/chat-completions.js
++++ b/src/endpoints/backends/chat-completions.js
+@@ -1775,6 +1775,9 @@
+
+ export const router = express.Router();
+
++// CloudMoon 2.8: observe only. The native response and abort paths stay intact.
++const cloudMoonPush = globalThis[Symbol.for('cloudmoon.push.1.19.1.v1')] = { accounts: getConfigValue('enableUserAccounts', false, 'boolean') };
++
+ router.post('/status', async function (request, statusResponse) {
+     try {
+         if (!request.body) return statusResponse.sendStatus(400);
+@@ -2687,8 +2690,18 @@
+         console.debug('Chat Completion request:', requestBody);
+
+         const fetchResponse = await fetch(endpointUrl, config);
++
++        const observe = (json = undefined) => {
++            if (isTextCompletion || !fetchResponse.ok || !request.body.cloudmoonGeneration) return;
++            try {
++                cloudMoonPush.observe?.(request, response, controller.signal, fetchResponse, json);
++            } catch {
++                console.warn('[CloudMoon] Push observer unavailable');
++            }
++        };
+
+         if (request.body.stream) {
++            observe();
+             console.info('Streaming request in progress');
+             return await forwardFetchResponse(fetchResponse, response);
+         }
+@@ -2696,6 +2709,7 @@
+         if (fetchResponse.ok) {
+             /** @type {any} */
+             const json = await fetchResponse.json();
++            observe(json);
+             console.debug('Chat Completion response:', json);
+             return response.send(json);
+         } else {

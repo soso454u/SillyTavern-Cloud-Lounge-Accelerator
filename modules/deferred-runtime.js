@@ -123,7 +123,11 @@ export function createDeferredRuntime({
         },
     };
     const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
-    const generationNotification = new GenerationNotification();
+    let push;
+    const getPush = async () => {
+        const { WebPushDevice } = await import('./generation-feedback.js');
+        return push ??= new WebPushDevice(new GenerationNotification(), getRequestHeaders);
+    };
     miniFeatures = new MiniFeatures({ regions: new MiniFeatureRegions(), factories: {
         chatGuard: async () => {
             const { ChatGuard } = await import('./chat-safety.js');
@@ -187,7 +191,8 @@ export function createDeferredRuntime({
         },
         generationSound: async () => {
             const { GenerationFeedback } = await import('./generation-feedback.js');
-            return new GenerationFeedback({ notification: generationNotification, eventSource, eventTypes, chat, getCurrentChatId,
+            const device = await getPush();
+            return new GenerationFeedback({ push: device, notification: device.notification, eventSource, eventTypes, chat, getCurrentChatId,
                 isGenerating, getStreamingProcessor });
         },
     } });
@@ -208,9 +213,7 @@ export function createDeferredRuntime({
                 closeTransfer: () => transferMenu.close(),
                 openExport: () => miniFeatures.modules.exportOptimization?.open(),
                 previewGenerationSound: () => miniFeatures.modules.generationSound?.preview(),
-                getNotificationStatus: () => generationNotification.status(),
-                requestNotificationPermission: () => generationNotification.requestPermission(),
-                testGenerationNotification: () => generationNotification.show({ test: true }),
+                getPush,
                 setPresetDebug: enabled => miniFeatures.modules.presetEntryActions?.setDebug(enabled),
                 chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
                 cacheController: this.cacheController, performanceDiagnostics, scriptApi,
