@@ -2,6 +2,7 @@ import {
     CHAT_PAGE_SIZE,
     normalizeChatPageSize,
     detectSwipeAxis,
+    blocked, canFollow,
 } from '../client-core.js';
 
 const CODE_SELECTOR = '.mes pre code';
@@ -323,6 +324,7 @@ export class ChatOptimizer {
     }
 
     captureHistoryAnchor() {
+        if (blocked(this.scrollActivity)) { this.cancelHistoryAnchor(); return; }
         this.cancelInitialBottom();
         this.cancelHistoryAnchor();
         const chatElement = this.chatElement;
@@ -340,7 +342,8 @@ export class ChatOptimizer {
 
     restoreHistoryAnchor() {
         const state = this.historyAnchor;
-        if (!state || !this.started || this.chatElement !== state.chatElement || state.anchor?.isConnected === false) {
+        if (!state || !this.started || blocked(this.scrollActivity)
+            || this.chatElement !== state.chatElement || state.anchor?.isConnected === false) {
             this.cancelHistoryAnchor();
             return;
         }
@@ -361,7 +364,7 @@ export class ChatOptimizer {
     }
 
     settleHistoryAnchor() {
-        if (!this.historyAnchor) return;
+        if (!this.historyAnchor || blocked(this.scrollActivity)) return;
         this.restoreHistoryAnchor();
         this.historyAnchorFrame = requestAnimationFrame(() => {
             this.historyAnchorFrame = null;
@@ -400,7 +403,7 @@ export class ChatOptimizer {
     settleInitialBottom() {
         this.cancelInitialBottom();
         const chatElement = this.chatElement;
-        if (!chatElement || !this.started || this.getCurrentChatId?.() == null || this.powerUser?.auto_scroll_chat_to_bottom === false) return;
+        if (!chatElement || !this.started || this.getCurrentChatId?.() == null || !canFollow(this)) return;
 
         const expectedLastId = this.chat.length - 1;
         const cancelByUser = () => this.cancelInitialBottom();
@@ -424,7 +427,7 @@ export class ChatOptimizer {
         let swipeTail = null;
         const snapToBottom = () => {
             if (!active || !this.started || this.chatElement !== chatElement) return;
-            if (this.powerUser?.auto_scroll_chat_to_bottom === false) { this.cancelInitialBottom(); return; }
+            if (!canFollow(this)) { this.cancelInitialBottom(); return; }
             const tail = getRenderedChatTail(chatElement, expectedLastId);
             if (!tail) return;
             if (swipeTail !== tail) {

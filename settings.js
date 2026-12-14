@@ -17,6 +17,7 @@ export function normalizeSettings(value) {
         chatOptimization: source.chatOptimization ?? source.takeoverEnabled !== false,
         interactionOptimization: source.interactionOptimization !== false,
         chatRendering: source.chatRendering === true,
+        follow: source.follow !== false,
         emptyReplyRetry: source.emptyReplyRetry === true,
         emptyReplyRetryCount: normalizeEmptyReplyRetryCount(source.emptyReplyRetryCount),
         chatGuard: source.chatGuard === true,

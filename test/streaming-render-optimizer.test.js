@@ -549,8 +549,36 @@ test('supplements native streaming scroll only when already at bottom, and cance
     f.frame(1616);
     assert.equal(scrolls, 2);
     settings.auto_scroll_chat_to_bottom = false;
+    f.optimizer.getFollow = () => false;
     await f.token('disabled', 2000);
     chat.scrollHeight += 80;
     f.frame(2016);
     assert.equal(scrolls, 2);
+});
+
+test('independent follow works only with native autoscroll off and pauses for reader ownership', async t => {
+    const f = fixture(t, { trackFrames: true });
+    const chat = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 };
+    const oldQuery = f.documentRef.querySelector;
+    f.documentRef.querySelector = selector => selector === '#chat' ? chat : oldQuery(selector);
+    const settings = { auto_scroll_chat_to_bottom: false, waifuMode: false };
+    f.optimizer.getScrollSettings = () => settings;
+    let scrolls = 0;
+    f.optimizer.scrollToBottom = () => { scrolls++; chat.scrollTop = chat.scrollHeight - chat.clientHeight; };
+    const state = f.optimizer.current;
+    assert.ok(f.optimizer.captureFollow(state));
+    f.optimizer.finishFollow(state, { chat, top: 600, epoch: f.optimizer.scrollInputEpoch });
+    f.frame(10);
+    assert.equal(scrolls, 0, 'already at bottom needs no write');
+    chat.scrollTop = 600; chat.scrollHeight += 100;
+    f.optimizer.finishFollow(state, { chat, top: 600, epoch: f.optimizer.scrollInputEpoch });
+    f.frame(20);
+    assert.equal(scrolls, 1);
+    f.optimizer.scrollActivity = { reader: true };
+    assert.equal(f.optimizer.captureFollow(state), null);
+    f.optimizer.scrollActivity = { reader: false, userActive: true };
+    assert.equal(f.optimizer.captureFollow(state), null);
+    f.optimizer.getFollow = () => false;
+    f.optimizer.scrollActivity = { reader: false, userActive: false };
+    assert.equal(f.optimizer.captureFollow(state), null);
 });

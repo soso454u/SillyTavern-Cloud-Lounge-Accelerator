@@ -404,6 +404,7 @@ export class SettingsPanel {
             createSwitch('chatOptimization', '聊天与重美化优化', '减少长聊天、人物面板和复杂正则造成的卡顿', this.settings.chatOptimization, this.onSettingChange),
             createSwitch('interactionOptimization', '界面操作优化', '让抽屉、弹窗、输入与拖动保持流畅可用', this.settings.interactionOptimization, this.onSettingChange),
             createSwitch('chatRendering', '长聊天渲染优化', '显示 30 条以上消息时，延后绘制远离屏幕的普通正文', this.settings.chatRendering, this.onSettingChange),
+            createSwitch('follow', '云月独立自动跟随', '默认开启；原生自动滚动关闭时，仍在底部跟随新消息，向上阅读立即暂停', this.settings.follow, this.onSettingChange),
         );
 
         const actions = document.createElement('div');

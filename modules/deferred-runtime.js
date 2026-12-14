@@ -12,14 +12,14 @@ import { TransferMenu } from './transfer-menu.js';
 import { copyDiagnosticText } from '../utils/copy-diagnostic-text.js';
 import { ChatScrollActivity } from './chat-scroll-activity.js';
 import { ChatGenerationCode } from './chat-generation-code.js';
+import { canFollow } from '../client-core.js';
 export { repairAccelerator } from './repair.js';
 export { SettingsPanel } from '../ui/panel.js';
 
 // Only after APP_READY. Bound observation to the currently rendered rows
 // and disconnect with the existing entry-settle lifecycle.
 function observeEntryLayout(chatElement, expectedLastId, optimizer) {
-    if (optimizer.powerUser?.auto_scroll_chat_to_bottom !== true || optimizer.powerUser.waifuMode
-        || optimizer.scrollActivity?.userActive
+    if (!canFollow(optimizer) || optimizer.powerUser?.waifuMode
         || typeof globalThis.ResizeObserver !== 'function' || typeof globalThis.requestAnimationFrame !== 'function') return undefined;
     const tail = chatElement.querySelector?.(`.mes[mesid="${expectedLastId}"]`);
     if (!tail) return undefined;
@@ -30,7 +30,7 @@ function observeEntryLayout(chatElement, expectedLastId, optimizer) {
         frame = requestAnimationFrame(() => {
             frame = null;
             if (!active || !optimizer.started || optimizer.chatElement !== chatElement
-                || optimizer.scrollActivity?.userActive
+                || !canFollow(optimizer)
                 || optimizer.powerUser?.auto_scroll_chat_to_bottom !== true || optimizer.powerUser.waifuMode
                 || optimizer.chat.length - 1 !== expectedLastId || !tail.isConnected || !chatElement.contains(tail)) return;
             if (chatElement.scrollHeight - chatElement.clientHeight - chatElement.scrollTop > 5) {
@@ -53,6 +53,7 @@ export function createDeferredRuntime({
     chat, chatOptimizer, eventSource, eventTypes, getCurrentChatId, getRequestHeaders,
     isGenerating, scheduler, onStatus,
     getStreamingProcessor,
+    getFollow,
     extensionSettings,
     scriptApi,
 }) {
@@ -64,7 +65,14 @@ export function createDeferredRuntime({
             chatOptimizer?.cancelHistoryAnchor();
             streamingRender.noteScrollInput();
         },
+        onOwnerChange: owned => {
+            if (!owned) return;
+            chatOptimizer?.cancelInitialBottom();
+            chatOptimizer?.cancelHistoryAnchor();
+            streamingRender.noteScrollInput();
+        },
     });
+    chatScrollActivity.getFollow = getFollow;
     const chatGenerationCode = chatOptimizer ? new ChatGenerationCode(chatOptimizer) : null;
     if (chatOptimizer) {
         chatOptimizer.scrollActivity = chatScrollActivity;
@@ -77,6 +85,7 @@ export function createDeferredRuntime({
     streamingRender = new StreamingRenderOptimizer({
         eventSource, eventTypes, getStreamingProcessor,
         getScrollSettings: () => chatOptimizer?.powerUser,
+        getFollow, scrollActivity: chatScrollActivity,
         scrollToBottom: typeof scriptApi?.scrollChatToBottom === 'function' ? scriptApi.scrollChatToBottom : null,
     });
     const getLifecycleDiagnostics = () => ({

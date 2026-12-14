@@ -55,6 +55,8 @@ function updateRuntimeStatus(key, value) {
     void panel?.refresh();
 }
 
+const getFollow = () => settings.follow;
+
 function createRuntime() {
     const scheduler = new FrameScheduler({
         budgetMs: 9,
@@ -92,6 +94,7 @@ async function loadDeferredRuntime(current) {
             chat, chatOptimizer: current.chatOptimizer, eventSource, eventTypes: event_types, getCurrentChatId,
             getRequestHeaders, isGenerating, scheduler: current.scheduler,
             getStreamingProcessor: () => chatApi.streamingProcessor,
+            getFollow: getFollow,
             extensionSettings: extension_settings,
             scriptApi: chatApi,
             onStatus: updateRuntimeStatus,

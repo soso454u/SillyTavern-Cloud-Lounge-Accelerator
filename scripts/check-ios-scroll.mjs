@@ -31,6 +31,7 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
             const { ChatOptimizer } = await import('/modules/chat-optimizer.js');
             const { InputRevealGuard } = await import('/modules/interaction-diagnostics.js');
             const { preservePresetAnchor } = await import('/modules/preset-scroll-anchor.js');
+            const { StreamingRenderOptimizer } = await import('/modules/streaming-render-optimizer.js');
             const chat = document.createElement('div'); chat.id = 'chat';
             Object.assign(chat.style, { height: '300px', overflowY: 'auto' });
             const anchor = document.createElement('div'); anchor.className = 'mes'; anchor.setAttribute('mesid', '0');
@@ -52,11 +53,31 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
             await new Promise(resolve => setTimeout(resolve, 260));
 
             const optimizer = new ChatOptimizer({ getCurrentChatId: () => 'chat' });
-            optimizer.started = true; optimizer.chatElement = chat;
+            optimizer.started = true; optimizer.chatElement = chat; optimizer.scrollActivity = activity;
             optimizer.captureHistoryAnchor(); optimizer.settleHistoryAnchor(); optimizer.cancelInitialBottom(); optimizer.cancelHistoryAnchor();
             const topAfterCancel = chat.scrollTop;
             await new Promise(resolve => setTimeout(resolve, 1450));
             const anchorCancelled = optimizer.historyAnchor === null && chat.scrollTop === topAfterCancel;
+
+            document.body.setAttribute('data-fq-scroll-owner', 'reader');
+            await new Promise(resolve => setTimeout(resolve, 0));
+            const reader = activity.reader;
+            optimizer.settleInitialBottom();
+            const readerTimers = optimizer.bottomSettleTimers.size;
+            document.body.removeAttribute('data-fq-scroll-owner');
+            await new Promise(resolve => setTimeout(resolve, 0));
+            const readerReleased = !activity.reader;
+
+            const follow = new StreamingRenderOptimizer({ documentRef: document,
+                getScrollSettings: () => ({ auto_scroll_chat_to_bottom: false, waifuMode: false }),
+                getFollow: () => true, scrollActivity: activity,
+                scrollToBottom: () => {}, requestFrame: callback => requestAnimationFrame(callback) });
+            follow.started = true; follow.current = {};
+            const independentCapture = follow.captureFollow(follow.current) !== null;
+            document.body.setAttribute('data-fq-scroll-owner', 'reader');
+            await new Promise(resolve => setTimeout(resolve, 0));
+            const readerCapture = follow.captureFollow(follow.current);
+            follow.current = null; follow.started = false;
 
             const viewportListeners = new Map();
             const viewport = { height: 500, offsetTop: 0,
@@ -86,11 +107,14 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
             await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
             const presetStable = preset.scrollTop === 123;
             return { programmaticCancellations, cancellations, activeAfterLift, idles, anchorCancelled,
+                reader, readerTimers, readerReleased, independentCapture, readerCapture,
                 addressBarReveals, keyboardReveals, visibleReveals, viewportListeners: viewportListeners.size, presetStable };
         });
         assert.equal(result.programmaticCancellations, 0);
         assert.equal(result.cancellations, 1); assert.equal(result.activeAfterLift, true); assert.ok(result.idles >= 1);
         assert.equal(result.anchorCancelled, true);
+        assert.equal(result.reader, true); assert.equal(result.readerTimers, 0); assert.equal(result.readerReleased, true);
+        assert.equal(result.independentCapture, true); assert.equal(result.readerCapture, null);
         assert.equal(result.addressBarReveals, 0); assert.equal(result.keyboardReveals, 1); assert.equal(result.visibleReveals, 1);
         assert.equal(result.viewportListeners, 0); assert.equal(result.presetStable, true);
         assert.deepEqual(errors, []);

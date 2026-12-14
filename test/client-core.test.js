@@ -28,7 +28,7 @@ test('keeps every published version source in sync', async () => {
         import('../manifest.json', { with: { type: 'json' } }),
         import('../package.json', { with: { type: 'json' } }),
     ]);
-    assert.equal(CLIENT_VERSION, '2.5.2');
+    assert.equal(CLIENT_VERSION, '2.6.0');
     assert.equal(manifest.version, CLIENT_VERSION);
     assert.equal(packageJson.version, CLIENT_VERSION);
     assert.equal(ACCELERATOR_VERSION, CLIENT_VERSION);
@@ -48,6 +48,7 @@ test('migrates legacy expert settings into three user-facing switches', () => {
         chatOptimization: true,
         interactionOptimization: false,
         chatRendering: false,
+        follow: true,
         emptyReplyRetry: false,
         emptyReplyRetryCount: 3,
         chatGuard: false,

@@ -236,7 +236,24 @@ test('disabled native autoscroll schedules no entry work', () => {
     optimizer.started = true;
     optimizer.chatElement = createChatElement(0);
     optimizer.powerUser = { auto_scroll_chat_to_bottom: false };
+    optimizer.scrollActivity = { getFollow: () => false };
     optimizer.settleInitialBottom();
     assert.equal(optimizer.bottomSettleTimers.size, 0);
     assert.equal(optimizer.chatElement.listeners.size, 0);
+});
+
+test('independent follow positions only when native autoscroll is off and yields to the reader owner', () => {
+    const optimizer = new ChatOptimizer({ chat: [{}], getCurrentChatId: () => 'chat-a', scrollToBottom: () => {} });
+    optimizer.started = true;
+    optimizer.chatElement = createChatElement(0);
+    optimizer.powerUser = { auto_scroll_chat_to_bottom: false };
+    optimizer.scrollActivity = { getFollow: () => true };
+    optimizer.settleInitialBottom();
+    assert.ok(optimizer.bottomSettleTimers.size > 0);
+    optimizer.chatElement.dispatch('click');
+    optimizer.scrollActivity = { reader: true };
+    optimizer.settleInitialBottom();
+    assert.equal(optimizer.bottomSettleTimers.size, 0);
+    optimizer.captureHistoryAnchor();
+    assert.equal(optimizer.historyAnchor, null);
 });

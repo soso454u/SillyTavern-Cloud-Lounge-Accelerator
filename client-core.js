@@ -1,7 +1,13 @@
-export const CLIENT_VERSION = '2.5.2';
+export const CLIENT_VERSION = '2.6.0';
 
 export function normalizeEmptyReplyRetryCount(value) {
     return Number.isFinite(value) ? Math.round(Math.max(1, Math.min(10, value))) : 3;
+}
+
+export function blocked(activity) { return activity?.reader || activity?.userActive; }
+export function canFollow(optimizer) {
+    return !blocked(optimizer.scrollActivity)
+        && (optimizer.powerUser?.auto_scroll_chat_to_bottom !== false || optimizer.scrollActivity?.getFollow?.() !== false);
 }
 export const CHAT_PAGE_SIZE = 5;
 export const CHAT_PAGE_SIZE_MIN = 1;

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChatScrollActivity } from '../modules/chat-scroll-activity.js';
 
-function fixture(t) {
+function fixture(t, onOwnerChange = () => {}) {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
     const listeners = new Map();
     const chatListeners = new Map();
@@ -21,10 +21,11 @@ function fixture(t) {
     };
     const document = {
         hidden: false,
+        body: { owner: null, getAttribute() { return this.owner; } },
         addEventListener(name, callback) { listeners.set(name, callback); },
         removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name); },
     };
-    const activity = new ChatScrollActivity({ documentRef: document, now: () => Date.now(), onIdle: () => resumes++, onUserScroll: () => cancellations++ });
+    const activity = new ChatScrollActivity({ documentRef: document, now: () => Date.now(), onIdle: () => resumes++, onUserScroll: () => cancellations++, onOwnerChange });
     activity.start(chat);
     t.after(() => activity.stop());
     return { activity, chat, target, document, listeners, chatListeners, get resumes() { return resumes; }, get cancellations() { return cancellations; },
@@ -105,4 +106,26 @@ test('touch gestures cancel delayed positioning immediately and momentum ends on
     assert.equal(f.activity.userActive, false);
     f.emitChat('touchstart', { touches: [{ identifier: 2, clientX: 20, clientY: 100 }] });
     assert.equal(f.cancellations, 2, 'a new gesture cancels again even after the previous inertia');
+});
+
+test('reader ownership uses one body attribute observer and releases cleanly', t => {
+    const previous = globalThis.MutationObserver;
+    const observers = [];
+    globalThis.MutationObserver = class {
+        constructor(callback) { this.callback = callback; observers.push(this); }
+        observe(target, options) { this.target = target; this.options = options; }
+        disconnect() { this.disconnected = true; }
+    };
+    t.after(() => { globalThis.MutationObserver = previous; });
+    const owners = [];
+    const f = fixture(t, owned => owners.push(owned));
+    assert.equal(observers.length, 1);
+    assert.deepEqual(observers[0].options, { attributes: true, attributeFilter: ['data-fq-scroll-owner'] });
+    f.document.body.owner = 'reader'; observers[0].callback();
+    assert.equal(f.activity.reader, true);
+    f.document.body.owner = null; observers[0].callback();
+    assert.equal(f.activity.reader, false);
+    assert.deepEqual(owners, [true, false]);
+    f.activity.stop();
+    assert.equal(observers[0].disconnected, true);
 });

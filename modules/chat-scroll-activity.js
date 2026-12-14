@@ -4,10 +4,10 @@ const TOUCH_MOVE_SLOP = 8;
 // Native scrolling always owns geometry. User gestures additionally invalidate
 // our delayed positioning; native programmatic scrolls only defer background work.
 export class ChatScrollActivity {
-    constructor({ onIdle, onUserScroll = () => {}, documentRef = globalThis.document,
+    constructor({ onIdle, onUserScroll = () => {}, onOwnerChange = () => {}, documentRef = globalThis.document,
         now = () => globalThis.performance.now(), setTimer = (...args) => setTimeout(...args),
         clearTimer = handle => clearTimeout(handle) }) {
-        Object.assign(this, { onIdle, onUserScroll, document: documentRef, now, setTimer, clearTimer });
+        Object.assign(this, { onIdle, onUserScroll, onOwnerChange, document: documentRef, now, setTimer, clearTimer });
         this.chat = this.timer = this.touch = null;
         this.started = this.engaged = false;
         this.scrollEvents = this.userEvents = 0;
@@ -42,6 +42,17 @@ export class ChatScrollActivity {
         if (this.started) return;
         this.started = true;
         this.document.addEventListener('visibilitychange', this.onVisibilityChange);
+        this.reader = this.document.body?.getAttribute('data-fq-scroll-owner') === 'reader';
+        if (globalThis.MutationObserver && this.document.body) {
+            this.ownerObserver = new MutationObserver(() => {
+                const owned = this.document.body.getAttribute('data-fq-scroll-owner') === 'reader';
+                if (owned === this.reader) return;
+                this.reader = owned;
+                this.reset();
+                this.onOwnerChange(owned);
+            });
+            this.ownerObserver.observe(this.document.body, { attributes: true, attributeFilter: ['data-fq-scroll-owner'] });
+        }
         this.bind(chat);
     }
 
@@ -79,6 +90,8 @@ export class ChatScrollActivity {
     stop() {
         if (!this.started) return;
         this.bind(null); this.started = false;
+        this.ownerObserver?.disconnect(); this.ownerObserver = null;
+        this.reader = false;
         this.document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
 

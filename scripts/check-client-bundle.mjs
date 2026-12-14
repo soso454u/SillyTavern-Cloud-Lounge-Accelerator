@@ -585,6 +585,9 @@ try {
                 ? new Response(JSON.stringify([{chat_metadata:native.chat_metadata},...native.chat]),{status:200,headers:{'Content-Type':'application/json'}})
                 : window.fixtureNativeFetch(input,init);
         });
+        await page.getByRole('tab',{name:'常用',exact:true}).click();
+        assert.equal(await page.locator('[data-cla-setting="follow"]').isChecked(), true, 'independent follow is enabled by default');
+        await page.getByRole('tab',{name:'小功能',exact:true}).click();
         await mini.locator('[data-cla-setting="chatGuard"]').check();
         await page.waitForTimeout(500);
         assert.equal(await page.evaluate(()=>new Promise((resolve,reject)=>{

@@ -15,6 +15,7 @@ export class StreamingRenderOptimizer {
         eventSource, eventTypes = {}, getStreamingProcessor = () => null,
         documentRef = globalThis.document, navigatorRef = globalThis.navigator,
         getScrollSettings = () => null, scrollToBottom = null,
+        getFollow = () => true, scrollActivity = null,
         matchMedia = globalThis.matchMedia, now = () => performance.now(),
         requestFrame = globalThis.requestAnimationFrame?.bind(globalThis),
         cancelFrame = globalThis.cancelAnimationFrame?.bind(globalThis),
@@ -24,6 +25,8 @@ export class StreamingRenderOptimizer {
         this.document = documentRef;
         this.getScrollSettings = getScrollSettings;
         this.scrollToBottom = scrollToBottom;
+        this.getFollow = getFollow;
+        this.scrollActivity = scrollActivity;
         this.scrollInputEpoch = 0;
         this.navigator = navigatorRef;
         this.matchMedia = matchMedia;
@@ -240,7 +243,7 @@ export class StreamingRenderOptimizer {
     captureFollow(state) {
         const settings = this.getScrollSettings();
         if (!this.started || this.current !== state || !this.scrollToBottom || !this.requestFrame
-            || this.document?.hidden || settings?.auto_scroll_chat_to_bottom !== true || settings.waifuMode
+            || this.document?.hidden || settings?.waifuMode || !this.followAllowed()
             || this.touch || this.now() < this.scrollingUntil || this.now() < this.interactingUntil) return null;
         const chat = this.document?.querySelector?.('#chat');
         if (!chat || !Number.isFinite(chat.scrollHeight) || !Number.isFinite(chat.clientHeight)
@@ -259,13 +262,19 @@ export class StreamingRenderOptimizer {
             const settings = this.getScrollSettings();
             if (!this.started || this.current !== state || this.document?.hidden
                 || follow.epoch !== this.scrollInputEpoch || this.touch
-                || settings?.auto_scroll_chat_to_bottom !== true || settings.waifuMode
+                || settings?.waifuMode || !this.followAllowed()
                 || this.document?.querySelector?.('#chat') !== follow.chat
                 || follow.chat.scrollTop < follow.top - 5) return;
             if (follow.chat.scrollHeight - follow.chat.clientHeight - follow.chat.scrollTop > 5) {
                 this.scrollToBottom({ waitForFrame: false });
             }
         });
+    }
+
+    followAllowed() {
+        if (this.scrollActivity?.reader || this.scrollActivity?.userActive) return false;
+        const native = this.getScrollSettings()?.auto_scroll_chat_to_bottom;
+        return native === true || (native === false && this.getFollow?.() !== false);
     }
 
     cancelFollow(state) {
