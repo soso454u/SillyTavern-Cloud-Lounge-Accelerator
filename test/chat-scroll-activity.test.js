@@ -7,6 +7,7 @@ function fixture(t) {
     const listeners = new Map();
     const chatListeners = new Map();
     let resumes = 0;
+    let cancellations = 0;
     const target = {};
     const chat = {
         addEventListener(name, callback, options) {
@@ -23,12 +24,12 @@ function fixture(t) {
         addEventListener(name, callback) { listeners.set(name, callback); },
         removeEventListener(name, callback) { if (listeners.get(name) === callback) listeners.delete(name); },
     };
-    const activity = new ChatScrollActivity({ documentRef: document, now: () => Date.now(), onIdle: () => resumes++ });
+    const activity = new ChatScrollActivity({ documentRef: document, now: () => Date.now(), onIdle: () => resumes++, onUserScroll: () => cancellations++ });
     activity.start(chat);
     t.after(() => activity.stop());
-    return { activity, chat, target, document, listeners, chatListeners, get resumes() { return resumes; },
+    return { activity, chat, target, document, listeners, chatListeners, get resumes() { return resumes; }, get cancellations() { return cancellations; },
         emit: (name, target) => listeners.get(name)?.({ target }),
-        emitChat: (name, target) => chatListeners.get(name)?.({ target }),
+        emitChat: (name, event = {}) => chatListeners.get(name)?.({ target: chat, type: name, ...event }),
     };
 }
 
@@ -80,7 +81,28 @@ test('background, stop and reenable release pending waits and listeners', t => {
     f.activity.start(f.chat);
     f.activity.start(f.chat);
     assert.equal(f.listeners.size, 1);
-    assert.equal(f.chatListeners.size, 2);
+    assert.equal(f.chatListeners.size, 6);
     f.activity.bind(null);
     assert.equal(f.chatListeners.size, 0);
+});
+
+test('touch gestures cancel delayed positioning immediately and momentum ends only after scroll idle', t => {
+    const f = fixture(t);
+    f.emitChat('scroll');
+    assert.equal(f.cancellations, 0, 'native programmatic scrolling does not cancel positioning');
+    f.emitChat('touchstart', { touches: [{ identifier: 1, clientX: 20, clientY: 100 }] });
+    assert.equal(f.cancellations, 1);
+    assert.equal(f.activity.userActive, true);
+    f.emitChat('touchmove', { touches: [{ identifier: 1, clientX: 20, clientY: 70 }] });
+    f.emitChat('touchend', { touches: [] });
+    assert.equal(f.activity.userActive, true, 'momentum remains reserved after the finger lifts');
+    t.mock.timers.tick(100);
+    f.emitChat('scroll');
+    t.mock.timers.tick(179);
+    assert.equal(f.resumes, 0);
+    t.mock.timers.tick(1);
+    assert.equal(f.resumes, 1);
+    assert.equal(f.activity.userActive, false);
+    f.emitChat('touchstart', { touches: [{ identifier: 2, clientX: 20, clientY: 100 }] });
+    assert.equal(f.cancellations, 2, 'a new gesture cancels again even after the previous inertia');
 });

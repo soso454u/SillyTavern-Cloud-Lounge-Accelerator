@@ -720,3 +720,113 @@ export class InteractionDiagnostics {
         this.clickStates = new WeakMap();
     }
 }
+import { isIosWebKitTouch } from '../utils/device-profile.js';
+
+const REVEAL_DELAYS_MS = Object.freeze([80, 220, 420, 700]);
+const KEYBOARD_SHRINK_THRESHOLD = 80;
+
+export function isBelowVisualViewport(element, windowRef = globalThis.window, tolerance = 4) {
+    const viewport = windowRef?.visualViewport;
+    const rect = element?.getBoundingClientRect?.();
+    const viewportTop = Number(viewport?.offsetTop || 0);
+    const viewportHeight = Number(viewport?.height || 0);
+    const bottom = Number(rect?.bottom);
+    if (!Number.isFinite(bottom) || !Number.isFinite(viewportTop)
+        || !Number.isFinite(viewportHeight) || viewportHeight <= 0) return false;
+    return bottom > viewportTop + viewportHeight - tolerance;
+}
+
+export class InputRevealGuard {
+    constructor({ documentRef = globalThis.document, windowRef = globalThis.window,
+        navigatorRef = globalThis.navigator, matchMediaRef = globalThis.matchMedia, restoreLayout = () => {},
+        setTimer = (...args) => globalThis.setTimeout(...args), clearTimer = (...args) => globalThis.clearTimeout(...args) } = {}) {
+        Object.assign(this, { document: documentRef, window: windowRef, navigator: navigatorRef,
+            matchMedia: matchMediaRef, setTimer, clearTimer, restoreLayout });
+        this.timers = new Set();
+        this.started = false;
+        this.focusGeneration = 0;
+        this.focusViewportHeight = null;
+        this.keyboardViewport = false;
+        this.onFocusIn = this.onFocusIn.bind(this);
+        this.onFocusOut = this.onFocusOut.bind(this);
+        this.onViewportChange = this.onViewportChange.bind(this);
+    }
+
+    start() {
+        if (this.started) return true;
+        if (!this.document?.body || !this.window?.visualViewport || !isIosWebKitTouch({
+            navigatorRef: this.navigator, matchMediaRef: this.matchMedia,
+        })) return false;
+        this.started = true;
+        this.document.addEventListener('focusin', this.onFocusIn, true);
+        this.document.addEventListener('focusout', this.onFocusOut, true);
+        this.window.visualViewport.addEventListener('resize', this.onViewportChange);
+        return true;
+    }
+
+    getTextarea() { return this.document.querySelector?.('#send_textarea'); }
+    hasChatFocus(textarea = this.getTextarea()) { return Boolean(this.started && textarea && this.document.activeElement === textarea); }
+
+    onFocusIn(event) {
+        const textarea = this.getTextarea();
+        if (event?.target !== textarea) return;
+        this.cancelChecks();
+        const generation = ++this.focusGeneration;
+        this.focusViewportHeight = this.window.visualViewport.height;
+        this.keyboardViewport = isBelowVisualViewport(textarea, this.window);
+        for (const delay of REVEAL_DELAYS_MS) {
+            const timer = this.setTimer(() => {
+                this.timers.delete(timer);
+                if (generation === this.focusGeneration) this.revealIfNeeded();
+            }, delay);
+            this.timers.add(timer);
+        }
+    }
+
+    onFocusOut(event) {
+        if (event?.target !== this.getTextarea()) return;
+        this.focusGeneration += 1;
+        this.cancelChecks();
+        this.focusViewportHeight = null;
+        this.keyboardViewport = false;
+    }
+
+    onViewportChange() {
+        const height = this.window.visualViewport.height;
+        // Only a substantial reduction from the focused viewport can indicate
+        // keyboard cover. Address-bar changes and viewport panning do not qualify.
+        if (Number.isFinite(this.focusViewportHeight) && height > this.focusViewportHeight - KEYBOARD_SHRINK_THRESHOLD) return;
+        this.keyboardViewport = true;
+        this.revealIfNeeded();
+    }
+
+    revealIfNeeded() {
+        const textarea = this.getTextarea();
+        if (!this.hasChatFocus(textarea)) return false;
+        const height = this.window.visualViewport.height;
+        if (Number.isFinite(this.focusViewportHeight) && height <= this.focusViewportHeight - KEYBOARD_SHRINK_THRESHOLD) this.keyboardViewport = true;
+        if (!this.keyboardViewport || !isBelowVisualViewport(textarea, this.window) || typeof textarea.scrollIntoView !== 'function') return false;
+        try {
+            textarea.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+            return true;
+        } catch { return false; }
+    }
+
+    cancelChecks() {
+        for (const timer of this.timers) this.clearTimer(timer);
+        this.timers.clear();
+    }
+
+    stop() {
+        if (!this.started) return;
+        this.started = false;
+        this.focusGeneration += 1;
+        this.cancelChecks();
+        this.document.removeEventListener('focusin', this.onFocusIn, true);
+        this.document.removeEventListener('focusout', this.onFocusOut, true);
+        this.window.visualViewport?.removeEventListener?.('resize', this.onViewportChange);
+        this.focusViewportHeight = null;
+        this.keyboardViewport = false;
+        this.restoreLayout(this.document);
+    }
+}

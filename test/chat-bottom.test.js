@@ -165,6 +165,26 @@ test('releases a history anchor as soon as the user starts another interaction',
     assert.equal(optimizer.historyAnchor, null);
 });
 
+test('one user-scroll cancellation releases every delayed positioning task', () => {
+    const optimizer = new ChatOptimizer({});
+    let layoutCleanups = 0;
+    optimizer.bottomSettleTimers = new Set([1, 2]);
+    optimizer.bottomSettleCleanup = () => layoutCleanups++;
+    optimizer.historyAnchorTimers = new Set([3]);
+    optimizer.historyAnchorFrame = 4;
+    optimizer.historyAnchor = { chatKey: 'chat' };
+    const originalCancel = globalThis.cancelAnimationFrame;
+    globalThis.cancelAnimationFrame = () => {};
+    try {
+        optimizer.cancelInitialBottom(); optimizer.cancelHistoryAnchor();
+        assert.equal(optimizer.bottomSettleTimers.size, 0);
+        assert.equal(optimizer.historyAnchorTimers.size, 0);
+        assert.equal(optimizer.historyAnchor, null);
+        assert.equal(optimizer.historyAnchorFrame, null);
+        assert.equal(layoutCleanups, 1);
+    } finally { globalThis.cancelAnimationFrame = originalCancel; }
+});
+
 test('does not force the welcome screen to the bottom', () => {
     const chatElement = createChatElement(1);
     const optimizer = new ChatOptimizer({

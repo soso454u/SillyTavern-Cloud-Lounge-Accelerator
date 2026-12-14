@@ -81,3 +81,18 @@ test('large batches bound registrations and carry remaining style writes into la
     assert.equal(rendering.pending.size, 0);
     assert.ok([...rendering.tracked.keys()].every(text => text.style.containIntrinsicHeight === 'auto 32px'));
 });
+
+test('active scrolling defers style writes without dropping queued measurements', t => {
+    const { rendering, run, operations } = fixture(t, 4);
+    rendering.scrollActivity = { active: true };
+    rendering.schedule();
+    assert.equal(rendering.job, undefined);
+    run(100);
+    assert.equal(rendering.updated.size, 4);
+    assert.equal(rendering.tracked.size, 0);
+    assert.deepEqual(operations, []);
+    rendering.scrollActivity.active = false;
+    run(100);
+    assert.equal(rendering.tracked.size, 4);
+    assert.equal(rendering.updated.size, 0);
+});

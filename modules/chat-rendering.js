@@ -24,7 +24,7 @@ function restore(text, state) {
 }
 
 export class ChatRendering {
-    constructor({ eventSource, eventTypes, getCurrentChatId, scheduler }) {
+    constructor({ eventSource, eventTypes, getCurrentChatId, scheduler, scrollActivity = null }) {
         this.events = eventSource;
         this.changed = eventTypes.CHAT_CHANGED;
         this.edits = [eventTypes.MESSAGE_EDITED, eventTypes.MESSAGE_UPDATED, eventTypes.MESSAGE_SWIPED].filter(Boolean);
@@ -37,6 +37,7 @@ export class ChatRendering {
             }
         };
         this.scheduler = scheduler;
+        this.scrollActivity = scrollActivity;
         this.getCurrentChatId = getCurrentChatId;
         this.rows = new Set();
         this.tracked = new Map();
@@ -166,6 +167,7 @@ export class ChatRendering {
     }
 
     schedule() {
+        if (this.scrollActivity?.active) return;
         if (!this.resize || this.job || !(this.updated.size || this.changes.size || this.pending.size)) return;
         const job = this.job = new AbortController();
         void this.scheduler.schedule(deadline => this.flush(deadline), {
@@ -181,6 +183,7 @@ export class ChatRendering {
     }
 
     flush(deadline) {
+        if (this.scrollActivity?.active) return;
         if (!this.changes.size) {
             for (const row of this.updated) {
                 if (this.changes.size >= ROW_BATCH || performance.now() >= deadline) break;

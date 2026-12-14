@@ -19,6 +19,7 @@ export { SettingsPanel } from '../ui/panel.js';
 // and disconnect with the existing entry-settle lifecycle.
 function observeEntryLayout(chatElement, expectedLastId, optimizer) {
     if (optimizer.powerUser?.auto_scroll_chat_to_bottom !== true || optimizer.powerUser.waifuMode
+        || optimizer.scrollActivity?.userActive
         || typeof globalThis.ResizeObserver !== 'function' || typeof globalThis.requestAnimationFrame !== 'function') return undefined;
     const tail = chatElement.querySelector?.(`.mes[mesid="${expectedLastId}"]`);
     if (!tail) return undefined;
@@ -29,6 +30,7 @@ function observeEntryLayout(chatElement, expectedLastId, optimizer) {
         frame = requestAnimationFrame(() => {
             frame = null;
             if (!active || !optimizer.started || optimizer.chatElement !== chatElement
+                || optimizer.scrollActivity?.userActive
                 || optimizer.powerUser?.auto_scroll_chat_to_bottom !== true || optimizer.powerUser.waifuMode
                 || optimizer.chat.length - 1 !== expectedLastId || !tail.isConnected || !chatElement.contains(tail)) return;
             if (chatElement.scrollHeight - chatElement.clientHeight - chatElement.scrollTop > 5) {
@@ -54,8 +56,14 @@ export function createDeferredRuntime({
     extensionSettings,
     scriptApi,
 }) {
+    let miniFeatures, streamingRender;
     const chatScrollActivity = new ChatScrollActivity({
-        onIdle: () => chatOptimizer?.queueCodeScan(),
+        onIdle: () => { chatOptimizer?.queueCodeScan(); miniFeatures?.modules.chatRendering?.schedule(); },
+        onUserScroll: () => {
+            chatOptimizer?.cancelInitialBottom();
+            chatOptimizer?.cancelHistoryAnchor();
+            streamingRender.noteScrollInput();
+        },
     });
     const chatGenerationCode = chatOptimizer ? new ChatGenerationCode(chatOptimizer) : null;
     if (chatOptimizer) {
@@ -66,7 +74,7 @@ export function createDeferredRuntime({
     const regexRefresh = new RegexRefreshController({
         chat, eventSource, eventTypes, getCurrentChatId, isGenerating, scheduler, onStatus,
     });
-    const streamingRender = new StreamingRenderOptimizer({
+    streamingRender = new StreamingRenderOptimizer({
         eventSource, eventTypes, getStreamingProcessor,
         getScrollSettings: () => chatOptimizer?.powerUser,
         scrollToBottom: typeof scriptApi?.scrollChatToBottom === 'function' ? scriptApi.scrollChatToBottom : null,
@@ -99,7 +107,7 @@ export function createDeferredRuntime({
     };
     const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
     const generationNotification = new GenerationNotification();
-    const miniFeatures = new MiniFeatures({ regions: new MiniFeatureRegions(), factories: {
+    miniFeatures = new MiniFeatures({ regions: new MiniFeatureRegions(), factories: {
         chatGuard: async () => {
             const { ChatGuard } = await import('./chat-safety.js');
             return new ChatGuard({ eventSource, eventTypes, scheduler, host: globalThis.SillyTavern,
@@ -154,7 +162,7 @@ export function createDeferredRuntime({
         avatarLoading: () => new AvatarLoading({ eventSource, eventTypes }),
         chatRendering: async () => {
             const { ChatRendering } = await import('./chat-rendering.js');
-            return new ChatRendering({ eventSource, eventTypes, getCurrentChatId, scheduler });
+            return new ChatRendering({ eventSource, eventTypes, getCurrentChatId, scheduler, scrollActivity: chatScrollActivity });
         },
         regexUiAdapter: async () => {
             const { RegexUiAdapter } = await import('./regex-ui-adapter.js');

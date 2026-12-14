@@ -1,6 +1,6 @@
 import { PromptToggleAdapter } from '../adapters/prompt-toggle.js';
 import { InteractionRecoveryGuard } from './interaction-recovery-guard.js';
-import { InputRevealGuard, restoreNativeInputLayout } from './native-input.js';
+import { isIosWebKitTouch, restoreNativeInputLayout } from './native-input.js';
 import { MobileInteractionGuard } from './mobile-interaction-guard.js';
 import { PresetDragGuard } from './preset-drag-guard.js';
 import { TopDrawerSpeed } from './top-drawer-speed.js';
@@ -18,7 +18,7 @@ export class InteractionOptimizer {
         this.recoveryGuard = new InteractionRecoveryGuard({
             onRecovered: diagnostic => this.reportRecovery(diagnostic),
         });
-        this.inputReveal = new InputRevealGuard();
+        this.inputReveal = null;
         this.features = null;
         this.lastRecovery = null;
         this.recoveryCount = 0;
@@ -40,7 +40,13 @@ export class InteractionOptimizer {
             this.promptToggle.start(),
             this.recoveryGuard.start(),
             this.mobileGuard.start(),
-            this.inputReveal.start(),
+            (async () => {
+                if (!isIosWebKitTouch()) return false;
+                const { InputRevealGuard } = await import('./interaction-diagnostics.js');
+                if (!this.started || generation !== this.generation) return false;
+                this.inputReveal = new InputRevealGuard({ restoreLayout: restoreNativeInputLayout });
+                return this.inputReveal.start();
+            })(),
         ]);
         if (!this.started || generation !== this.generation) return;
         this.features = { topDrawersActive, promptToggleActive, presetDragGuardActive, recoveryGuardActive, mobileGuardActive, inputRevealActive };
@@ -88,7 +94,8 @@ export class InteractionOptimizer {
         this.topDrawers.stop();
         this.recoveryGuard.stop();
         this.mobileGuard.stop();
-        this.inputReveal.stop();
+        this.inputReveal?.stop();
+        this.inputReveal = null;
         restoreNativeInputLayout();
     }
 

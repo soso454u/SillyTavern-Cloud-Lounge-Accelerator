@@ -1,11 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-    InputRevealGuard,
-    isBelowVisualViewport,
-    isIosWebKitTouch,
-    restoreNativeInputLayout,
-} from '../modules/native-input.js';
+import { isIosWebKitTouch, restoreNativeInputLayout } from '../modules/native-input.js';
+import { InputRevealGuard, isBelowVisualViewport } from '../modules/interaction-diagnostics.js';
 
 function element() {
     const classes = new Set(['cla-keyboard-overlay', 'cla-keyboard-closing', 'user-theme']);
@@ -110,19 +106,30 @@ test('reveals a covered chat input as soon as Safari reports its keyboard viewpo
     assert.equal(fixture.guard.start(), true);
     fixture.guard.onFocusIn({ target: fixture.textarea });
     assert.deepEqual([...fixture.timers.values()].map(item => item.delay), [80, 220, 420, 700]);
+    fixture.guard.window.visualViewport.height = 400;
     fixture.viewportListeners.get('resize')();
     assert.equal(fixture.reveals(), 1);
     assert.equal(fixture.documentRef.activeElement, fixture.textarea);
 });
 
-test('final focus check nudges third-party keyboards even if viewport reporting is stale', () => {
+test('final focus check never forces a visible input to scroll', () => {
     const fixture = revealFixture();
     fixture.guard.window.visualViewport.height = 900;
     fixture.guard.start();
     fixture.guard.onFocusIn({ target: fixture.textarea });
     const final = [...fixture.timers.values()].find(item => item.delay === 700);
     final.callback();
-    assert.equal(fixture.reveals(), 1);
+    assert.equal(fixture.reveals(), 0);
+});
+
+test('address bar changes and visual viewport scrolling do not move the chat input', () => {
+    const fixture = revealFixture();
+    fixture.guard.start();
+    fixture.guard.onFocusIn({ target: fixture.textarea });
+    fixture.guard.window.visualViewport.height = 900;
+    fixture.viewportListeners.get('resize')();
+    assert.equal(fixture.reveals(), 0);
+    assert.equal(fixture.viewportListeners.has('scroll'), false);
 });
 
 test('never reveals or steals focus after the user enters another editor', () => {
@@ -131,7 +138,7 @@ test('never reveals or steals focus after the user enters another editor', () =>
     fixture.guard.onFocusIn({ target: fixture.textarea });
     fixture.documentRef.activeElement = { id: 'preset-editor' };
     for (const { callback } of [...fixture.timers.values()]) callback();
-    fixture.viewportListeners.get('scroll')();
+    fixture.viewportListeners.get('resize')();
     assert.equal(fixture.reveals(), 0);
     assert.equal(fixture.documentRef.activeElement.id, 'preset-editor');
 });
