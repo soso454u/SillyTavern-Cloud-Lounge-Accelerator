@@ -519,20 +519,13 @@ export class SettingsPanel {
             });
             volumeLabel.append(document.createTextNode('音量'), volume, value);
             controls.append(select, preview, volumeLabel);
-        } else if (key === 'generationNotification' && this.resourceOptions?.getNotificationStatus) {
-            const state = document.createElement('small');
-            state.className = 'cla-notification-status'; state.setAttribute('role', 'status');
-            this.notificationState = state;
-            this.notificationAuthorize = createButton('授权系统通知', 'fa-solid fa-bell', async () => {
-                await this.resourceOptions.requestNotificationPermission();
-                this.updateNotificationStatus();
-            }, 'cla-feature-action');
-            controls.append(this.notificationAuthorize, createButton('测试通知', 'fa-solid fa-paper-plane', async () => {
-                const result = await this.resourceOptions.testGenerationNotification();
-                this.updateNotificationStatus();
-                if (!result.ok) globalThis.toastr?.info?.(result.detail, 'CloudMoon · 云月 · 加速');
-            }, 'cla-feature-action'), state);
-            this.updateNotificationStatus();
+        } else if (key === 'generationNotification' && this.resourceOptions?.getPush) {
+            this.notificationState = controls;
+            this.resourceOptions.getPush().then(push => {
+                if (controls !== this.notificationState) return;
+                this.push = push;
+                push.mount(controls, createButton);
+            }).catch(() => { controls.textContent = '通知模块加载失败。'; });
         } else if (key === 'exportOptimization' && this.resourceOptions?.openExport) {
             controls.append(createButton('快速导出', 'fa-solid fa-arrow-up-right-from-square', async () => {
                 if (this.settings.exportOptimization !== true) {
@@ -546,17 +539,13 @@ export class SettingsPanel {
     }
 
     updateNotificationStatus() {
-        if (!this.notificationState) return;
-        const status = this.resourceOptions.getNotificationStatus();
-        this.notificationState.textContent = `权限：${status.label}${status.detail ? ` · ${status.detail}` : ''}`;
-        this.notificationAuthorize.disabled = status.state !== 'default';
-        this.notificationAuthorize.dataset.claDisabled = String(status.state !== 'default');
+        this.push?.render?.();
     }
 
     startNotificationStatus() {
         this.updateNotificationStatus();
         if (!this.notificationState || this.notificationStatusListener) return;
-        this.notificationStatusListener = () => { if (!document.hidden) this.updateNotificationStatus(); };
+        this.notificationStatusListener = () => { if (!document.hidden) { this.updateNotificationStatus(); void this.push?.refresh(); } };
         window.addEventListener('focus', this.notificationStatusListener);
         document.addEventListener('visibilitychange', this.notificationStatusListener);
     }
@@ -610,7 +599,8 @@ export class SettingsPanel {
         this.performanceDiagnostics?.stop();
         this.stopChatDisplay();
         this.root?.remove();
-        this.notificationState = this.notificationAuthorize = null;
+        if (this.push) this.push.render = null;
+        this.push = this.notificationState = null;
         this.pages = null;
         this.refreshPromise = null;
         this.root = this.drawerIcon = this.advanced = this.performance = null;

@@ -5,7 +5,8 @@ export function handleNotificationClick(event) {
     event.waitUntil((async () => {
         let target;
         try { target = new URL(event.notification.data.url); } catch { return; }
-        if (target.origin !== self.location.origin) return;
+        if (target.origin !== self.location.origin || target.username || target.password || target.search || target.hash
+            || (event.notification.data.push && target.pathname !== '/')) return;
         const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
         const page = pages.find(client => {
             const url = new URL(client.url);
