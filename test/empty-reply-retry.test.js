@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EmptyReplyRetry } from '../modules/empty-reply-retry.js';
 
-function fixture(t, retries = 2) {
+function fixture(t, retries = 2, options = {}) {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const handlers = new Map();
     const eventSource = {
@@ -30,7 +30,7 @@ function fixture(t, retries = 2) {
     };
     const module = new EmptyReplyRetry({ eventSource, eventTypes, getContext: () => context, documentRef: document,
         windowRef, toastr });
-    module.configure({ emptyReplyRetryCount: retries });
+    module.configure({ emptyReplyRetryCount: retries, ...options });
     module.start();
     const emit = (name, ...args) => { for (const callback of handlers.get(name) ?? []) callback(...args); };
     return { module, handlers, emit, context, swipe, regenerate, notices, tick: ms => t.mock.timers.tick(ms) };
@@ -88,4 +88,28 @@ test('does not retry non-empty, group, or manually stopped generations', t => {
     f.emit('GENERATION_ENDED');
     f.tick(1500);
     assert.equal(f.swipe.clicks, 0);
+});
+
+function replyRound(f, mes) {
+    f.emit('GENERATION_STARTED', 'normal', {}, false);
+    f.context.chat[0] = { is_user: false, mes, swipes: [mes], swipe_id: 0 };
+    f.emit('MESSAGE_RECEIVED', 0, 'normal');
+    f.emit('GENERATION_ENDED');
+    f.tick(1500);
+}
+
+test('allows any positive retry count and retries short or custom-tail replies only when configured', t => {
+    const f = fixture(t, 25, { retryMin: 20, retryTail: '[截断]\n未完' });
+    assert.equal(f.module.maxRetries, 25);
+    replyRound(f, 'short');
+    assert.equal(f.swipe.clicks, 1);
+    replyRound(f, 'this is a complete reply with enough text');
+    assert.equal(f.swipe.clicks, 1);
+    replyRound(f, 'this reply is long enough[截断]');
+    assert.equal(f.swipe.clicks, 2);
+    replyRound(f, 'this reply is long enough and does not match');
+    assert.equal(f.swipe.clicks, 2);
+    f.module.configure({ emptyReplyRetryCount: 3, retryMin: 0, retryTail: '' });
+    replyRound(f, 'short');
+    assert.equal(f.swipe.clicks, 2, 'default rules do not reject short non-empty replies');
 });

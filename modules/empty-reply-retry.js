@@ -1,3 +1,5 @@
+import { normalizeEmptyReplyRetryCount } from '../client-core.js';
+
 const RETRY_DELAY = 1500;
 const RETRY_TIMEOUT = 15000;
 const GENERATION_TYPES = new Set(['normal', 'regenerate', 'swipe']);
@@ -13,7 +15,9 @@ export class EmptyReplyRetry {
     }
 
     configure(settings) {
-        this.maxRetries = Math.max(1, Math.min(10, Math.round(settings.emptyReplyRetryCount) || 3));
+        this.maxRetries = normalizeEmptyReplyRetryCount(settings.emptyReplyRetryCount);
+        this.minLength = Number.isFinite(settings.retryMin) ? Math.max(0, Math.round(settings.retryMin)) : 0;
+        this.tails = String(settings.retryTail ?? '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
     }
 
     start() {
@@ -79,7 +83,7 @@ export class EmptyReplyRetry {
             const messages = context.chat ?? [];
             const message = messages.at(-1);
             const newReply = message !== run.before || run.received === messages.length - 1;
-            const emptyReply = newReply && this.isEmpty(message);
+            const emptyReply = newReply && this.shouldRetry(message);
             const missingReply = message?.is_user === true;
             if (!emptyReply && !missingReply) {
                 this.retries = 0;
@@ -100,7 +104,7 @@ export class EmptyReplyRetry {
             if (!button) return;
             this.retries++;
             this.expected = run.key;
-            this.notify(`检测到空回，自动重试 ${this.retries}/${this.maxRetries}`);
+            this.notify(`检测到空回或异常回复，自动重试 ${this.retries}/${this.maxRetries}`);
             button.click();
             if (this.expected !== null) {
                 this.timer = this.w.setTimeout(() => {
@@ -118,6 +122,15 @@ export class EmptyReplyRetry {
             || message.extra?.attachments?.length || message.extra?.tool_invocations?.length) return false;
         const text = String(message.mes ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
         return !text || text === '...';
+    }
+
+    shouldRetry(message) {
+        if (this.isEmpty(message)) return true;
+        if (!message || message.is_user || message.is_system || message.extra?.image
+            || message.extra?.media?.length || message.extra?.attachments?.length || message.extra?.tool_invocations?.length) return false;
+        const text = String(message.mes ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+        if (this.minLength > 0 && [...text].length < this.minLength) return true;
+        return this.tails.some(tail => text.endsWith(tail));
     }
 
     notify(message, level = 'info') {

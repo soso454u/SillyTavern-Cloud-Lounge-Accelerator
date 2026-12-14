@@ -552,6 +552,13 @@ try {
         assert.equal(await mini.locator('[data-cla-setting="autoConnect"]').isChecked(), true);
         assert.deepEqual(await mini.locator('input[type="checkbox"]:not(:checked)').evaluateAll(inputs => inputs.map(input => input.dataset.claSetting)),
             ['emptyReplyRetry', 'chatGuard', 'exportOptimization', 'generationNotification', 'generationSound']);
+        await mini.locator('[data-cla-feature="emptyReplyRetry"] button').click();
+        await page.locator('.cla-empty-retry-popup [data-cla-setting="emptyReplyRetryCount"]').fill('25');
+        await page.locator('.cla-empty-retry-popup [data-cla-setting="emptyReplyRetryCount"]').evaluate(input=>input.dispatchEvent(new Event('change',{bubbles:true})));
+        await page.locator('.cla-empty-retry-popup [data-cla-setting="retryTail"]').fill('[截断]');
+        await page.locator('.cla-empty-retry-popup [data-cla-setting="retryTail"]').evaluate(input=>input.dispatchEvent(new Event('change',{bubbles:true})));
+        await page.waitForFunction(async()=>{const {extension_settings}=await import('/scripts/extensions.js');return extension_settings.cloud_lounge_accelerator.emptyReplyRetryCount===25&&extension_settings.cloud_lounge_accelerator.retryTail==='[截断]'});
+        await page.evaluate(()=>document.querySelector('.cla-empty-retry-popup')?.remove());
         await page.screenshot({ path: join(tmpdir(), 'cla-mini-features-' + (options.isMobile ? 'touch' : 'desktop') + '.png') });
         await mini.locator('summary').filter({ has: page.getByText('条目转移', { exact: true }) }).click();
         await mini.locator('[data-cla-setting="transferWandShortcut"]').check();

@@ -83,6 +83,8 @@
 .cla-panel .cla-sound-volume output { min-width: 3.5em; font-variant-numeric: tabular-nums; }
 .cla-panel .cla-empty-retry-count { display: flex; align-items: center; gap: 0.4em; flex-wrap: wrap; font-size: 0.85em; }
 .cla-panel .cla-empty-retry-count input { box-sizing: border-box; width: 4.5em; min-width: 0; margin: 0; padding: 0.2em 0.35em; font: inherit; }
+.cla-panel .cla-empty-retry-tail { display: grid; gap: 0.25rem; flex-basis: 100%; font-size: 0.85em; }
+.cla-panel .cla-empty-retry-tail textarea { box-sizing: border-box; width: min(24rem, 100%); min-width: 0; resize: vertical; font: inherit; }
 .cla-panel .cla-chat-guard-status { flex-basis: 100%; overflow-wrap: anywhere; }
 .cla-chat-guard-panel { display: grid; gap: 0.75rem; min-width: 0; }
 .cla-chat-guard-panel > p { margin: 0; }

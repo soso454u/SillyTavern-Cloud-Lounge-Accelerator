@@ -3,3 +3,4 @@
 export { EmptyReplyRetry } from './empty-reply-retry.js';
 export { ChatGuard } from './chat-guard.js';
 export { openChatGuardPanel } from '../ui/chat-guard-panel.js';
+export { openEmptyReplySettings } from '../ui/empty-reply-settings.js';

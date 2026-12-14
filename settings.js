@@ -1,7 +1,5 @@
 import { CLIENT_VERSION, normalizeChatPageSize, normalizeChatTags, normalizeEmptyReplyRetryCount } from './client-core.js';
 
-export { normalizeEmptyReplyRetryCount } from './client-core.js';
-
 const defaults = normalizeSettings();
 Object.freeze(defaults.resourceChatTags);
 export const DEFAULT_SETTINGS = Object.freeze(defaults);
@@ -17,10 +15,12 @@ export function normalizeSettings(value) {
         chatOptimization: source.chatOptimization ?? source.takeoverEnabled !== false,
         interactionOptimization: source.interactionOptimization !== false,
         chatRendering: source.chatRendering === true,
-        follow: source.follow !== false,
-        emptyReplyRetry: source.emptyReplyRetry === true,
+        follow: source.follow ?? true,
+        emptyReplyRetry: !!source.emptyReplyRetry,
         emptyReplyRetryCount: normalizeEmptyReplyRetryCount(source.emptyReplyRetryCount),
-        chatGuard: source.chatGuard === true,
+        retryMin: Math.max(0, source.retryMin || 0),
+        retryTail: source.retryTail || '',
+        chatGuard: !!source.chatGuard,
         exportOptimization: source.exportOptimization === true,
         generationSound: source.generationSound === true,
         generationNotification: source.generationNotification === true,

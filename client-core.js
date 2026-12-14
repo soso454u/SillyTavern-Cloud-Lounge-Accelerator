@@ -1,8 +1,6 @@
-export const CLIENT_VERSION = '2.6.0';
+export const CLIENT_VERSION = '2.7.0';
 
-export function normalizeEmptyReplyRetryCount(value) {
-    return Number.isFinite(value) ? Math.round(Math.max(1, Math.min(10, value))) : 3;
-}
+export const normalizeEmptyReplyRetryCount = value => Number.isFinite(value) ? Math.max(1, Math.round(value)) : 3;
 
 export function blocked(activity) { return activity?.reader || activity?.userActive; }
 export function canFollow(optimizer) {

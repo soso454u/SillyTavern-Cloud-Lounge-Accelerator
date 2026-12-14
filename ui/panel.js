@@ -2,7 +2,7 @@ import { icon } from './resource-elements.js';
 import { openManual } from './manual-entry.js';
 import { createAdvancedPanel } from './advanced-panel.js';
 import { createPerformancePanel } from './performance-panel.js';
-import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize, normalizeEmptyReplyRetryCount } from '../client-core.js';
+import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize } from '../client-core.js';
 
 import { WorldInfoPageSize, WORLD_INFO_PAGE_SIZES, WORLD_INFO_DEFAULT_PAGE_SIZE, WORLD_INFO_PAGER_SELECTOR } from '../modules/worldinfo-page-size.js';
 
@@ -440,7 +440,7 @@ export class SettingsPanel {
         const grid = document.createElement('div'); grid.className = 'cla-mini-grid';
         miniPage.append(grid);
         for (const [key, title, description] of [
-            ['emptyReplyRetry', '空回自动 Roll', '默认关闭；空白或 ... 回复自动重试，没有收到角色回复时也会重试'],
+            ['emptyReplyRetry', '空回自动 Roll', '默认关闭；空回、截断、字数不足或自定义异常尾部自动重试，次数可填写'],
             ['chatGuard', '聊天安全保护', '默认关闭；本地快照与恢复'],
             ['regexCollections', '正则分类与多选', '直接在合集里勾选、按住名称划选和拖动归组'],
             ['presetEntryActions', '预设条目分类与操作', '多层文件夹、长按多选与原始顺序，以及行内新建与复制'],
@@ -473,21 +473,9 @@ export class SettingsPanel {
     createMiniControls(key) {
         const controls = document.createElement('div'); controls.className = 'cla-feature-controls';
         if (key === 'emptyReplyRetry') {
-            const label = document.createElement('label'); label.className = 'cla-empty-retry-count';
-            const input = document.createElement('input');
-            input.type = 'number'; input.min = '1'; input.max = '10'; input.step = '1';
-            input.value = String(this.settings.emptyReplyRetryCount ?? 3);
-            input.dataset.claSetting = 'emptyReplyRetryCount'; input.setAttribute('aria-label', '空回自动重试次数');
-            input.addEventListener('change', async () => {
-                const previous = this.settings.emptyReplyRetryCount ?? 3;
-                const value = normalizeEmptyReplyRetryCount(input.valueAsNumber);
-                input.value = String(value); input.disabled = true;
-                try { await this.onSettingChange('emptyReplyRetryCount', value); }
-                catch (error) { input.value = String(previous); globalThis.toastr?.error?.(error.message, 'CloudMoon · 云月 · 加速'); }
-                finally { input.disabled = false; }
-            });
-            label.append(document.createTextNode('重试次数'), input, document.createTextNode('次（1–10）'));
-            controls.append(label);
+            controls.append(createButton('重试设置', 'fa-solid fa-sliders', async () => {
+                await this.resourceOptions.openEmptyReplyRetry(this.settings, this.onSettingChange);
+            }, 'cla-feature-action'));
         } else if (key === 'chatGuard') {
             controls.append(createButton('恢复', 'fa-solid fa-shield-halved', async () => {
                 if (this.settings.chatGuard !== true) { globalThis.toastr?.info?.('请先开启「聊天安全保护」。', 'CloudMoon · ChatGuard'); return; }

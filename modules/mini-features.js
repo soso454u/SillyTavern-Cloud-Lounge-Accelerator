@@ -28,7 +28,7 @@ export class MiniFeatures {
                 if (!enabled(key)) continue;
                 const dependencies = key === 'generationSound'
                     ? ['generationSound', 'generationNotification', 'generationSoundPreset', 'generationSoundVolume']
-                    : key === 'emptyReplyRetry' ? ['emptyReplyRetry', 'emptyReplyRetryCount']
+                    : key === 'emptyReplyRetry' ? ['emptyReplyRetry', 'emptyReplyRetryCount', 'retryMin', 'retryTail']
                         : key === 'transferTools' ? ['transferWandShortcut']
                         : key === 'regexUiAdapter' ? ['regexCollections'] : [key];
                 const configured = this.configured[key];
