@@ -1,5 +1,5 @@
 import { verifySnapshotRecordHash } from './chat-guard-core.js';
-import { reconstructSnapshot, snapshotOrder, snapshotPrunePlan, snapshotUsage } from './chat-snapshot-model.js';
+import { SNAPSHOT_LIMITS, reconstructSnapshot, snapshotOrder, snapshotPrunePlan, snapshotUsage } from './chat-snapshot-model.js';
 
 const DATABASE = 'cloudmoon-chat-guard';
 const STORE = 'snapshots';
@@ -90,7 +90,7 @@ export class ChatSnapshotStore {
             const records = await this.getAll();
             if (!safePrune) {
                 const bytes = snapshotUsage(records);
-                return { record: stored, removed: 0, bytes, overCapacity: bytes > (limits?.totalBytes ?? 80 * 1024 * 1024),
+                return { record: stored, removed: 0, bytes, overCapacity: bytes > (limits?.totalBytes ?? SNAPSHOT_LIMITS.totalBytes),
                     degradedPrune: true };
             }
             const plan = snapshotPrunePlan(records, limits);

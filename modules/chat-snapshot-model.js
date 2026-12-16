@@ -1,6 +1,6 @@
 import { SNAPSHOT_HASH_VERSION, snapshotToJsonl } from './chat-guard-core.js';
 
-export const SNAPSHOT_LIMITS = Object.freeze({ perChat: 8, totalBytes: 80 * 1024 * 1024, checkpointInterval: 8 });
+export const SNAPSHOT_LIMITS = Object.freeze({ perChat: 8, totalBytes: 160 * 1024 * 1024, checkpointInterval: 8 });
 
 export function applySnapshotChanges(base, record) {
     return { ...base, header: record.header, messages: applyChanges(base.messages, record.changes, record.length) };
@@ -55,58 +55,41 @@ export function createSnapshotRecord({ snapshot, parent = null, reason, checkpoi
     return record;
 }
 
-function ancestors(record, recordsById, keep) {
-    let current = record;
-    while (current && !keep.has(current.id)) {
-        keep.add(current.id);
-        current = recordsById.get(current.parentId);
-    }
-}
-
 export function snapshotPrunePlan(records, { perChat = SNAPSHOT_LIMITS.perChat, totalBytes = SNAPSHOT_LIMITS.totalBytes,
     keepLatestOnly = false } = {}) {
     const byId = new Map(records.map(record => [record.id, record]));
-    const byChat = new Map();
-    for (const record of records) {
-        if (!byChat.has(record.key)) byChat.set(record.key, []);
-        byChat.get(record.key).push(record);
-    }
+    const newest = [...records].sort((a, b) => snapshotOrder(b) - snapshotOrder(a));
     const keep = new Set();
-    for (const chatRecords of byChat.values()) {
-        chatRecords.sort((a, b) => snapshotOrder(b) - snapshotOrder(a));
-        const latest = chatRecords.slice(0, keepLatestOnly ? 1 : perChat);
-        for (const record of [...latest, ...chatRecords.filter(item => item.protected)]) ancestors(record, byId, keep);
-    }
-    const removable = records.filter(record => !keep.has(record.id) && !record.protected)
-        .sort((a, b) => a.createdAt - b.createdAt);
-    let bytes = records.filter(record => keep.has(record.id)).reduce((sum, record) => sum + (record.bytes || 0), 0);
-    // Under total pressure, ordinary non-anchor history can go first. Never
-    // delete the only latest version, a protected version, or its checkpoint.
-    if (bytes > totalBytes) {
-        for (const record of records.sort((a, b) => snapshotOrder(a) - snapshotOrder(b))) {
-            if (bytes <= totalBytes) break;
-            if (!keep.has(record.id) || record.protected) continue;
-            const isLatest = byChat.get(record.key)?.[0]?.id === record.id;
-            const neededByProtected = records.some(other => other.protected && keep.has(other.id) && isAncestor(record, other, byId));
-            const neededByLatest = [...byChat.values()].some(([latest]) => latest && isAncestor(record, latest, byId));
-            if (isLatest || neededByProtected || neededByLatest) continue;
-            keep.delete(record.id); bytes -= record.bytes || 0;
+    const counts = new Map();
+    const ordinary = [];
+    let bytes = 0;
+
+    // A delta is useful only together with the entire chain back to its checkpoint.
+    function retain(record, required) {
+        const chain = new Set();
+        let cost = 0;
+        while (record && !keep.has(record.id) && !chain.has(record.id)) {
+            chain.add(record.id);
+            cost += record.bytes || 0;
+            record = byId.get(record.parentId);
         }
+        if (!required && bytes + cost > totalBytes) return;
+        for (const id of chain) keep.add(id);
+        bytes += cost;
     }
-    return { keep, remove: records.filter(record => !keep.has(record.id) && !record.protected).map(record => record.id),
+
+    for (const record of newest) {
+        const count = counts.get(record.key) ?? 0;
+        counts.set(record.key, count + 1);
+        if (!count || record.protected) retain(record, true);
+        else if (!keepLatestOnly && count < perChat) ordinary.push(record);
+    }
+    for (const record of ordinary) retain(record, false);
+    return { keep, remove: records.filter(record => !keep.has(record.id)).map(record => record.id),
         bytes, overCapacity: bytes > totalBytes };
 }
 
 export function snapshotOrder(record) { return record.sequence ?? record.createdAt ?? 0; }
-
-function isAncestor(ancestor, record, byId) {
-    let current = record;
-    while (current) {
-        if (current.id === ancestor.id) return true;
-        current = byId.get(current.parentId);
-    }
-    return false;
-}
 
 export function snapshotUsage(records) {
     return records.reduce((sum, record) => sum + (record.bytes || 0), 0);

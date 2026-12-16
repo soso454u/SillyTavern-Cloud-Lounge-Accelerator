@@ -276,17 +276,15 @@ export class ChatGuard {
     }
 
     emitStatus() { for (const listener of this.listeners) listener(this.getStatus()); }
-    getStatus() { return { ...this.status, enabled: Boolean(this.started), storage: this.store.db ? 'IndexedDB' : '未连接' }; }
+    getStatus() { return { ...this.status, retentionBytes: SNAPSHOT_LIMITS.totalBytes, enabled: Boolean(this.started), storage: this.store.db ? 'IndexedDB' : '未连接' }; }
     subscribe(listener) { this.listeners.add(listener); listener(this.getStatus()); return () => this.listeners.delete(listener); }
 
     afterUsage(result) {
         if (!result) return;
-        this.status = { ...this.status, bytes: result.bytes,
-            storageError: result.overCapacity ? '受保护快照已超过容量，请导出并手动清理'
-                : this.status.storageError || '' };
-        this.status.pruneDegraded = result.degradedPrune === true;
+        // Retention pressure is informational. Only actual storage errors
+        // should trigger warnings or the unsaved-work prompt on page exit.
+        this.status = { ...this.status, bytes: result.bytes, pruneDegraded: result.degradedPrune === true };
         this.emitStatus();
-        if (result.overCapacity) this.toastr?.warning?.('受保护的聊天备份已超过容量，请先导出，再手动清理普通历史。', 'CloudMoon · ChatGuard');
     }
 
     timestamp() { this.lastTimestamp = Math.max(Date.now(), (this.lastTimestamp ?? 0) + 1); return this.lastTimestamp; }

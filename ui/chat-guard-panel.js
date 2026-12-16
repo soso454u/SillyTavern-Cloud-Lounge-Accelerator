@@ -41,7 +41,9 @@ export async function openChatGuardPanel(guard) {
     const refresh = async () => {
         const [records, current] = await Promise.all([guard.listSnapshots(), Promise.resolve(guard.getStatus())]);
         const persistence = current.persistence === 'granted' ? '持久存储已授权' : '浏览器可能清理存储，请导出重要副本';
-        status.textContent = `${current.label} · 本地占用 ${bytes(current.bytes)} · ${persistence}${current.pruneDegraded ? ' · 已暂停自动清理以保护其他页面版本' : ''}${current.storageError ? ` · ${current.storageError}` : ''}`;
+        const retention = current.pruneDegraded ? '已暂停自动清理以保护其他页面版本'
+            : current.bytes > current.retentionBytes ? '已保留各聊天最新版、受保护副本及恢复所需记录' : '自动清理普通历史';
+        status.textContent = `${current.label} · 本地占用 ${bytes(current.bytes)} · 清理目标 ${bytes(current.retentionBytes)} · ${retention} · ${persistence}${current.storageError ? ` · ${current.storageError}` : ''}`;
         list.replaceChildren();
         if (!records.length) { list.append(node('p', '暂无可恢复备份。')); return; }
         for (const record of records.slice(0, 80)) {

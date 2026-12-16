@@ -66,3 +66,13 @@ test('write sequence, not an older device timestamp, determines the latest retai
     assert.equal(plan.keep.has('r2'), true);
     assert.ok(plan.remove.includes('r1'));
 });
+
+test('capacity pruning never leaves an ordinary delta without its checkpoint', () => {
+    const base = record('r1', [{ mes: 'first' }]);
+    const delta = record('r2', [{ mes: 'first' }], base);
+    const latest = record('r3', [{ mes: 'latest' }]);
+    const plan = snapshotPrunePlan([base, delta, latest], { totalBytes: latest.bytes + delta.bytes });
+    assert.ok(plan.keep.has(latest.id));
+    assert.ok(!plan.keep.has(delta.id) || plan.keep.has(base.id));
+    assert.equal(plan.overCapacity, false);
+});

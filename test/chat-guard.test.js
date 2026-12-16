@@ -240,3 +240,17 @@ test('a corrupt latest chain is isolated while valid memory receives a new full 
     assert.equal(replacement.messages[0].mes, 'valid memory after corruption');
     assert.match(f.guard.getStatus().storageError, /damaged snapshot/);
 });
+
+test('retention pressure stays in the panel without generating warnings or storage errors', t => {
+    const { guard, notices } = fixture(t);
+    const bytes = 170 * 1024 * 1024;
+    for (let i = 0; i < 3; i++) guard.afterUsage({ bytes, overCapacity: true });
+    assert.equal(guard.getStatus().retentionBytes, 160 * 1024 * 1024);
+    assert.equal(guard.getStatus().bytes, bytes);
+    assert.equal(guard.getStatus().storageError, '');
+    assert.deepEqual(notices, []);
+    guard.onStorageUnavailable('QuotaExceededError');
+    guard.afterUsage({ bytes, overCapacity: true });
+    assert.equal(guard.getStatus().storageError, 'QuotaExceededError');
+    assert.equal(notices.length, 1);
+});
