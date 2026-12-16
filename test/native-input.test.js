@@ -153,3 +153,30 @@ test('blur and stop cancel pending checks and remove every listener', () => {
     assert.equal(fixture.listeners.size, 0);
     assert.equal(fixture.viewportListeners.size, 0);
 });
+
+test('reader viewport fitting owns keyboard movement throughout composition', () => {
+    const fixture = revealFixture();
+    fixture.documentRef.body.matches = selector => selector.includes('[data-fq-composing]');
+    fixture.guard.start();
+    fixture.guard.onFocusIn({ target: fixture.textarea });
+    fixture.guard.window.visualViewport.height = 350;
+    fixture.viewportListeners.get('resize')();
+    assert.equal(fixture.timers.size, 0);
+    assert.equal(fixture.reveals(), 0);
+});
+
+test('repeated keyboard resizes only reveal a covered input once per focus', () => {
+    const fixture = revealFixture();
+    fixture.guard.start();
+    for (let i = 1; i <= 2; i++) {
+        fixture.guard.window.visualViewport.height = 900;
+        fixture.guard.onFocusIn({ target: fixture.textarea });
+        for (const height of [500, 450, 420]) {
+            fixture.guard.window.visualViewport.height = height;
+            fixture.viewportListeners.get('resize')();
+        }
+        assert.equal(fixture.reveals(), i);
+        assert.equal(fixture.timers.size, 0);
+        fixture.guard.onFocusOut({ target: fixture.textarea });
+    }
+});

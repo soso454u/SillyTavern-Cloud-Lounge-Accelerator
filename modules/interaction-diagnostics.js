@@ -758,6 +758,7 @@ export class InputRevealGuard {
             navigatorRef: this.navigator, matchMediaRef: this.matchMedia,
         })) return false;
         this.started = true;
+        this.document.body.classList?.add('cla-ios-composer');
         this.document.addEventListener('focusin', this.onFocusIn, true);
         this.document.addEventListener('focusout', this.onFocusOut, true);
         this.window.visualViewport.addEventListener('resize', this.onViewportChange);
@@ -767,11 +768,19 @@ export class InputRevealGuard {
     getTextarea() { return this.document.querySelector?.('#send_textarea'); }
     hasChatFocus(textarea = this.getTextarea()) { return Boolean(this.started && textarea && this.document.activeElement === textarea); }
 
+    // The reader fits #sheld to visualViewport on the next frame. Scrolling
+    // its ancestors before that update makes Safari pan the whole page.
+    readerFitsViewport() {
+        return this.document.body?.matches?.('[data-fq-enabled][data-fq-mode="immersive"][data-fq-composing]');
+    }
+
     onFocusIn(event) {
         const textarea = this.getTextarea();
         if (event?.target !== textarea) return;
         this.cancelChecks();
         const generation = ++this.focusGeneration;
+        this.revealed = false;
+        if (this.readerFitsViewport()) return;
         this.focusViewportHeight = this.window.visualViewport.height;
         this.keyboardViewport = isBelowVisualViewport(textarea, this.window);
         for (const delay of REVEAL_DELAYS_MS) {
@@ -802,12 +811,14 @@ export class InputRevealGuard {
 
     revealIfNeeded() {
         const textarea = this.getTextarea();
-        if (!this.hasChatFocus(textarea)) return false;
+        if (!this.hasChatFocus(textarea) || this.revealed || this.readerFitsViewport()) return false;
         const height = this.window.visualViewport.height;
         if (Number.isFinite(this.focusViewportHeight) && height <= this.focusViewportHeight - KEYBOARD_SHRINK_THRESHOLD) this.keyboardViewport = true;
         if (!this.keyboardViewport || !isBelowVisualViewport(textarea, this.window) || typeof textarea.scrollIntoView !== 'function') return false;
         try {
             textarea.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+            this.revealed = true;
+            this.cancelChecks();
             return true;
         } catch { return false; }
     }
@@ -822,6 +833,7 @@ export class InputRevealGuard {
         this.started = false;
         this.focusGeneration += 1;
         this.cancelChecks();
+        this.document.body?.classList?.remove('cla-ios-composer');
         this.document.removeEventListener('focusin', this.onFocusIn, true);
         this.document.removeEventListener('focusout', this.onFocusOut, true);
         this.window.visualViewport?.removeEventListener?.('resize', this.onViewportChange);
