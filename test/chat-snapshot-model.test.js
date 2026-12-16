@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSnapshotRecord, reconstructSnapshot, snapshotPrunePlan } from '../modules/chat-snapshot-model.js';
+import { createSnapshotRecord, reconstructSnapshot, recoveryVersions, snapshotPrunePlan } from '../modules/chat-snapshot-model.js';
 import { snapshotFromServer, snapshotHash } from '../modules/chat-guard-core.js';
 
 const identity = { account: 'account', kind: 'character', avatar: 'alice.png', chatId: 'chat' };
@@ -75,4 +75,15 @@ test('capacity pruning never leaves an ordinary delta without its checkpoint', (
     assert.ok(plan.keep.has(latest.id));
     assert.ok(!plan.keep.has(delta.id) || plan.keep.has(base.id));
     assert.equal(plan.overCapacity, false);
+});
+
+test('keep two ordinary versions per chat plus protected copies and release obsolete dependencies', () => {
+    const base = record('r1', []);
+    const versions = [base, record('r2', [], base), record('r3', []),
+        record('r7', [], null, { protected: true }), { ...record('r8', []), key: 'other' }];
+    assert.deepEqual(recoveryVersions([...versions].reverse()).map(row => row.id), ['r8', 'r7', 'r3', 'r2']);
+    assert.deepEqual(snapshotPrunePlan(versions).remove, []);
+    versions.push(record('r9', []));
+    assert.deepEqual(snapshotPrunePlan(versions).remove, ['r1', 'r2']);
+    assert.deepEqual(snapshotPrunePlan(versions, { keepLatestOnly: true }).keep, new Set(['r9', 'r8', 'r7']));
 });

@@ -1,6 +1,6 @@
 import { SNAPSHOT_HASH_VERSION, snapshotToJsonl } from './chat-guard-core.js';
 
-export const SNAPSHOT_LIMITS = Object.freeze({ perChat: 8, totalBytes: 160 * 1024 * 1024, checkpointInterval: 8 });
+export const SNAPSHOT_LIMITS = Object.freeze({ perChat: 2, totalBytes: 160 * 1024 * 1024, checkpointInterval: 1 });
 
 export function applySnapshotChanges(base, record) {
     return { ...base, header: record.header, messages: applyChanges(base.messages, record.changes, record.length) };
@@ -55,12 +55,24 @@ export function createSnapshotRecord({ snapshot, parent = null, reason, checkpoi
     return record;
 }
 
+// Both the recovery list and pruning use newest-first order. A protected
+// copy never consumes an ordinary slot. Dependencies are retained separately.
+export function recoveryVersions(newest, perChat = SNAPSHOT_LIMITS.perChat, keepLatestOnly = false) {
+    const counts = new Map();
+    return newest.filter(record => {
+        const count = counts.get(record.key) ?? 0;
+        if (!keepLatestOnly && record.protected) return true;
+        counts.set(record.key, count + 1);
+        return record.protected || count < (keepLatestOnly ? 1 : Math.max(1, perChat));
+    });
+}
+
 export function snapshotPrunePlan(records, { perChat = SNAPSHOT_LIMITS.perChat, totalBytes = SNAPSHOT_LIMITS.totalBytes,
     keepLatestOnly = false } = {}) {
     const byId = new Map(records.map(record => [record.id, record]));
     const newest = [...records].sort((a, b) => snapshotOrder(b) - snapshotOrder(a));
     const keep = new Set();
-    const counts = new Map();
+    const seen = new Set();
     const ordinary = [];
     let bytes = 0;
 
@@ -78,11 +90,10 @@ export function snapshotPrunePlan(records, { perChat = SNAPSHOT_LIMITS.perChat, 
         bytes += cost;
     }
 
-    for (const record of newest) {
-        const count = counts.get(record.key) ?? 0;
-        counts.set(record.key, count + 1);
-        if (!count || record.protected) retain(record, true);
-        else if (!keepLatestOnly && count < perChat) ordinary.push(record);
+    for (const record of recoveryVersions(newest, perChat, keepLatestOnly)) {
+        if (!seen.has(record.key) || record.protected) retain(record, true);
+        else ordinary.push(record);
+        seen.add(record.key);
     }
     for (const record of ordinary) retain(record, false);
     return { keep, remove: records.filter(record => !keep.has(record.id)).map(record => record.id),

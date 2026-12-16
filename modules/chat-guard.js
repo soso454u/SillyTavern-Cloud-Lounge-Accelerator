@@ -1,7 +1,7 @@
 import { ChatSaveObserver } from './chat-save-observer.js';
 import { CHAT_GUARD_STATES, chatKey, cloneChatValue, sha256Text, snapshotFromContext, snapshotHash,
     snapshotToJsonl } from './chat-guard-core.js';
-import { createSnapshotRecord, SNAPSHOT_LIMITS } from './chat-snapshot-model.js';
+import { createSnapshotRecord, recoveryVersions, SNAPSHOT_LIMITS } from './chat-snapshot-model.js';
 import { ChatSnapshotStore } from './chat-snapshot-store.js';
 
 const STATE_LABELS = Object.freeze({
@@ -294,7 +294,7 @@ export class ChatGuard {
         if (this.status.bytes > 0 && bytes === 0) this.onStorageUnavailable('浏览器本地备份已被清空或不可读取');
         this.status = { ...this.status, bytes }; this.emitStatus();
     }
-    async listSnapshots() { return this.store.list(); }
+    async listSnapshots() { return recoveryVersions(await this.store.list()); }
     async readSnapshot(id) { return this.store.read(id); }
     async compareSnapshot(id) {
         const snapshot = await this.store.read(id);

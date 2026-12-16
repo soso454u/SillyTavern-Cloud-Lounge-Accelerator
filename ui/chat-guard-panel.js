@@ -4,9 +4,11 @@ function node(tag, text, className) {
     if (text != null) element.textContent = text;
     return element;
 }
-function button(label, action, className = '') {
+function button(label, action, className = '', description = label) {
     const element = node('button', label, `menu_button ${className}`.trim());
     element.type = 'button';
+    element.title = description;
+    element.setAttribute('aria-label', description);
     element.addEventListener('click', async () => {
         element.disabled = true;
         try { await action(); } catch (error) { globalThis.toastr?.error?.(error.message, 'CloudMoon · ChatGuard'); }
@@ -35,7 +37,7 @@ export async function openChatGuardPanel(guard) {
     const body = node('div', null, 'cla-chat-guard-panel');
     body.append(node('h3', '聊天安全与恢复'),
         node('p', '备份只保存在当前浏览器、当前酒馆站点的 IndexedDB 中，不上传到第三方。其他浏览器或设备无法看到这些副本。停用功能不会删除备份；清理浏览器站点数据会删除。'),
-        node('p', '这里不会自动覆盖服务器或合并聊天。下载 JSONL 后，可使用酒馆原生导入创建独立聊天。'));
+        node('p', '每个聊天最多保留最近 2 个普通备份，受保护副本另存。更早的普通备份在不再用于恢复时自动清理，不影响聊天正文。'));
     const status = node('p', null, 'cla-chat-guard-storage');
     const list = node('div', null, 'cla-chat-guard-list');
     const refresh = async () => {
@@ -58,18 +60,19 @@ export async function openChatGuardPanel(guard) {
                 preview.textContent = JSON.stringify({ chat_metadata: snapshot.header.chat_metadata,
                     messages: snapshot.messages.slice(0, 3), omittedMessages: Math.max(0, snapshot.messages.length - 3) }, null, 2);
                 preview.hidden = false;
-            }), button('下载 JSONL', async () => download(await guard.readSnapshot(record.id), guard)), button('对比服务器', async () => {
+            }), button('下载', async () => download(await guard.readSnapshot(record.id), guard), '', '下载 JSONL'), button('对比', async () => {
                 const result = await guard.compareSnapshot(record.id);
                 preview.textContent = JSON.stringify({ result: result.state, detail: result.detail,
                     localHash: result.localHash, serverHash: result.remoteHash,
                     localMessages: record.length, serverMessages: result.remote?.messages.length }, null, 2);
                 preview.hidden = false;
                 await refresh();
-            }, 'cla-feature-action'));
+            }, 'cla-feature-action', '对比服务器'));
             row.append(title, detail, actions, preview); list.append(row);
         }
     };
-    body.append(status, button('导出当前内存', async () => {
+    const toolbar = node('div', null, 'cla-chat-guard-actions');
+    toolbar.append(button('导出当前', async () => {
         const { snapshot, warnings } = await guard.assessCurrentSnapshot();
         if (!snapshot) throw new Error('当前没有可导出的聊天');
         if (warnings.length) {
@@ -77,17 +80,18 @@ export async function openChatGuardPanel(guard) {
             if (!confirmed) return;
         }
         download(snapshot, guard, warnings.length > 0);
-    }), button('检查当前聊天保存状态', async () => {
+    }, '', '导出当前内存'), button('检查保存', async () => {
         const result = await guard.checkNow();
         globalThis.toastr?.[result.state === 'saved' ? 'success' : 'warning']?.(result.detail ?? (result.state === 'saved' ? '服务器内容已与本地逐字比对一致。' : '未能确认保存，请检查版本或网络。'), 'CloudMoon · ChatGuard');
         await refresh();
-    }), button('清理普通历史快照', async () => {
+    }, '', '检查当前聊天保存状态'), button('清理历史', async () => {
         const confirmed = await Popup.show.confirm('清理普通历史快照', '保留每个聊天最新版本及所有受保护的冲突、失败副本。此操作只清理本浏览器内的普通历史，不删除服务器聊天。确定继续？');
         if (!confirmed) return;
         const removed = await guard.clearOrdinary();
         globalThis.toastr?.success?.(`已清理 ${removed} 份普通历史快照。`, 'CloudMoon · ChatGuard');
         await refresh();
-    }), list);
+    }, '', '清理普通历史快照'));
+    body.append(status, toolbar, list);
     const popup = new Popup(body, POPUP_TYPE.TEXT, '', { okButton: '关闭', leftAlign: true, allowVerticalScrolling: true, wide: true });
     popup.dlg.classList.add('cla-chat-guard-popup');
     await refresh();
