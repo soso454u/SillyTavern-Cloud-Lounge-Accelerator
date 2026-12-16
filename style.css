@@ -1781,26 +1781,3 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 @container (max-width: 18em) {
     .cla-mini-grid > * { grid-column: 1 / -1; }
 }
-
-/* Keep the editing area stable while the host measures each input event. */
-body.cla-ios-composer #nonQRFormItems #send_textarea:focus,
-body.cla-ios-composer[data-fq-enabled][data-fq-composing] #nonQRFormItems #send_textarea {
-    box-sizing: border-box;
-    field-sizing: fixed;
-    height: 90px !important;
-    height: clamp(60px, 3lh + 16px, 24svh) !important;
-    overflow-y: auto !important;
-    overscroll-behavior-y: contain;
-}
-
-/* Give the reader's text its own grid row, keeping both tool groups available. */
-@media (max-width: 600px) and (orientation: portrait) {
-    body.cla-ios-composer[data-fq-enabled]:is([data-fq-composing], :has(#send_textarea:focus)) #nonQRFormItems #send_textarea {
-        grid-column: 1 / -1;
-        width: 100%;
-        min-width: 0;
-    }
-    body.cla-ios-composer[data-fq-enabled]:is([data-fq-composing], :has(#send_textarea:focus)) #nonQRFormItems :is(#leftSendForm, #rightSendForm) {
-        grid-row: 2;
-    }
-}

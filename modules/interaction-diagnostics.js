@@ -758,7 +758,6 @@ export class InputRevealGuard {
             navigatorRef: this.navigator, matchMediaRef: this.matchMedia,
         })) return false;
         this.started = true;
-        this.document.body.classList?.add('cla-ios-composer');
         this.document.addEventListener('focusin', this.onFocusIn, true);
         this.document.addEventListener('focusout', this.onFocusOut, true);
         this.window.visualViewport.addEventListener('resize', this.onViewportChange);
@@ -833,7 +832,6 @@ export class InputRevealGuard {
         this.started = false;
         this.focusGeneration += 1;
         this.cancelChecks();
-        this.document.body?.classList?.remove('cla-ios-composer');
         this.document.removeEventListener('focusin', this.onFocusIn, true);
         this.document.removeEventListener('focusout', this.onFocusOut, true);
         this.window.visualViewport?.removeEventListener?.('resize', this.onViewportChange);
