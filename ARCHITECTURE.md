@@ -1,6 +1,6 @@
 # CloudMoon 工程架构与回归基线
 
-2.8.1 新增可选推送安装和本轮重试取消。Bash 与 PowerShell 通过 `scripts/setup-web-push.mjs` 校验、备份和替换指定版本的生成路由，`server/push-storage` 负责密钥与订阅。2.8.2 起 VAPID 签名使用项目公开网址，安装器只接收推送开关。常规安装不执行推送步骤。`empty-reply-retry` 持有本轮提示按钮，取消时清除排队任务并忽略同一轮迟到的启动事件，不中止宿主生成。
+2.8.1 新增可选推送安装和本轮重试取消。Bash 与 PowerShell 通过 `scripts/setup-web-push.mjs` 校验、备份和替换指定版本的生成路由，`server/push-storage` 负责密钥与订阅。2.8.2 起 VAPID 签名使用项目公开网址，安装器只接收推送开关。2.8.3 起 Bash 默认尝试配置推送，预检、依赖或安装失败会提示并继续普通更新。`--web-push` 要求配置成功，`--no-web-push` 跳过本次配置。PowerShell 保留 `-WebPush` 显式启用。`empty-reply-retry` 持有本轮提示按钮，取消时清除排队任务并忽略同一轮迟到的启动事件，不中止宿主生成。
 
 2.8.1 验证通过构建检查与 688 项 Node 测试。Chrome 与 WebKit 2336 模拟桌面及触屏，使用替身 toast 检查取消和开关保留。移动测试页使用设备宽度，避免缩放导致触点偏离。Chrome 40 轮启停采样均为 14 个 JS 监听器、27 个节点，WebKit 10 轮通过。隔离环境使用 1.19.1 原版生成路由验证 Bash 一键安装、重复执行、冲突保护和回退。推送服务由本地模拟，Windows 和手机真机未验证。
 

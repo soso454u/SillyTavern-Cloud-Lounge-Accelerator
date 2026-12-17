@@ -18,6 +18,8 @@ https://github.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator
 
 先确认酒馆能正常运行，环境中已安装 **Git 和 Node.js 20+**。下面的路径都是示例，请改成自己的**酒馆根目录**，也就是直接包含 `server.js`、`package.json` 和 `config.yaml` 的文件夹。
 
+**Bash 完整安装和更新会自动尝试配置后台推送**，包括备份并修改匹配的酒馆 1.19.1 生成路由。只想更新插件时，可将末尾的 `| bash` 换成 `| bash -s -- --no-web-push`。
+
 #### Linux / VPS / 1Panel
 
 在服务器终端执行：
@@ -72,15 +74,11 @@ cd ~/SillyTavern
 
 安装完成后，关闭原来的酒馆运行窗口，再双击酒馆根目录里的 `Start.bat`。
 
-#### 可选 · 连同后台推送一起安装
+#### 后台推送随 Bash 安装和更新自动配置
 
-适用于已开通酒馆账户的 SillyTavern 1.19.1（`82b64a45c`）。在酒馆根目录执行以下命令即可。脚本会安装推送依赖，生成或复用密钥，备份并修改匹配的原生生成路由。普通安装不执行这些步骤。
+上面的 Bash 命令已包含后台推送，无需再执行其他安装命令。已开启酒馆账户且生成路由匹配原版的 SillyTavern 1.19.1（`82b64a45c`）会自动安装推送依赖、生成或复用密钥、备份并应用补丁。条件不满足时会提示原因，普通更新继续。Windows PowerShell 仍需在原命令末尾加 `-WebPush`。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.sh | bash -s -- --web-push
-```
-
-Windows 在上面的 PowerShell 安装命令末尾加 `-WebPush`。重启酒馆后从 HTTPS 页面登录，在「小功能 → 生成完成系统通知」打开开关，点击「启用本机后台推送」。[查看适用条件和一键回退](docs/web-push.md)。
+重启酒馆后从 HTTPS 页面登录，在「小功能 → 生成完成系统通知」打开开关，点击「启用本机后台推送」。[查看适用条件、跳过方式和一键回退](docs/web-push.md)。
 
 #### 安装后确认
 
@@ -108,7 +106,7 @@ Windows 在上面的 PowerShell 安装命令末尾加 `-WebPush`。重启酒馆�
 - **连接小工具** · 自动连接 API、切预设保留连接，回显用过的模型列表。
 - **条目转移** · 双栏查看、复制和移动世界书、正则与预设条目。
 - **资源管理** · 预览角色卡、阅读聊天，搜索和整理文件；服务器资源需完整安装，并受账号权限限制。
-- **可选小功能** · 空回自动 Roll（可填重试次数）、生成完成提示音、系统通知、快速导出等，按需开启。本地通知需要页面继续运行。可另行配置[Web Push 后台完成通知](docs/web-push.md)，需要酒馆 1.19.1 可选补丁、登录账户、持久化密钥和设备订阅。
+- **可选小功能** · 空回自动 Roll（可填重试次数）、生成完成提示音、系统通知、快速导出等，按需开启。本地通知需要页面继续运行。[Web Push 后台完成通知](docs/web-push.md) 需要酒馆 1.19.1 配套补丁、登录账户、持久化密钥和设备订阅。
 - **ChatGuard 聊天安全保护** · 默认关闭的原始聊天本地快照、保存后读取校验、版本冲突保留和 JSONL 手动恢复；不自动覆盖服务器。查看[使用与回退说明](docs/chat-guard.md)及[原生风险边界](docs/chat-guard-audit.md)。
 
 ## 页面导览

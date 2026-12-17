@@ -65,7 +65,7 @@ async function deliver(store, device, payload, sleep) {
 
 export async function startPush(router, { root = globalThis.DATA_ROOT,
     bridge = globalThis[bridgeKey], transport, sleep = delay } = {}) {
-    let store, reason = '请使用带 --web-push 的安装命令配置后台推送。';
+    let store, reason = '请用完整安装命令更新插件，查看后台推送配置结果后重启酒馆。';
     try {
         if (root) store = await openStorage(root, transport);
     } catch (error) {

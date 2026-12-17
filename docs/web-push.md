@@ -1,10 +1,10 @@
-# CloudMoon 2.8.2 后台生成通知
+# CloudMoon 2.8.3 后台生成通知
 
 本地通知和提示音可继续独立使用。Web Push 默认关闭，需管理员先部署，再由每台设备主动订阅。Web Push 只能通知服务器已经确认的回复。锁屏或切换应用导致连接中断时，酒馆仍可能停止生成。
 
 ## 支持范围
 
-| 条件 | 2.8.2 的处理 |
+| 条件 | 2.8.3 的处理 |
 | --- | --- |
 | 酒馆 1.19.1，`82b64a45c`，安装下方补丁 | 支持 Chat Completions 的 OpenAI、Custom、OpenRouter，要求标准单选文本响应 |
 | 普通回复、Swipe、重新生成、继续 | 只接受有实际正文、正常 stop 的回复，流式还须有完整的 SSE 结束事件 |
@@ -17,14 +17,14 @@
 
 ## 一键安装或更新
 
-只需要普通通知的用户无需执行以下命令。服务器管理员需先确认酒馆 1.19.1 已成功启动过，有 Git、Node.js 20+ 和 npm，已配置 HTTPS、酒馆账户（`enableUserAccounts: true`）、登录密码和原生 CSRF 保护。使用单个酒馆进程，备份并停服后用运行酒馆的系统用户执行。脚本不会改变登录方式或自动重启服务。
+服务器管理员需先确认酒馆 1.19.1 已成功启动过，有 Git、Node.js 20+ 和 npm，已配置 HTTPS、酒馆账户（`enableUserAccounts: true`）、登录密码和原生 CSRF 保护。使用单个酒馆进程，备份并停服后用运行酒馆的系统用户执行。脚本不会改变登录方式或自动重启服务。
 
-进入酒馆根目录，执行对应命令。通知由浏览器显示，安装选项后面无需再填参数。
+进入酒馆根目录，使用原来的 Bash 安装或更新命令即可。Windows PowerShell 仍需加 `-WebPush`。
 
 **Linux、macOS、Termux、1Panel / Docker 容器内**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.sh | bash -s -- --web-push
+curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.sh | bash
 ```
 
 **Windows PowerShell**
@@ -33,7 +33,9 @@ curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-A
 & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.ps1'))) -WebPush
 ```
 
-安装器沿用原来的前后端更新和配置备份流程。仅指定推送选项时，才校验酒馆版本和原生文件摘要、在服务端插件中安装锁定的生产依赖、创建或复用推送密钥，并自动备份和应用补丁。相同补丁不会重复应用。版本不匹配、路由已自行修改或旧密钥损坏时停止，不会强制覆盖。原版路由备份位于 `.cloud-lounge-accelerator/backups/chat-completions.1.19.1.original.js`。
+安装器沿用原来的前后端更新和配置备份流程。Bash 默认检查版本、原生文件摘要和账户配置。匹配时，安装器会在服务端插件中补齐推送依赖、创建或复用密钥，备份并应用补丁。相同补丁不会重复应用。版本不匹配、账户未启用、路由已自行修改、依赖安装失败或旧密钥损坏时，脚本提示原因并继续普通更新。原版路由备份位于 `.cloud-lounge-accelerator/backups/chat-completions.1.19.1.original.js`。
+
+Bash 可将结尾的 `| bash` 换成 `| bash -s -- --no-web-push` 跳过本次推送配置，已有补丁和订阅保留。旧的 `--web-push` 参数仍可用，配置失败时会停止并返回错误。
 
 脚本从酒馆根目录的 `config.yaml` 读取 `dataRoot`，默认使用 `./data`，优先使用 `SILLYTAVERN_DATAROOT`。如果启动时传了 `--dataRoot`，请在运行安装器时用该环境变量指定同一绝对路径。自定义配置文件或全局模式请用下方手动步骤。容器重建须保留数据卷，重新安装丢失的插件和补丁。推送签名使用插件的公开项目网址。旧版的 `CLA_PUSH_SUBJECT` 和 `contact.json` 内容不再读取或发送。升级会保留旧文件、密钥和设备订阅。
 
@@ -41,7 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-A
 
 ## 手动部署（已一键安装可跳过）
 
-1. 更新 UI 扩展和 `plugins/cloud-lounge-accelerator` 两份代码到 2.8.2。
+1. 更新 UI 扩展和 `plugins/cloud-lounge-accelerator` 两份代码到 2.8.3。
 2. 确认 Node.js 20+、HTTPS、酒馆 `enableServerPlugins: true`、`enableUserAccounts: true` 和原生 CSRF 保护。请在酒馆账户管理中妥善设置登录密码。使用单个酒馆服务进程。先备份配置和数据，停止服务。
 3. 在酒馆根目录执行以下命令。把 `$PWD/data` 换成当前服务实际使用的私有 DATA_ROOT 绝对路径。用运行酒馆的系统用户执行，不要指向 public、扩展目录或 Git 仓库。部署脚本只需在服务端插件目录安装生产依赖。
 
@@ -82,7 +84,7 @@ iPhone／iPad 需要 iOS／iPadOS 16.4 或更新版本。用 Safari 打开 HTTPS
 
 ### 回退
 
-需要彻底停收时先在设备管理中注销。停止酒馆，在酒馆根目录执行下方命令。它会校验并移除匹配的补丁，保留密钥和订阅。升级酒馆前也应先回退。
+需要彻底停收时先在设备管理中注销。停止酒馆，在酒馆根目录执行下方命令。它会校验并移除匹配的补丁，保留密钥和订阅。升级酒馆前也应先回退。回退后如需保持原版路由，后续 Bash 更新请使用 `--no-web-push`。
 
 ```sh
 node plugins/cloud-lounge-accelerator/scripts/setup-web-push.mjs --undo

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -12,14 +13,48 @@ async function temporary(t) {
     return root;
 }
 
-test('only the explicit installer option invokes the shared push setup in both shells', async () => {
-    for (const file of ['install.sh', 'install.ps1']) {
-        const source = await readFile(new URL('../scripts/' + file, import.meta.url), 'utf8');
-        const option = file.endsWith('.sh') ? 'if ((ENABLE_WEB_PUSH == 1))' : 'if ($WebPush)';
-        const guard = source.indexOf(option);
-        assert.ok(guard > 0 && guard < source.indexOf('setup-web-push.mjs'));
-        assert.match(source.slice(guard), /--check\r?\n[\s\S]*?ci --prefix .*--omit=dev --ignore-scripts[\s\S]+--install\r?\n/);
+test('Bash defaults to push setup and keeps normal updates working when setup fails', { skip: process.platform === 'win32' }, async t => {
+    const root = await temporary(t);
+    const server = 'plugins/cloud-lounge-accelerator';
+    const ui = 'public/scripts/extensions/third-party/cloud-lounge-accelerator';
+    for (const dir of [server + '/.git', server + '/server', ui + '/.git']) await mkdir(join(root, dir), { recursive: true });
+    for (const file of ['server.js', 'config.yaml', server + '/server/index.js', ui + '/manifest.json']) await writeFile(join(root, file), '');
+    await writeFile(join(root, 'package.json'), '{"name":"sillytavern"}');
+    const script = await readFile(new URL('../scripts/install.sh', import.meta.url), 'utf8');
+    const run = (fail, ...flags) => spawnSync('bash', ['-s', '--', ...flags], {
+        cwd: root, env: { ...process.env, SILLYTAVERN_ROOT: root, FAIL: fail }, encoding: 'utf8',
+        input: `
+            git() { :; }
+            node() {
+                case "$1" in
+                    *setup-web-push.mjs) echo "step $2" >&2; [[ "$FAIL" != "$2" ]] ;;
+                    --input-type=module) [[ -f "$SILLYTAVERN_ROOT/installed" ]] ;;
+                    *configure.mjs) echo 'step config' >&2 ;;
+                esac
+            }
+            npm() { echo 'step npm' >&2; [[ "$FAIL" != npm ]] && touch installed; }
+        ` + script,
+    });
+    for (const [fail, flags, steps] of [
+        ['--check', [], ['config']],
+        ['npm', [], ['npm', 'config']],
+        ['', ['--no-web-push'], ['config']],
+        ['', [], ['npm', '--install', 'config']],
+        ['', [], ['--install', 'config']],
+        ['--install', [], ['--install', 'config']],
+    ]) {
+        const result = run(fail, ...flags);
+        assert.equal(result.status, 0, result.stderr);
+        const calls = [...result.stderr.matchAll(/^step (.+)$/gm)].map(match => match[1]);
+        assert.deepEqual(calls, flags.length ? steps : ['--check', ...steps]);
+        if (fail) assert.match(result.stdout, /未能配置后台推送/);
     }
+    assert.equal(run('--check', '--web-push').status, 1);
+});
+
+test('PowerShell keeps explicit push setup', async () => {
+    const source = await readFile(new URL('../scripts/install.ps1', import.meta.url), 'utf8');
+    assert.match(source, /if \(\$WebPush\)[\s\S]+setup-web-push\.mjs[\s\S]+--check[\s\S]+ci --prefix .*--omit=dev --ignore-scripts[\s\S]+--install/);
 });
 
 test('one-step setup rejects other host versions before provisioning', async t => {

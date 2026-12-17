@@ -1,4 +1,4 @@
-// Run only from the server installation, after the administrator opts in.
+// Run from the server plugin installation, never the public UI copy.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
