@@ -1530,7 +1530,10 @@ export class RegexUiAdapter {
         }
         const bounds = this.regexRoot.getBoundingClientRect();
         const left = Math.max(8, bounds.left);
-        Object.assign(tray.style, { left: `${left}px`, top: '8px', width: `${Math.min(bounds.width, innerWidth - left - 8)}px` });
+        // Reserve the source half for sorting headers. A fixed top tray
+        // otherwise intercepts the first collection even on desktop.
+        const edge = drag.kind === 'collection' && drag.startY < innerHeight / 2 ? 'bottom' : 'top';
+        Object.assign(tray.style, { left: `${left}px`, [edge]: '8px', width: `${Math.min(bounds.width, innerWidth - left - 8)}px` });
         document.body.append(tray);
         drag.tray = tray;
     }

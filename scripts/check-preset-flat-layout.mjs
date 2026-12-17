@@ -271,6 +271,7 @@ try {
   await compact.uncheck();
   await page.evaluate(()=>{presetName='UI B';groups.render()});assert.equal(await folder('互动规则').count(),0);assert.equal(await continuation.isChecked(),false);assert.equal(await compact.isChecked(),true);
   await page.evaluate(()=>{presetName='UI A';groups.render()});assert.equal(await folder('互动规则').count(),1);assert.equal(await continuation.isChecked(),true);assert.equal(await compact.isChecked(),false);
+  if (!await compact.isVisible()) await settings.locator('summary').click();
   await compact.check();
   assert.equal(await page.evaluate(()=>snapshot()),core,'manual metadata and preset switching never touch native data');
   await page.evaluate(()=>{groups.setFold(groups.context(),[...groups.folderNodes.keys()],false);groups.foldMotion?.finish()});

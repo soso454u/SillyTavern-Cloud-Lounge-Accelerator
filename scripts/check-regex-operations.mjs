@@ -183,10 +183,13 @@ try {
         assert.equal(await page.evaluate(()=>JSON.stringify(data)),definitions);
         assert.deepEqual(await page.evaluate(()=>originalIds()),ids);
         await page.locator('.cla-regex-reorder-toggle').click();
+        assert.equal(await page.locator('#GLOBAL-8 .cla-regex-group-handle').isVisible(), false, 'original order reserves its native grip');
+        await page.locator('.cla-regex-reorder-toggle').click();
         await dragToB('GLOBAL-8');
-        assert.equal(await page.locator('#GLOBAL-8').getAttribute('data-cla-regex-collection'),'B','group drag remains available in native order mode');
+        assert.equal(await page.locator('#GLOBAL-8').getAttribute('data-cla-regex-collection'),'B','group drag resumes on return to collections');
         await dragToB('GLOBAL-9',{cancel:true});
         assert.equal(await page.locator('#GLOBAL-9').getAttribute('data-cla-regex-collection'),'A','cancelled drag never saves');
+        await page.locator('.cla-regex-reorder-toggle').click();
         assert.equal(await page.evaluate(()=>writes.length),0,'classification does not persist native script order/content');
         await page.evaluate(()=>{adapter.clearRowSelection();for(let i=0;i<10;i++)adapter.setRowSelected(document.getElementById('PRESET-'+i),true);holdWrites=true;});
         await page.locator('#bulk_delete_regex').scrollIntoViewIfNeeded();await page.locator('#bulk_delete_regex').click();
@@ -254,12 +257,15 @@ try {
         assert.equal(await page.evaluate(()=>writes.length),beforeSortWrites+3);
         const headerA=page.locator('#saved_regex_scripts [data-cla-regex-fold="A"]');
         const headerB=page.locator('#saved_regex_scripts [data-cla-regex-fold="B"]');
+        // Keep both handles visible without scrolling underneath the captured pointer.
+        await page.evaluate(()=>{adapter.openCollections.clear();adapter.applyOrganizerFilters();});
         await headerA.evaluate(node=>node.scrollIntoView({block:'center'}));
         const groupStart=await center(headerA.locator('.cla-regex-collection-order-handle'));
         await pointer('down',groupStart.x,groupStart.y);await pointer('move',groupStart.x+10,groupStart.y);
         await headerB.evaluate(node=>node.scrollIntoView({block:'center'}));
         const groupBox=await headerB.boundingBox();
         await pointer('move',groupBox.x+groupBox.width/2,groupBox.y+groupBox.height/4);
+        await page.evaluate(()=>new Promise(requestAnimationFrame));
         await pointer('up',groupBox.x+groupBox.width/2,groupBox.y+groupBox.height/4);
         assert.deepEqual(await page.evaluate(()=>adapter.collectionGroups.filter(group=>group.scope==='GLOBAL').map(group=>group.collection)),['A','B']);
         assert.equal(await page.evaluate(()=>writes.length),beforeSortWrites+3,'moving titles saves only display settings');

@@ -42,7 +42,7 @@ import {makeDraggable} from '/native-sortable.js';
 window.actions = new PresetEntryActions({loadApi:async()=>({manager:actions.manager,getPresetName:()=>'drag fixture'})});
 window.list = document.querySelector('ul');
 window.saves = 0; window.renders = 0; window.failSave = false; window.delaySave = false; window.pendingSaves = [];
-const prompts = Array.from({length:240}, (_,i) => ({identifier:'n'+i,name:({1:'↓Outer↓',20:'↓Inner↓',40:'↑Inner↑',120:'↑Outer↑',130:'↓Next↓',200:'↑Next↑'})[i] || String.fromCharCode(0x4e00+i)+' item',content:'content '+i}));
+const prompts = Array.from({length:240}, (_,i) => ({identifier:'n'+i,name:({1:'↓Outer↓',210:'↓A↓',212:'↓B↓',214:'↓Inner↓',216:'↑Inner↑',217:'↑B↑',218:'↑A↑',120:'↑Outer↑',130:'↓Next↓',200:'↑Next↑'})[i] || String.fromCharCode(0x4e00+i)+' item',content:'content '+i}));
 actions.manager = {listElement:list,activeCharacter:{id:1},serviceSettings:{prompts,prompt_order:[{character_id:1,order:prompts.map(p=>({identifier:p.identifier,enabled:!p.identifier.endsWith('2')}))}]},
     configuration:{prefix:'completion_',sortableDelay:30}, makeDraggable,
     getPromptById(id){return prompts.find(p=>p.identifier===id)},
@@ -141,9 +141,11 @@ try {
         const drag = async (from, to, hold = 0, bottom = false) => {
             await box(from);
             const b = await box(to), a = await from.boundingBox();
-            await down(point(a)); await page.waitForTimeout(mobile ? Math.max(hold, 320) : hold);
-            const start=point(a),end=point(b,bottom);
-            for(let i=1;i<=8;i++) { await move({x:start.x+(end.x-start.x)*i/8,y:start.y+(end.y-start.y)*i/8}); await page.waitForTimeout(16); }
+            const origin = { x:a.x+a.width/2, y:a.y+a.height/2 };
+            await down(origin); await page.waitForTimeout(mobile ? Math.max(hold, 320) : hold);
+            const start=origin,end=point(b,bottom);
+            const steps = Math.max(8, Math.ceil(Math.abs(end.y-start.y)/14));
+            for(let i=1;i<=steps;i++) { await move({x:start.x+(end.x-start.x)*i/steps,y:start.y+(end.y-start.y)*i/steps}); await page.waitForTimeout(16); }
             await page.waitForTimeout(20);
             await up();
         };
@@ -324,7 +326,7 @@ try {
         await drag(row('n121'), folder('Outer'));
         assert.deepEqual((await page.evaluate(() => order())).slice(0,3), ['n121','n125','n1']);
         assert.deepEqual(await page.evaluate(() => [saves,renders,actions.selection.mode]), [2,0,false]);
-        // An entire folded section, including its nested group, moves together.
+        // The native flat 120-row range moves as one transaction.
         await drag(folder('Outer').locator('.cla-preset-folder-drag-handle'), folder('Next'), 440, true);
         const moved = await page.evaluate(() => order());
         assert.ok(moved.indexOf('n1')>moved.indexOf('n200'));
@@ -368,7 +370,7 @@ try {
         await drag(row('n121'),row('n0'),180,true);
         assert.notDeepEqual(await page.evaluate(() => order()),moved);
         assert.equal(await page.evaluate(() => saves),7);
-        // Expanded groups use the same path, preserving nested folder boundaries.
+        // Expanded groups use the same path, preserving flat folder boundaries.
         await page.evaluate(() => {
             const g=actions.groups; g.rawOrder=false;g.render();
             g.setFold(g.context(),[...g.folderNodes.keys()],false);

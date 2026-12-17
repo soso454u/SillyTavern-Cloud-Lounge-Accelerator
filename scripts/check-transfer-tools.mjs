@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const worldFixture = process.env.CLA_WORLD_FIXTURE ? JSON.parse(await readFile(process.env.CLA_WORLD_FIXTURE, 'utf8')) : null;
-const assets=new Map(await Promise.all(['modules/interaction-diagnostics.js','modules/diagnostic-source.js','client-core.js','modules/transfer-menu.js','modules/transfer-tools.js','modules/content-transfer.js','modules/auto-connect.js','utils/transfer-drag.js','utils/press-sweep-selection.js','utils/regex-collections.js','utils/transfer-editor-style.js','utils/transfer-reader-stats.js','utils/transfer-list-model.js','style.css'].map(async path=>['/'+path,await readFile(new URL('../'+path,import.meta.url),'utf8')])));
+const assets=new Map(await Promise.all(['utils/copy-diagnostic-text.js','utils/device-profile.js','modules/interaction-diagnostics.js','modules/diagnostic-source.js','client-core.js','modules/transfer-menu.js','modules/transfer-tools.js','modules/content-transfer.js','modules/auto-connect.js','utils/transfer-drag.js','utils/press-sweep-selection.js','utils/regex-collections.js','utils/transfer-editor-style.js','utils/transfer-reader-stats.js','utils/transfer-list-model.js','style.css'].map(async path=>['/'+path,await readFile(new URL('../'+path,import.meta.url),'utf8')])));
 const manifest=JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
 // Emulate a browser with the old unversioned CSS cached. The native manifest
 // loader must request the new versioned URL to get the matching four controls.
