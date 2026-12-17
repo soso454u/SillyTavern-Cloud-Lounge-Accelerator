@@ -5,7 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 
 const themeStyles = process.env.CLA_REGEX_THEME_CSS ? await readFile(process.env.CLA_REGEX_THEME_CSS,'utf8') : '';
 const pluginRoot = '/scripts/extensions/third-party/cloud-lounge-accelerator/';
@@ -232,6 +232,7 @@ async function checkRendering(page, requests) {
         chat.replaceChildren(...Array.from({ length: 29 }, (_, index) => makeRow(index + 15)));
         chat.scrollTop = 850;
     });
+    await toggle.evaluate(input => input.scrollIntoView({ block: "center" }));
     await toggle.check();
     await page.waitForFunction(() => !document.querySelector('[data-cla-setting="chatRendering"]').disabled);
     assert.equal(await page.locator('#chat [style*="content-visibility"]').count(), 0);
@@ -290,6 +291,7 @@ async function checkRendering(page, requests) {
     await page.waitForFunction(() => document.querySelector('#chat [style*="content-visibility"]'));
     await toggle.uncheck();
     assert.equal(await page.locator('#chat [style*="contain-intrinsic"], #chat [style*="content-visibility"]').count(), 0);
+    await toggle.evaluate(input => input.scrollIntoView({ block: "center" }));
     await toggle.check();
     await page.waitForFunction(() => document.querySelector('#chat [style*="content-visibility"]'));
     await page.evaluate(async () => {
@@ -323,7 +325,8 @@ const server = createServer((request, response) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
-    browser = await chromium.launch({headless:true, ...(process.env.CLA_BROWSER_EXECUTABLE ? {executablePath:process.env.CLA_BROWSER_EXECUTABLE} : {})});
+    const engine = process.env.CLA_BROWSER === 'webkit' ? webkit : chromium;
+    browser = await engine.launch({headless:true, ...(process.env.CLA_BROWSER_EXECUTABLE ? {executablePath:process.env.CLA_BROWSER_EXECUTABLE} : {})});
     for (const options of [
         {viewport:{width:1100,height:900}},
         {viewport:{width:390,height:844}, isMobile:true, hasTouch:true,
@@ -617,7 +620,7 @@ try {
         await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'))});
         await mini.locator('[data-cla-feature="chatGuard"] button').click();
         await page.locator('.cla-chat-guard-popup .cla-chat-guard-record').first().waitFor();
-        await page.locator('.cla-chat-guard-popup button').filter({hasText:'检查当前聊天保存状态'}).click();
+        await page.locator('.cla-chat-guard-popup').getByRole('button', { name: '检查当前聊天保存状态' }).click();
         await page.waitForFunction(()=>document.querySelector('.cla-chat-guard-storage')?.textContent.includes('已确认保存'));
         await page.locator('.cla-chat-guard-record button').filter({hasText:'预览'}).first().click();
         await page.waitForFunction(()=>document.querySelector('.cla-chat-guard-preview')?.textContent.includes('raw reasoning'));
