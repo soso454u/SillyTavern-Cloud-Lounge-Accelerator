@@ -123,13 +123,13 @@ function interactive(t) {
         f.emit('GENERATION_STARTED', 'normal', {}, false);
         f.emit('GENERATION_ENDED');
     };
-    return { ...f, buttons, end, pause: () => buttons.at(-1).dispatchEvent(new Event('click')) };
+    return { ...f, buttons, end, cancel: () => buttons.at(-1).dispatchEvent(new Event('click')) };
 }
 
-test('toast pause cancels a pending retry and a stale button cannot cancel a new generation', t => {
+test('toast cancellation cancels a pending retry and a stale button cannot cancel a new generation', t => {
     const f = interactive(t);
     f.end();
-    f.pause();
+    f.cancel();
     f.tick(1500);
     assert.equal(f.regenerate.clicks, 0);
     f.end();
@@ -139,14 +139,14 @@ test('toast pause cancels a pending retry and a stale button cannot cancel a new
     f.module.stop();
 });
 
-test('pause before or after the automatic start does not cancel native generation or retry again', t => {
+test('cancellation before or after the automatic start does not cancel native generation or retry again', t => {
     const f = interactive(t);
     for (const late of [true, false]) {
         emptyRound(f);
         const before = f.swipe.clicks;
-        if (late) f.pause();
+        if (late) f.cancel();
         f.emit('GENERATION_STARTED', 'swipe', {}, false);
-        if (!late) f.pause();
+        if (!late) f.cancel();
         f.emit('MESSAGE_RECEIVED', 0, 'swipe');
         f.emit('GENERATION_ENDED');
         f.tick(16000);

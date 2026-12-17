@@ -617,10 +617,10 @@ try {
             await native.eventSource.emit('start', 'normal', {}, false);
             await native.eventSource.emit('end');
         });
-        const pause = page.getByRole('button', { name: '暂停', exact: true });
-        if (options.hasTouch) await pause.tap();
-        else await pause.click();
-        assert.match(await page.locator('#toast-container').textContent(), /本轮自动重试已暂停/);
+        const cancelRetry = page.locator('#toast-container').getByRole('button', { name: '取消', exact: true });
+        if (options.hasTouch) await cancelRetry.tap();
+        else await cancelRetry.click();
+        assert.match(await page.locator('#toast-container').textContent(), /已取消本轮自动重试/);
         assert.equal(await retryToggle.isChecked(), true);
         await retryToggle.uncheck();
         await page.evaluate(async () => {

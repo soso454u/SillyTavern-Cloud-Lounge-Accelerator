@@ -50,7 +50,7 @@ export class EmptyReplyRetry {
 
     clear() {
         this.clearNotice();
-        this.paused = false;
+        this.cancelled = false;
         this.w.clearTimeout(this.timer);
         this.timer = null;
         this.expected = null;
@@ -65,7 +65,7 @@ export class EmptyReplyRetry {
         const context = this.context();
         const automatic = this.expected !== null && this.expected === this.key(context);
         this.expected = null;
-        if (automatic && this.paused) { this.clear(); return; }
+        if (automatic && this.cancelled) { this.clear(); return; }
         if (!automatic) this.clear();
         this.active = null;
         if (!context || context.groupId != null || !GENERATION_TYPES.has(type ?? 'normal')) return;
@@ -85,7 +85,7 @@ export class EmptyReplyRetry {
     onGenerationEnded() {
         if (!this.active || this.timer !== null && this.timer !== undefined) return;
         const run = this.active;
-        // Offer pause during the existing delay, then recheck the final reply.
+        // Offer cancellation during the existing delay, then recheck the final reply.
         if (this.retries < this.maxRetries && this.candidate(run, this.context())) this.showRetry(run);
         this.timer = this.w.setTimeout(() => {
             this.timer = null;
@@ -130,7 +130,7 @@ export class EmptyReplyRetry {
         const notice = this.notice;
         this.notice = null;
         if (!notice?.button) return;
-        notice.button.removeEventListener('click', notice.pause);
+        notice.button.removeEventListener('click', notice.cancel);
         this.toastr?.clear?.(notice.toast, { force: true });
     }
 
@@ -142,21 +142,21 @@ export class EmptyReplyRetry {
         if (!title) return;
         const button = notice.button = this.document.createElement('button');
         button.type = 'button';
-        button.className = 'cla-retry-pause';
-        button.textContent = '暂停';
-        button.title = '暂停本轮自动重试，保留正在生成的回复';
-        notice.pause = event => {
+        button.className = 'cla-retry-cancel';
+        button.textContent = '取消';
+        button.title = '取消本轮自动重试，保留正在生成的回复';
+        notice.cancel = event => {
             event.stopPropagation();
             if (this.notice !== notice || !this.started || this.key(this.context()) !== run.key) return;
             // A native click may have been dispatched before GENERATION_STARTED.
             // Keep its existing timeout so the late start cannot restart the chain.
             if (this.expected != null) {
-                this.paused = true;
+                this.cancelled = true;
                 this.clearNotice();
             } else this.clear();
-            this.notify('本轮自动重试已暂停，下次手动生成时恢复。');
+            this.notify('已取消本轮自动重试。');
         };
-        button.addEventListener('click', notice.pause);
+        button.addEventListener('click', notice.cancel);
         title.prepend(button);
     }
 

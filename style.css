@@ -1782,7 +1782,7 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
     .cla-mini-grid > * { grid-column: 1 / -1; }
 }
 
-#toast-container .toast-title .cla-retry-pause {
+#toast-container .toast-title .cla-retry-cancel {
     float: right;
     margin: -0.3em 0 0.2em 0.45em;
     padding: 0.25em 0.65em;
