@@ -1,3 +1,4 @@
+import { isCloudMoonWorker } from '../modules/worker-ownership.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -169,7 +170,7 @@ test('explicit device activation, Worker version, iOS PWA, rotation, revoke, fal
             const json = await call(url.split('/').pop(), JSON.parse(options.body));
             return { ok: json.ok, json: async () => json };
         } };
-    const note = new GenerationNotification({ windowRef: w, workerUrl });
+    const note = new GenerationNotification({ ownsWorker: isCloudMoonWorker, windowRef: w, workerUrl });
     const device = new WebPushDevice(note, () => ({}));
     note.setEnabled(true);
     await device.refresh();

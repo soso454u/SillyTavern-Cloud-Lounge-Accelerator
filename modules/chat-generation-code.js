@@ -32,7 +32,7 @@ export class ChatGenerationCode {
         for (let node = chatElement.lastElementChild; node; node = node.previousElementSibling) {
             if (!node.matches('.mes[mesid]')) continue;
             if (tailFound) {
-                this.anchor = new WeakRef(node);
+                this.anchor = typeof WeakRef === 'function' ? new WeakRef(node) : { deref: () => node };
                 break;
             }
             tailFound = true;
@@ -65,7 +65,7 @@ export class ChatGenerationCode {
             chat.releaseDetachedCode();
             if (!scanAll) {
                 for (let node = chat.chatElement?.lastElementChild; node && node !== anchor; node = node.previousElementSibling) {
-                    if (node.matches('.mes[mesid]')) chat.addedCodeRoots.add(node);
+                    if (node.matches('.mes[mesid]')) chat.scanner.addedCodeRoots.add(node);
                 }
             }
         }
@@ -89,9 +89,9 @@ export class ChatGenerationCode {
             generationEndTimerPending: this.endTimer !== null,
             deferredHighlights: chat.deferredHighlights.size,
             observedHighlights: chat.observedHighlights.size,
-            addedCodeRoots: chat.addedCodeRoots.size,
-            scanCursorActive: Boolean(chat.codeScanCursor),
-            scanAllPending: chat.scanAllCode,
+            addedCodeRoots: chat.scanner.addedCodeRoots.size,
+            scanCursorActive: Boolean(chat.scanner.codeScanCursor),
+            scanAllPending: chat.scanner.scanAllCode,
             historyAnchorTimers: chat.historyAnchorTimers.size,
             bottomSettleTimers: chat.bottomSettleTimers.size,
         };

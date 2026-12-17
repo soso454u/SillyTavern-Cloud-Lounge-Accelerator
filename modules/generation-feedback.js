@@ -1,5 +1,6 @@
 import { GenerationSound } from './generation-sound.js';
 
+export { GenerationNotification } from './generation-notification.js';
 export { WebPushDevice } from './web-push.js';
 
 // One native completion watcher, two independent outputs.

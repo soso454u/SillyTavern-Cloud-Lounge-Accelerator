@@ -146,3 +146,15 @@ test('reader ownership uses one body attribute observer and releases cleanly', t
     f.activity.stop();
     assert.equal(observers[0].disconnected, true);
 });
+
+test('scrollend and idle cannot release a finger still reading history', t => {
+    const f = fixture(t);
+    f.emitChat('touchstart', { touches: [{ identifier: 1, clientX: 20, clientY: 100 }] });
+    f.emitChat('touchmove', { touches: [{ identifier: 1, clientX: 20, clientY: 70 }] });
+    f.emitChat('scrollend');
+    t.mock.timers.tick(500);
+    assert.equal(f.activity.userActive, true);
+    f.emitChat('touchend', { touches: [] });
+    t.mock.timers.tick(180);
+    assert.equal(f.activity.userActive, false);
+});

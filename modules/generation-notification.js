@@ -1,12 +1,12 @@
 import { isIosFamily } from '../utils/device-profile.js';
-import { isCloudMoonWorker } from './worker-ownership.js';
 
 const TITLE = 'CloudMoon · 云月';
 const BODY = '当前回复已生成，点击返回酒馆。';
 const WORKER_URL = new URL('../dist/notification-worker.js', import.meta.url).href;
 
 export class GenerationNotification {
-    constructor({ windowRef = globalThis, workerUrl = WORKER_URL } = {}) {
+    constructor({ windowRef = globalThis, workerUrl = WORKER_URL, ownsWorker = () => false } = {}) {
+        this.ownsWorker = ownsWorker;
         this.w = windowRef; this.workerUrl = workerUrl;
         this.tag = `cloudmoon-generation-${Math.random().toString(36).slice(2)}`;
         this.epoch = 0; this.enabled = false;
@@ -54,7 +54,7 @@ export class GenerationNotification {
     current(epoch, test) { return epoch === this.epoch && this.enabled && (test || this.background()); }
 
     async registration(epoch) {
-        if (this.registrationCache?.active && (isCloudMoonWorker(this.registrationCache, this.w.location.href)
+        if (this.registrationCache?.active && (this.ownsWorker(this.registrationCache, this.w.location.href)
             || this.registrationCache.active.scriptURL === this.workerUrl)) return this.registrationCache;
         this.registrationCache = null;
         const sw = this.w.navigator?.serviceWorker;
@@ -62,7 +62,7 @@ export class GenerationNotification {
         const registrations = await sw.getRegistrations();
         if (epoch !== this.epoch || !this.enabled) return null;
         const rootScope = new URL('/', this.w.location.href).href;
-        const own = registrations.find(item => item.scope === rootScope && isCloudMoonWorker(item, this.w.location.href) && item.active);
+        const own = registrations.find(item => item.scope === rootScope && this.ownsWorker(item, this.w.location.href) && item.active);
         // An older cache worker has no click handler. A bounded capability
         // message avoids assuming that equal version strings imply new code.
         if (own && await this.supportsClick(own.active, epoch)) return this.registrationCache = own;

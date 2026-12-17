@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const sources = new Map(await Promise.all([
+    'modules/chat-code-scanner.js', 'modules/chat-entry-layout.js', 'modules/worker-ownership.js',
     'index.js', 'client-core.js', 'settings.js', 'ui/panel.js', 'ui/advanced-panel.js',
     'ui/performance-panel.js', 'modules/performance-config.js', 'modules/startup-optimizer.js',
     'utils/device-profile.js', 'modules/deferred-runtime.js', 'modules/startup-diagnostics.js', 'modules/interaction-diagnostics.js', 'modules/diagnostic-source.js',
@@ -51,6 +52,7 @@ for (const [path, name] of [
         export class ${name} {
             constructor({ onStatus } = {}) { this.onStatus = onStatus; }
             async start() { for (let i = 0; i < 4; i++) this.onStatus?.('chat', '自动'); return true; }
+            attachReadyTools() {}
             startCodeObservation() {}
             getDiagnosticSummary() { return "自动"; }
             getDiagnosticReport() { return {}; }

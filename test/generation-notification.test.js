@@ -20,7 +20,7 @@ function fixture(t, mobile = false) {
             close() { this.closed = true; }
         },
     };
-    const notification = new GenerationNotification({ windowRef: w, workerUrl: 'https://tavern.test/extensions/cloudmoon/dist/notification-worker.js' });
+    const notification = new GenerationNotification({ ownsWorker: isCloudMoonWorker, windowRef: w, workerUrl: 'https://tavern.test/extensions/cloudmoon/dist/notification-worker.js' });
     t.after(() => notification.stop());
     return { w, shown, notification, get permissions() { return permissions; }, get focused() { return focused; } };
 }

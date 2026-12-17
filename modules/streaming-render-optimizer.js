@@ -132,10 +132,12 @@ export class StreamingRenderOptimizer {
     }
 
     inputHandlers() {
-        return [
+        const gestures = this.scrollActivity ? [] : [
             ['touchstart', this.onTouchStart], ['touchmove', this.onTouchMove],
             ['touchend', this.onTouchEnd], ['touchcancel', this.onTouchEnd],
             ['wheel', this.onWheel], ['scroll', this.onScroll],
+        ];
+        return [...gestures,
             ['pointerdown', this.onPointerInput], ['pointerup', this.onPointerInput],
             ['visibilitychange', this.onVisibilityChange], ['keydown', this.onKeyInput],
         ];
@@ -192,13 +194,14 @@ export class StreamingRenderOptimizer {
                 state.messageId = messageId;
                 const finishedAt = optimizer.now();
                 const cost = Math.max(0, finishedAt - now);
-                const interval = finishedAt < optimizer.scrollingUntil ? SCROLL_INTERVAL_MS : optimizer.interval;
+                const scrolling = optimizer.scrollActivity?.userActive || finishedAt < optimizer.scrollingUntil;
+                const interval = scrolling ? SCROLL_INTERVAL_MS : optimizer.interval;
                 let recovery = Math.max(interval, Math.min(cost >= 1000 ? 4000 : 1000, cost * 2));
                 // Inspect rendered HTML only if it could extend the recovery.
                 // Timing alone misses layout and content added by regex.
                 optimizer.report.renderComplexity = null;
                 if (recovery < optimizer.maxComplexityInterval && !optimizer.document?.hidden
-                    && finishedAt >= optimizer.scrollingUntil && finishedAt >= optimizer.interactingUntil) {
+                    && !scrolling && finishedAt >= optimizer.interactingUntil) {
                     try {
                         const root = optimizer.document?.querySelector?.(`#chat .mes[mesid="${messageId}"] .mes_text`);
                         const sample = measureRenderComplexity(root, optimizer.document);
@@ -236,15 +239,15 @@ export class StreamingRenderOptimizer {
             return;
         }
         this.current = state;
-        for (const [type, handler] of this.inputHandlers()) {
+        state.inputs = this.inputHandlers();
+        for (const [type, handler] of state.inputs) {
             this.document?.addEventListener(type, handler, { passive: true, capture: true });
         }
     }
 
     captureFollow(state) {
-        const settings = this.getScrollSettings();
         if (!this.started || this.current !== state || !this.scrollToBottom || !this.requestFrame
-            || this.document?.hidden || settings?.waifuMode || !this.followAllowed()
+            || this.document?.hidden || !this.followAllowed()
             || this.touch || this.now() < this.scrollingUntil || this.now() < this.interactingUntil) return null;
         const chat = this.document?.querySelector?.('#chat');
         if (!chat || !Number.isFinite(chat.scrollHeight) || !Number.isFinite(chat.clientHeight)
@@ -260,10 +263,9 @@ export class StreamingRenderOptimizer {
         if (follow.epoch !== this.scrollInputEpoch) return;
         state.followFrame = this.requestFrame(() => {
             state.followFrame = null;
-            const settings = this.getScrollSettings();
             if (!this.started || this.current !== state || this.document?.hidden
                 || follow.epoch !== this.scrollInputEpoch || this.touch
-                || settings?.waifuMode || !this.followAllowed()
+                || !this.followAllowed()
                 || this.document?.querySelector?.('#chat') !== follow.chat
                 || follow.chat.scrollTop < follow.top - 5) return;
             if (follow.chat.scrollHeight - follow.chat.clientHeight - follow.chat.scrollTop > 5) {
@@ -273,7 +275,8 @@ export class StreamingRenderOptimizer {
     }
 
     followAllowed() {
-        return canFollow({ powerUser: this.getScrollSettings(), scrollActivity: this.scrollActivity });
+        return !this.scrollActivity?.touch && canFollow({ powerUser: this.getScrollSettings(),
+            scrollActivity: this.scrollActivity, getFollow: this.getFollow });
     }
 
     cancelFollow(state) {
@@ -292,7 +295,7 @@ export class StreamingRenderOptimizer {
         }
         this.current = null;
         if (!state) return;
-        for (const [type, handler] of this.inputHandlers()) this.document?.removeEventListener(type, handler, true);
+        for (const [type, handler] of state.inputs) this.document?.removeEventListener(type, handler, true);
         this.touch = null;
         this.scrollingUntil = 0;
         this.scrollDeadline = 0;

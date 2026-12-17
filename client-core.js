@@ -2,10 +2,11 @@ export const CLIENT_VERSION = '2.8.0';
 
 export const normalizeEmptyReplyRetryCount = value => Number.isFinite(value) ? Math.max(1, Math.round(value)) : 3;
 
-export function blocked(activity) { return activity?.reader || activity?.userActive; }
+export function blocked(activity) { return activity?.userActive || (activity?.reader ?? globalThis.document?.body?.dataset?.fqScrollOwner === 'reader'); }
 export function canFollow(optimizer) {
-    return !blocked(optimizer.scrollActivity) && optimizer.powerUser?.auto_scroll_chat_to_bottom === false
-        && optimizer.scrollActivity?.getFollow?.() !== false;
+    return !blocked(optimizer.scrollActivity) && !optimizer.powerUser?.waifuMode
+        && optimizer.powerUser?.auto_scroll_chat_to_bottom === false
+        && (optimizer.scrollActivity?.getFollow ?? optimizer.getFollow)?.() !== false;
 }
 export const CHAT_PAGE_SIZE = 5;
 export const CHAT_PAGE_SIZE_MIN = 1;

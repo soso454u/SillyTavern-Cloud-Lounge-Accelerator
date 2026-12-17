@@ -1,3 +1,4 @@
+import { ChatCodeScanner } from '../modules/chat-code-scanner.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChatOptimizer } from '../modules/chat-optimizer.js';
@@ -41,6 +42,7 @@ function fixture(t, { text = 'const a = 1;', copy = true } = {}) {
     });
     optimizer.started = true;
     optimizer.highlightLibrary = {};
+    optimizer.scanner = new ChatCodeScanner();
     optimizer.chatElement = { contains: () => true,
         addEventListener: (name, fn) => listeners.set(name, fn),
         removeEventListener: name => listeners.delete(name),
@@ -141,11 +143,11 @@ test('generation keeps existing offscreen highlights and scans replacement and a
     f.generating = false;
     generation.resume();
     assert.equal(observed, 1);
-    assert.deepEqual([...optimizer.addedCodeRoots], [appended, replacement]);
+    assert.deepEqual([...optimizer.scanner.addedCodeRoots], [appended, replacement]);
     assert.equal(optimizer.observedHighlights.has(f.code), true);
     assert.equal(generation.anchor, null);
     assert.equal(f.jobs.length, 1);
-    assert.equal(f.optimizer.scanAllCode, false);
+    assert.equal(f.optimizer.scanner.scanAllCode, false);
 });
 
 test('replacing the whole chat during generation requests a safe rescan', t => {
@@ -159,7 +161,7 @@ test('replacing the whole chat during generation requests a safe rescan', t => {
     generation.suspend();
     anchor.parentElement = null;
     generation.resume();
-    assert.equal(optimizer.scanAllCode, true);
+    assert.equal(optimizer.scanner.scanAllCode, true);
     assert.equal(generation.anchor, null);
 });
 

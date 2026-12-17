@@ -164,6 +164,12 @@ async function checkStreamingBudget(page, moduleUrl) {
 
 async function checkRendering(page, requests) {
     const toggle = page.locator('[data-cla-setting="chatRendering"]');
+    async function setRendering(enabled) {
+        await page.waitForFunction(() => !document.querySelector('[data-cla-setting="chatRendering"]').disabled);
+        if (page.context().browser().browserType().name() === 'webkit') await toggle.press('Space');
+        else await toggle.setChecked(enabled);
+        assert.equal(await toggle.isChecked(), enabled);
+    }
     assert.equal(await toggle.isChecked(), false);
     assert.equal(requests.some(url => url.includes('/dist/chat-rendering-')), false);
     assert.equal(await page.locator('[data-cla-setting="avatarLoading"]').count(), 0);
@@ -189,6 +195,8 @@ async function checkRendering(page, requests) {
             const row = document.getElementById(template).firstElementChild.cloneNode(true);
             const image = row.querySelector('img');
             image.src = '/avatar-missing.png';
+            row.style.cssText = 'position:fixed;top:0;left:0';
+            image.width = image.height = 40;
             document.getElementById(list).replaceChildren(row);
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             images.push([image.loading, image.decoding, image.fetchPriority]);
@@ -232,8 +240,7 @@ async function checkRendering(page, requests) {
         chat.replaceChildren(...Array.from({ length: 29 }, (_, index) => makeRow(index + 15)));
         chat.scrollTop = 850;
     });
-    await toggle.evaluate(input => input.scrollIntoView({ block: "center" }));
-    await toggle.check();
+    await setRendering(true);
     await page.waitForFunction(() => !document.querySelector('[data-cla-setting="chatRendering"]').disabled);
     assert.equal(await page.locator('#chat [style*="content-visibility"]').count(), 0);
     const before = await page.evaluate(() => {
@@ -289,10 +296,9 @@ async function checkRendering(page, requests) {
     await page.waitForFunction(() => !document.querySelector('#chat [style*="content-visibility"]'));
     await page.evaluate(() => document.getElementById('chat').append(makeRow(44)));
     await page.waitForFunction(() => document.querySelector('#chat [style*="content-visibility"]'));
-    await toggle.uncheck();
+    await setRendering(false);
     assert.equal(await page.locator('#chat [style*="contain-intrinsic"], #chat [style*="content-visibility"]').count(), 0);
-    await toggle.evaluate(input => input.scrollIntoView({ block: "center" }));
-    await toggle.check();
+    await setRendering(true);
     await page.waitForFunction(() => document.querySelector('#chat [style*="content-visibility"]'));
     await page.evaluate(async () => {
         const chat = document.getElementById('chat');
@@ -301,7 +307,7 @@ async function checkRendering(page, requests) {
         await (await import('/script.js')).eventSource.emit('chat');
     });
     assert.equal(await page.evaluate(() => detachedRow.style.contentVisibility), '');
-    await toggle.uncheck();
+    await setRendering(false);
 }
 
 let deferredDelay = 0;

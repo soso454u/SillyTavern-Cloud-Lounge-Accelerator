@@ -9,7 +9,6 @@ const CODE_SELECTOR = '.mes pre code';
 const LOG_PREFIX = '[CloudMoon · 云月 · 加速]';
 const ORIGINAL_TRUNCATION_KEY = 'cloud-lounge-accelerator:original-chat-truncation';
 const MAX_HIGHLIGHT_CHARS = 20000;
-const CODE_SCAN_BATCH_SIZE = 160;
 
 function isRecentCode(element) {
     const message = element.closest('.mes');
@@ -39,7 +38,7 @@ export class ChatOptimizer {
         chat = [],
         isGenerating = () => false,
         getCurrentChatId = () => true,
-        scheduler,
+        getFollow, scheduler,
         saveSettings,
         scrollToBottom = null,
         refreshSwipeButtons = null,
@@ -51,6 +50,7 @@ export class ChatOptimizer {
         this.chat = chat;
         this.isGenerating = isGenerating;
         this.getCurrentChatId = getCurrentChatId;
+        this.getFollow = getFollow;
         this.scheduler = scheduler;
         this.saveSettings = saveSettings;
         this.scrollToBottom = scrollToBottom;
@@ -70,10 +70,7 @@ export class ChatOptimizer {
         this.queuedHighlights = new WeakSet();
         this.highlightJobs = null;
         this.deferredHighlights = new Map();
-        this.addedCodeRoots = new Set();
-        this.codeScanCursor = null;
         this.observedHighlights = new Set();
-        this.scanAllCode = false;
         this.codeObservationStarted = false;
         this.highlightPointerId = null;
         this.highlightObserver = null;
@@ -161,29 +158,17 @@ export class ChatOptimizer {
         this.queueCodeScan(true);
     }
 
+    attachReadyTools({ scrollActivity, generationCode, scanner, observeEntryLayout }) {
+        Object.assign(this, { scrollActivity, generationCode, scanner, observeEntryLayout });
+    }
+
     collectAddedCode(records) {
-        let removedElements = false;
-        for (const { target, addedNodes, removedNodes } of records) {
-            // Native copy icons and the highlighter's spans are inside code.
-            if (target.closest?.('code')) continue;
-            if (!this.scanAllCode && !this.addedCodeRoots.has(target)) {
-                for (const node of addedNodes) {
-                    if (node.nodeType === 1) this.addedCodeRoots.add(node);
-                }
-            }
-            // Status counters and ordinary text updates do not detach code.
-            // Avoid walking every deferred block for these frequent mutations.
-            if (!removedElements) for (const node of removedNodes) {
-                if (node.nodeType === 1) { removedElements = true; break; }
-            }
-        }
-        if (removedElements) this.releaseDetachedCode();
+        if (this.scanner.collect(records)) this.releaseDetachedCode();
         this.queueCodeScan();
     }
 
     releaseDetachedCode() {
-        if (this.codeScanCursor && !this.chatElement?.contains(this.codeScanCursor.root)) this.codeScanCursor = null;
-        for (const root of this.addedCodeRoots) if (!this.chatElement?.contains(root)) this.addedCodeRoots.delete(root);
+        this.scanner.releaseDetached(this.chatElement);
         for (const element of this.observedHighlights) {
             if (this.chatElement?.contains(element)) continue;
             this.highlightObserver?.unobserve(element);
@@ -204,9 +189,7 @@ export class ChatOptimizer {
         this.highlightObserver = null;
         this.observedHighlights.clear();
         this.deferredHighlights.clear();
-        this.addedCodeRoots.clear();
-        this.codeScanCursor = null;
-        this.scanAllCode = false;
+        this.scanner?.reset();
         this.codeScanJob?.abort();
         this.codeScanJob = null;
     }
@@ -227,15 +210,20 @@ export class ChatOptimizer {
 
     queueCodeScan(scanAll = false) {
         if (!this.codeObservationStarted) return;
-        this.scanAllCode ||= scanAll;
+        this.scanner.scanAllCode ||= scanAll;
         if (this.generationCode?.paused || this.isGenerating?.()) return;
         if (this.codeScanJob) return;
-        if (!this.scanAllCode && !this.deferredHighlights.size && !this.addedCodeRoots.size && !this.codeScanCursor) return;
+        if (!this.scanner.pending && !this.deferredHighlights.size) return;
         if (this.highlightBlocked()) return;
         const job = this.codeScanJob = new AbortController();
         void this.scheduler.schedule(deadline => {
             if (this.generationCode?.paused || this.isGenerating?.() || this.highlightBlocked()) return;
-            this.observeCodeBlocks(deadline);
+            for (const [element, force] of this.deferredHighlights) {
+                if (performance.now() >= deadline) return;
+                this.deferredHighlights.delete(element);
+                if (this.chatElement?.contains(element)) this.queueHighlight(element, force);
+            }
+            this.scanner.scan(this.chatElement, deadline, node => this.deferHighlight(node));
         }, { priority: 3, signal: job.signal }).catch(error => {
             if (error?.name !== 'AbortError') console.debug(LOG_PREFIX, '代码块扫描失败', error);
         }).finally(() => {
@@ -250,9 +238,9 @@ export class ChatOptimizer {
         const chatId = this.getCurrentChatId?.();
         const nextChatKey = chatId == null ? null : String(chatId);
         // Native reloads and card replacement can reuse the same chat ID.
-        this.pauseCodeScanning();
-        this.refreshChatBindings(true);
         if (nextChatKey === null) {
+            this.pauseCodeScanning();
+            this.refreshChatBindings(true);
             this.activeChatKey = null;
             this.entryFirstMessage = null;
             this.scrollActivity?.reset();
@@ -262,11 +250,14 @@ export class ChatOptimizer {
         }
         // Distinguish an actual rebuild of the same chat from metadata-only
         // events. Pagination records its new first message separately.
-        const first = this.chatElement?.querySelector?.('.mes[mesid]');
+        const root = globalThis.document ? document.querySelector('#chat') : this.chatElement;
+        const first = root?.querySelector?.('.mes[mesid]');
         const previous = this.entryFirstMessage?.deref();
         const rebuilt = Boolean(first && this.entryFirstMessage && first !== previous
             && (!previous || previous.isConnected === false || !this.chatElement?.contains?.(previous)));
-        if (nextChatKey === this.activeChatKey && !rebuilt) return;
+        if (nextChatKey === this.activeChatKey && root === this.chatElement && !rebuilt) return;
+        if (root === this.chatElement) this.pauseCodeScanning();
+        this.refreshChatBindings(true);
         this.entryFirstMessage = first && typeof WeakRef === 'function' ? new WeakRef(first) : null;
 
         this.cancelHistoryAnchor();
@@ -364,8 +355,9 @@ export class ChatOptimizer {
     }
 
     settleHistoryAnchor() {
-        if (!this.historyAnchor || blocked(this.scrollActivity)) return;
+        if (!this.historyAnchor || blocked(this.scrollActivity) || this.historyAnchorTimers.size) return;
         this.restoreHistoryAnchor();
+        if (!this.historyAnchor) return;
         this.historyAnchorFrame = requestAnimationFrame(() => {
             this.historyAnchorFrame = null;
             this.restoreHistoryAnchor();
@@ -427,7 +419,7 @@ export class ChatOptimizer {
         let swipeTail = null;
         const snapToBottom = () => {
             if (!active || !this.started || this.chatElement !== chatElement) return;
-            if (!canFollow(this)) { this.cancelInitialBottom(); return; }
+            if (this.chat.length - 1 !== expectedLastId || !canFollow(this)) { this.cancelInitialBottom(); return; }
             const tail = getRenderedChatTail(chatElement, expectedLastId);
             if (!tail) return;
             if (swipeTail !== tail) {
@@ -586,47 +578,6 @@ export class ChatOptimizer {
     hasActiveChatSelection() {
         const selection = document.getSelection?.();
         return Boolean(selection && !selection.isCollapsed && this.chatElement?.contains?.(selection.anchorNode));
-    }
-
-    observeCodeBlocks(deadline) {
-        if (this.scanAllCode) {
-            this.scanAllCode = false;
-            this.codeScanCursor = null;
-            this.addedCodeRoots.clear();
-            for (let node = this.chatElement?.lastElementChild; node; node = node.previousElementSibling) {
-                this.addedCodeRoots.add(node);
-            }
-        }
-        for (const [element, force] of this.deferredHighlights) {
-            if (performance.now() >= deadline) return;
-            this.deferredHighlights.delete(element);
-            if (this.chatElement?.contains(element)) this.queueHighlight(element, force);
-        }
-        let visited = 0;
-        while (this.codeScanCursor || this.addedCodeRoots.size) {
-            if (performance.now() >= deadline || visited >= CODE_SCAN_BATCH_SIZE) return;
-            if (!this.codeScanCursor) {
-                const root = this.addedCodeRoots.values().next().value;
-                this.addedCodeRoots.delete(root);
-                if (!this.chatElement?.contains(root)) continue;
-                // A single mutation batch can report both a panel and all of
-                // its children. Let the queued ancestor cover the subtree once.
-                let covered = false;
-                for (let parent = root.parentElement; parent && parent !== this.chatElement; parent = parent.parentElement) {
-                    if (this.addedCodeRoots.has(parent)) { covered = true; break; }
-                }
-                if (covered) continue;
-                this.codeScanCursor = { root, next: root, walker: document.createTreeWalker(root, 1) };
-            }
-            const cursor = this.codeScanCursor;
-            if (!this.chatElement?.contains(cursor.root)) { this.codeScanCursor = null; continue; }
-            const node = cursor.next;
-            visited++;
-            this.addedCodeRoots.delete(node);
-            if (node.localName === 'code' && node.matches(CODE_SELECTOR) && !node.dataset.claHighlighted) this.deferHighlight(node);
-            cursor.next = cursor.walker.nextNode();
-            if (!cursor.next) this.codeScanCursor = null;
-        }
     }
 
     installSwipeGuard() {

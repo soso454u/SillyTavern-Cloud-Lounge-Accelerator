@@ -69,6 +69,7 @@ function createRuntime() {
         isGenerating,
         getCurrentChatId,
         scheduler,
+        getFollow: () => settings.follow,
         saveSettings: requestSettingsSave,
         scrollToBottom: typeof chatApi.scrollChatToBottom === 'function' ? chatApi.scrollChatToBottom : null,
         refreshSwipeButtons: typeof chatApi.refreshSwipeButtons === 'function' ? chatApi.refreshSwipeButtons : null,
