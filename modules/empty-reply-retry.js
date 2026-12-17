@@ -50,7 +50,7 @@ export class EmptyReplyRetry {
 
     clear() {
         this.clearNotice();
-        this.cancelled = false;
+        this.cancelledType = null;
         this.w.clearTimeout(this.timer);
         this.timer = null;
         this.expected = null;
@@ -65,8 +65,9 @@ export class EmptyReplyRetry {
         const context = this.context();
         const automatic = this.expected !== null && this.expected === this.key(context);
         this.expected = null;
-        if (automatic && this.cancelled) { this.clear(); return; }
-        if (!automatic) this.clear();
+        const cancelled = automatic && type === this.cancelledType && this.cancelledType != null;
+        if (!automatic || this.cancelledType) this.clear();
+        if (cancelled) return;
         this.active = null;
         if (!context || context.groupId != null || !GENERATION_TYPES.has(type ?? 'normal')) return;
         this.active = { key: this.key(context), before: context.chat?.at(-1), received: null };
@@ -103,6 +104,7 @@ export class EmptyReplyRetry {
             if (!button) return this.clear();
             if (this.notice?.run !== run) this.showRetry(run);
             this.retries++;
+            run.retryType = selector === '#option_regenerate' ? 'regenerate' : 'swipe';
             this.expected = run.key;
             button.click();
             if (this.expected !== null) this.timer = this.w.setTimeout(() => this.clear(), RETRY_TIMEOUT);
@@ -151,7 +153,7 @@ export class EmptyReplyRetry {
             // A native click may have been dispatched before GENERATION_STARTED.
             // Keep its existing timeout so the late start cannot restart the chain.
             if (this.expected != null) {
-                this.cancelled = true;
+                this.cancelledType = run.retryType;
                 this.clearNotice();
             } else this.clear();
             this.notify('已取消本轮自动重试。');

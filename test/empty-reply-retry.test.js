@@ -126,7 +126,7 @@ function interactive(t) {
     return { ...f, buttons, end, cancel: () => buttons.at(-1).dispatchEvent(new Event('click')) };
 }
 
-test('toast cancellation cancels a pending retry and a stale button cannot cancel a new generation', t => {
+test('toast cancels a pending retry and a stale button cannot cancel a new generation', t => {
     const f = interactive(t);
     f.end();
     f.cancel();
@@ -152,6 +152,15 @@ test('cancellation before or after the automatic start does not cancel native ge
         f.tick(16000);
         assert.equal(f.swipe.clicks, before);
     }
+    assert.equal(f.swipe.clicks, 2);
+    f.module.stop();
+});
+
+test('a cancelled pending swipe cannot suppress a manual normal request', t => {
+    const f = interactive(t);
+    emptyRound(f);
+    f.cancel();
+    emptyRound(f);
     assert.equal(f.swipe.clicks, 2);
     f.module.stop();
 });
