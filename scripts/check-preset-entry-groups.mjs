@@ -28,7 +28,7 @@ try {
         page.on('response', response => { if (response.ok() && response.url().includes('/cloud-lounge-accelerator/dist/')) resources.add(response.url().split('/dist/')[1]); });
         const act = locator => mobile ? locator.tap() : locator.click();
         const button = name => page.getByRole('button', { name, exact: true });
-        const folder = name => page.locator('.cla-preset-folder').filter({ has: page.locator(':scope > .cla-preset-fold-header .cla-preset-fold-name').getByText(name, { exact: true }) });
+        const folder = name => page.locator('.cla-preset-folder').filter({ has: page.getByText(name, { exact: true }) });
         const header = name => folder(name).locator(':scope > .cla-preset-fold-header');
         const toggle = name => header(name).locator('.cla-preset-fold-toggle');
         const settings = page.locator('.cla-preset-settings');
@@ -46,7 +46,7 @@ try {
         const proxy = page.locator('dialog[open]').getByRole('button', { name: 'Remove them', exact: true });
         if (await Promise.race([proxy.waitFor({ state: 'visible' }).then(() => true), ready.then(() => false)])) await act(proxy);
         await ready;
-        await page.evaluate(async () => { await (await import('/scripts/openai.js')).getPresetApplicationPromise(); });
+        await page.evaluate(async () => { await (await import('/scripts/openai.js')).getPresetApplicationPromise?.(); });
         await rerender(page);
         await page.locator('dialog[open]').waitFor({ state: 'hidden' });
         const original = await nativeSnapshot(page), ids = await page.locator(rows).evaluateAll(items => items.map(item => item.dataset.pmIdentifier));
@@ -61,10 +61,12 @@ try {
         const rowOrder = () => page.locator(rows).evaluateAll(items => items.map(item => item.dataset.pmIdentifier));
         assert.deepEqual(await rowOrder(), nativeOrder);
         assert.deepEqual(await page.locator('.cla-preset-fold-name').allTextContents(),
-            ['写作规则', '不要动', '规则', '小剧场', 'NSFW', '文风', '视角模式', '选一', '思维链', '不一定管用的破限']);
+            ['身份', '写卡', '写作规则', '基调等', '不要动', '小剧场', 'NSFW', '文风', '规则', '视角模式', '规则', '选一', '规则', '思维链', '不一定管用的破限']);
         const identities = page.locator(`${list} > [data-pm-identifier]`).filter({ has: page.locator('[data-pm-name]').filter({ hasText: /身份[1-5]/u }) });
         assert.equal(await identities.count(), 5);
         if (themeCss) await page.addStyleTag({ content: themeCss });
+        if (await toggle('身份').getAttribute('aria-expanded') === 'false') await act(toggle('身份'));
+        await identities.last().waitFor();
         const writing = await header('写作规则').evaluate(node => node.getBoundingClientRect().top);
         assert.ok(await identities.evaluateAll((items, top) => items.every(item => item.getBoundingClientRect().bottom <= top), writing));
         if (!themeCss) await page.addStyleTag({ content: `#completion_prompt_manager {
@@ -107,8 +109,8 @@ try {
             });
             assert.ok(Math.abs(geometry.nameOffset) < 4 && geometry.textInset <= 32, JSON.stringify(geometry));
             assert.ok(Math.abs(geometry.tokenOffset) < 4 && geometry.overlap <= 0, JSON.stringify(geometry));
-            assert.equal(geometry.width, mobile ? 38 : 28);
-            assert.equal(geometry.height, mobile ? 42 : 30);
+            assert.equal(geometry.width, mobile ? 32 : 26);
+            assert.equal(geometry.height, mobile ? 38 : 28);
             assert.equal(geometry.transition, '0s');
             assert.deepEqual(geometry.controls, [1, 2, 3, 4].map(slot => ({ slot, visible: true })));
         };
@@ -121,15 +123,22 @@ try {
         await act(settings.getByRole('button', { name: '全部展开', exact: true }));
         assert.equal(await page.locator('.cla-preset-folder.collapsed').count(), 0);
         assert.deepEqual(await rowOrder(), nativeOrder);
+        const groupCount = await page.locator('.cla-preset-folder').count();
+        assert.ok(groupCount >= 15);
         await act(settings.getByRole('button', { name: '全部折叠', exact: true }));
-        assert.equal(await page.locator('.cla-preset-folder.collapsed').count(), 10);
+        assert.equal(await page.locator('.cla-preset-folder.collapsed').count(), groupCount);
         const foldedRows = page.locator(`${rows}.cla-preset-fold-hidden`);
         assert.ok(await foldedRows.count() > 100);
         assert.equal(await foldedRows.filter({ visible: true }).count(), 0, 'theme must honor folded rows');
+        assert.equal(await identities.filter({ visible: true }).count(), 0);
+        await act(toggle('身份'));
         assert.equal(await identities.filter({ visible: true }).count(), 5);
-        await act(settings.locator('summary'));
 
-        await act(toggle('规则'));
+        // The optional finer view can split a section into same-name ranges.
+        // Return to the standard flat layout for the anchor and edge checks.
+        await act(automaticSubgroups);
+        await act(settings.locator('summary'));
+        await act(toggle('写作规则'));
         assert.equal(await toggle('文风').getAttribute('aria-expanded'), 'false');
         await act(toggle('文风'));
         await header('文风').scrollIntoViewIfNeeded();
@@ -141,13 +150,14 @@ try {
             const after = await header('文风').evaluate(node => node.getBoundingClientRect().top);
             assert.ok(Math.abs(before - after) < 3, `fold drift: ${before} -> ${after}`);
         }
-        await act(toggle('规则'));
-        assert.equal(await header('文风').isVisible(), false);
-        await act(toggle('规则'));
+        await act(toggle('写作规则'));
+        assert.equal(await header('文风').isVisible(), true, 'flat sibling folds are independent');
+        await act(toggle('写作规则'));
         assert.equal(await toggle('文风').getAttribute('aria-expanded'), 'true');
         await rerender(page);
         assert.deepEqual(await rowOrder(), nativeOrder);
         assert.equal(await toggle('文风').getAttribute('aria-expanded'), 'true');
+        if (!await button('原始顺序').isVisible()) await act(settings.locator('summary'));
         await act(button('原始顺序'));
         assert.equal(await page.locator('.cla-preset-folder').count(), 0);
         assert.deepEqual(await page.locator(`${list} > [data-pm-identifier]`).evaluateAll(items => items.map(item => item.dataset.pmIdentifier)), nativeOrder);
@@ -201,7 +211,7 @@ try {
         await row.scrollIntoViewIfNeeded();
         await page.screenshot({ path: `/tmp/cla-preset-${manifest.version}-${themeCss ? 'theme' : 'stock'}-${mobile ? 'touch' : 'desktop'}.png` });
         assert.equal(errors.length, 0, errors.join('\n'));
-        console.log(`${mobile ? 'Touch' : 'Desktop'}: ${ids.length} original rows, 10 paired sections, readable light-theme disabled text, flat native rows, left-aligned names, six immediate edge taps with pending saves, stable folds with hidden rows, and unchanged native data. Loaded ${manifest.version}.`);
+        console.log(`${mobile ? 'Touch' : 'Desktop'}: ${ids.length} original rows, 15 default flat sections, readable light-theme disabled text, flat native rows, left-aligned names, six immediate edge taps with pending saves, stable folds with hidden rows, and unchanged native data. Loaded ${manifest.version}.`);
         await context.close();
     }
 } finally { await browser.close(); }

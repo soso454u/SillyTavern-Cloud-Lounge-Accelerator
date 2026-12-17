@@ -27,6 +27,7 @@ assets.set('/script.js', `
         MESSAGE_SENT:'sent', MESSAGE_RECEIVED:'received', MESSAGE_EDITED:'edited', MESSAGE_SWIPED:'swiped', MESSAGE_DELETED:'deleted'};
     export let streamingProcessor = null;
     const handlers = new Map();
+    export const listenerCount = () => [...handlers.values()].reduce((sum, list) => sum + list.length, 0);
     export const eventSource = {
         on(name, callback) { handlers.set(name, [...(handlers.get(name) || []), callback]); },
         once(name, callback) { const once = (...args) => { this.removeListener(name, once); return callback(...args); }; this.on(name, once); },
@@ -675,8 +676,53 @@ try {
     await page.waitForTimeout(450);
     assert.equal(await page.locator('#cloud-lounge-accelerator-settings').count(), 0);
     assert.deepEqual(errors, []);
+    await checkRestarts(page);
+    assert.deepEqual(errors, []);
     console.log('PASS production bundle on desktop/mobile: avatar requests and priority, bounded rendering and streaming callbacks, history pagination, edit/resize/font remeasurement, rendering cleanup, unified grip and native order saving in collection view, recognition, empty groups, startup budget, scroll/stream glass preservation, streaming/finalization, disable and delayed startup');
 } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
+}
+
+
+async function checkRestarts(page) {
+    // This isolated page has just cancelled a deferred import. Probe only
+    // resources installed during the following full activation cycles.
+    await page.evaluate(async () => {
+        const observed = new Set();
+        for (const key of ['MutationObserver', 'ResizeObserver', 'IntersectionObserver']) {
+            const Native = window[key];
+            window[key] = class extends Native {
+                observe(...args) { super.observe(...args); observed.add(this); }
+                disconnect() { super.disconnect(); observed.delete(this); }
+            };
+        }
+        const { listenerCount } = await import('/script.js');
+        window.resources = () => ({ listeners: listenerCount(), observers: observed.size,
+            panels: document.querySelectorAll('#cloud-lounge-accelerator-settings').length });
+    });
+    const cdp = page.context().browser().browserType().name() === 'chromium'
+        ? await page.context().newCDPSession(page) : null;
+    const samples = [];
+    const cycles = Number(process.env.CLA_RESTART_CYCLES) || 10;
+    for (let cycle = 1; cycle <= cycles; cycle++) {
+        await page.evaluate(async () => {
+            await accelerator.onActivate();
+            await accelerator.onActivate();
+            accelerator.onUpdate();
+        });
+        const panel = page.locator('#cloud-lounge-accelerator-settings');
+        await panel.waitFor({ state: 'attached' });
+        assert.equal(await panel.count(), 1);
+        await page.evaluate(() => Promise.all([accelerator.onDisable(), accelerator.onDisable()]));
+        assert.deepEqual(await page.evaluate(() => resources()), { listeners: 0, observers: 0, panels: 0 });
+        if (cdp && ([1, 5].includes(cycle) || cycle % 10 === 0)) {
+            await cdp.send('HeapProfiler.collectGarbage');
+            const { usedSize } = await cdp.send('Runtime.getHeapUsage');
+            const { jsEventListeners, nodes } = await cdp.send('Memory.getDOMCounters');
+            samples.push({ cycle, usedSize, jsEventListeners, nodes });
+        }
+    }
+    await cdp?.detach();
+    console.log('PASS', cycles, 'activation/update/disable cycles', JSON.stringify(samples));
 }
