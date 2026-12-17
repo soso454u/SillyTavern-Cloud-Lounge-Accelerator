@@ -63,14 +63,7 @@ async function readPrivate(file) {
     return JSON.parse(await readFile(file, 'utf8'));
 }
 
-export async function savedSubject(root) {
-    try { return (await readPrivate(path.join(await folder(root, false), 'contact.json'))).subject; }
-    catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-    }
-}
-
-export async function configurePush(root, subject) {
+export async function configurePush(root) {
     try {
         const dir = await folder(root, true);
         const webPush = await import('web-push');
@@ -84,20 +77,21 @@ export async function configurePush(root, subject) {
             }
             await initializeKeys(root);
         }
-        // Validate the existing pair and storage before publishing a contact.
-        await openStorage(root, subject, webPush);
-        if (await savedSubject(root) !== subject) await atomic(path.join(dir, 'contact.json'), { subject });
+        await openStorage(root, webPush);
     } catch {
         throw Error('推送初始化失败，请检查依赖、私有目录权限及 VAPID 备份。已有密钥或订阅不会被重置。');
     }
 }
 
-export async function openStorage(root, subject, webPush) {
+export async function openStorage(root, webPush) {
+    // Public VAPID subject, independent of the user's account and server URL.
+    const subject = 'https://github.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator';
     const dir = await folder(root);
     const { publicKey, privateKey } = await readPrivate(path.join(dir, 'vapid.json'));
     const ec = createECDH('prime256v1');
     ec.setPrivateKey(Buffer.from(privateKey, 'base64url'));
     if (ec.getPublicKey().toString('base64url') !== publicKey) throw Error('Invalid VAPID pair');
+    webPush ??= await import('web-push');
     webPush.getVapidHeaders('https://fcm.googleapis.com', subject, publicKey, privateKey, 'aes128gcm');
     const file = path.join(dir, 'subscriptions.json');
     let state;

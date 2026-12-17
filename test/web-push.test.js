@@ -25,7 +25,6 @@ const reply = { choices: [{ message: { content: 'answer' }, finish_reason: 'stop
 const upstream = { status: 200, ok: true };
 const request = (handle, data) => ({ session: { handle, csrfToken: 'token' }, headers: { 'x-csrf-token': 'token' },
     user: { profile: { enabled: true, handle, created: 100 } }, body: data });
-const subject = 'mailto:admin@example.org';
 
 async function fixture(t) {
     const root = await mkdtemp(join(tmpdir(), 'cloudmoon-push-'));
@@ -36,12 +35,13 @@ async function fixture(t) {
     const routes = new Map(), bridge = {}, sent = [], errors = [];
     const transport = { ...webPush, async sendNotification(sub, json, options) {
         // Exercise real VAPID signing and payload encryption without contacting a provider.
+        assert.equal(options.vapidDetails.subject, 'https://github.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator');
         const details = webPush.generateRequestDetails(sub, json, options);
         assert.match(details.headers.Authorization, /^vapid /);
         sent.push({ sub, data: JSON.parse(json) });
         if (errors.length) throw errors.shift();
     } };
-    const load = () => startPush({ post: (url, fn) => routes.set(url, fn) }, { root, subject, bridge, transport, sleep: tick });
+    const load = () => startPush({ post: (url, fn) => routes.set(url, fn) }, { root, bridge, transport, sleep: tick });
     await load();
     async function call(action, data = {}, handle = 'alice', overrides = {}) {
         let status = 200, result;

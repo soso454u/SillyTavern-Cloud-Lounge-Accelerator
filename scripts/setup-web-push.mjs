@@ -15,16 +15,6 @@ const original = '53f429859efcfb29dd8becfebf7ff0ae49256ea795a0c81c320930fab5a407
 const patched = '81de9ea3a877ac725e1727a9ea6a0d8b4fcbe092a66d3ecab585d8b2fffa6020';
 const hash = text => createHash('sha256').update(text.replaceAll('\r\n', '\n')).digest('hex');
 
-export function contact(value) {
-    const text = value?.trim() ?? '';
-    if (/^[^\s@:/?#]+@[^\s@:/?#]+\.[^\s@:/?#]+$/.test(text.replace(/^mailto:/, ''))) return 'mailto:' + text.replace(/^mailto:/, '');
-    if (text.startsWith('https://') && URL.canParse(text)) {
-        const url = new URL(text);
-        if (!url.username && !url.password && !url.search && !url.hash && url.hostname !== 'localhost') return url.href;
-    }
-    throw Error('请提供管理员联系邮箱或不含密钥、参数的 HTTPS 联系地址。');
-}
-
 async function prepareSource(root, undo) {
     const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
     if (pkg.name !== 'sillytavern' || pkg.version !== '1.19.1') throw Error('后台推送补丁仅支持 SillyTavern 1.19.1 (82b64a45c)。');
@@ -89,16 +79,15 @@ async function dataDirectory(root) {
     return dir;
 }
 
-export async function setup(root, action, value) {
+export async function setup(root, action) {
     root = await realpath(root);
     if (!['--check', '--install', '--undo'].includes(action)) throw Error('请使用 --check、--install 或 --undo。');
     const undo = action === '--undo';
     const apply = await prepareSource(root, undo);
     if (!undo) {
-        const subject = contact(value || process.env.CLA_PUSH_SUBJECT);
         const data = await dataDirectory(root);
         if (action === '--check') return;
-        await configurePush(data, subject);
+        await configurePush(data);
     }
     await apply?.();
     console.log(undo ? '生成路由已恢复原版，保留密钥和订阅。请重启酒馆。' :
@@ -107,7 +96,7 @@ export async function setup(root, action, value) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const root = fileURLToPath(new URL('../../../', import.meta.url));
-    setup(root, process.argv[2], process.argv[3]).catch(error => {
+    setup(root, process.argv[2]).catch(error => {
         console.error('[CloudMoon] ' + (error.code === 'ENOENT' ? '未找到酒馆文件或数据目录，请先启动一次酒馆并核对路径。' : error.message));
         process.exitCode = 1;
     });
