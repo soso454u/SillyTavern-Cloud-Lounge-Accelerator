@@ -1,7 +1,7 @@
 import { createHash, ECDH, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { bridgeKey, observeCompletion } from './push-completion.js';
-import { openStorage } from './push-storage.js';
+import { openStorage, savedSubject } from './push-storage.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -65,11 +65,11 @@ async function deliver(store, device, payload, sleep) {
 
 export async function startPush(router, { root = globalThis.DATA_ROOT, subject = process.env.CLA_PUSH_SUBJECT,
     bridge = globalThis[bridgeKey], transport, sleep = delay } = {}) {
-    let store, reason = '服务端未配置 CLA_PUSH_SUBJECT 或酒馆数据目录。';
-    if (root && subject) {
-        try { store = await openStorage(root, subject, transport ?? await import('web-push')); }
-        catch { reason = '请检查 web-push 依赖、VAPID 密钥、联系方式及私有目录权限。'; }
-    }
+    let store, reason = '请使用带 --web-push 的安装命令配置后台推送。';
+    try {
+        if (root && !subject) subject = await savedSubject(root);
+        if (root && subject) store = await openStorage(root, subject, transport ?? await import('web-push'));
+    } catch { reason = '请检查 web-push 依赖、VAPID 密钥、联系方式及私有目录权限。'; }
     const devices = owner => store?.devices.filter(device => device.owner === owner && device.key === store.publicKey) ?? [];
     function capability(request) {
         const error = bridge?.accounts === false || !account(request) ? '需要启用酒馆多账户并登录。'

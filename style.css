@@ -1781,3 +1781,18 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 @container (max-width: 18em) {
     .cla-mini-grid > * { grid-column: 1 / -1; }
 }
+
+#toast-container .toast-title .cla-retry-cancel {
+    float: right;
+    margin: -0.3em 0 0.2em 0.45em;
+    padding: 0.25em 0.65em;
+    min-height: 32px;
+    border: 1px solid currentColor;
+    border-radius: 0.55em;
+    background: rgb(0 0 0 / 14%);
+    color: inherit;
+    font: inherit;
+    line-height: 1.2;
+    cursor: pointer;
+    touch-action: manipulation;
+}

@@ -343,7 +343,7 @@ const server = createServer((request, response) => {
         response.end('{"ok":false}');
     } else if (request.url === '/') {
         response.setHeader('Content-Type', 'text/html');
-        response.end('<!doctype html><html><head><link rel="stylesheet" href="' + styleUrl + '"><style>:root{--im-bubble-filter:blur(8px)}#chat .mes_block::before{content:"";backdrop-filter:var(--im-bubble-filter)}</style></head><body><div id="extensionsMenu"></div><input id="custom_api_url_text" hidden value="https://example.invalid/v1"><button id="api_button_openai" class="api_button" hidden>连接</button><script>window.apiConnections=0;document.querySelector("#api_button_openai").onclick=async()=>{window.apiConnections++;(await import("/script.js")).markConnected()};</script><div id="chat"></div><div id="extensions_settings2"></div><div id="regex_container"><div class="regex_settings"><div class="inline-drawer-content" hidden><div class="flex-container"></div><div id="saved_regex_scripts"></div><div id="saved_preset_scripts"></div><div id="saved_scoped_scripts"></div></div></div></div></body></html>');
+        response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="' + styleUrl + '"><style>:root{--im-bubble-filter:blur(8px)}#chat .mes_block::before{content:"";backdrop-filter:var(--im-bubble-filter)}</style></head><body><div id="extensionsMenu"></div><input id="custom_api_url_text" hidden value="https://example.invalid/v1"><button id="api_button_openai" class="api_button" hidden>连接</button><script>window.apiConnections=0;document.querySelector("#api_button_openai").onclick=async()=>{window.apiConnections++;(await import("/script.js")).markConnected()};</script><div id="chat"></div><div id="extensions_settings2"></div><div id="regex_container"><div class="regex_settings"><div class="inline-drawer-content" hidden><div class="flex-container"></div><div id="saved_regex_scripts"></div><div id="saved_preset_scripts"></div><div id="saved_scoped_scripts"></div></div></div></div></body></html>');
     } else {
         response.writeHead(404);
         response.end('missing fixture');
@@ -591,6 +591,43 @@ try {
         await page.locator('.cla-empty-retry-popup [data-cla-setting="retryTail"]').evaluate(input=>input.dispatchEvent(new Event('change',{bubbles:true})));
         await page.waitForFunction(async()=>{const {extension_settings}=await import('/scripts/extensions.js');return extension_settings.cloud_lounge_accelerator.emptyReplyRetryCount===25&&extension_settings.cloud_lounge_accelerator.retryTail==='[截断]'});
         await page.evaluate(()=>document.querySelector('.cla-empty-retry-popup').closeFixture());
+        await page.evaluate(() => {
+            const container = document.createElement('div');
+            container.id = 'toast-container';
+            container.style.cssText = 'position:fixed;top:20px;left:10px;width:280px;z-index:999999;background:teal;color:white';
+            document.body.append(container);
+            window.toastr = {
+                info(text, title) {
+                    const node = document.createElement('div');
+                    node.innerHTML = '<div class="toast-title"></div>';
+                    node.firstChild.textContent = title;
+                    node.append(text);
+                    container.append(node);
+                    return [node];
+                },
+                clear(toast) { toast[0].remove(); },
+            };
+        });
+        const retryToggle = mini.locator('[data-cla-setting="emptyReplyRetry"]');
+        await retryToggle.check();
+        await page.waitForFunction(() => !document.querySelector('[data-cla-setting="emptyReplyRetry"]').disabled);
+        await page.evaluate(async () => {
+            const native = await import('/script.js');
+            native.chat.push({ is_user: true, mes: 'test' });
+            await native.eventSource.emit('start', 'normal', {}, false);
+            await native.eventSource.emit('end');
+        });
+        const cancelRetry = page.locator('#toast-container').getByRole('button', { name: '取消', exact: true });
+        if (options.hasTouch) await cancelRetry.tap();
+        else await cancelRetry.click();
+        assert.match(await page.locator('#toast-container').textContent(), /已取消本轮自动重试/);
+        assert.equal(await retryToggle.isChecked(), true);
+        await retryToggle.uncheck();
+        await page.evaluate(async () => {
+            (await import('/script.js')).chat.pop();
+            document.querySelector('#toast-container').remove();
+            delete window.toastr;
+        });
         await page.screenshot({ path: join(tmpdir(), 'cla-mini-features-' + (options.isMobile ? 'touch' : 'desktop') + '.png') });
         await mini.locator('summary').filter({ has: page.getByText('条目转移', { exact: true }) }).click();
         await mini.locator('[data-cla-setting="transferWandShortcut"]').check();
