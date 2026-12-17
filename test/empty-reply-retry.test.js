@@ -113,3 +113,45 @@ test('allows any positive retry count and retries short or custom-tail replies o
     replyRound(f, 'short');
     assert.equal(f.swipe.clicks, 2, 'default rules do not reject short non-empty replies');
 });
+
+function interactive(t) {
+    const f = fixture(t);
+    const buttons = [];
+    f.module.document.createElement = () => new EventTarget();
+    f.module.toastr.info = () => [{ querySelector: () => ({ prepend: button => buttons.push(button) }) }];
+    const end = () => {
+        f.emit('GENERATION_STARTED', 'normal', {}, false);
+        f.emit('GENERATION_ENDED');
+    };
+    return { ...f, buttons, end, pause: () => buttons.at(-1).dispatchEvent(new Event('click')) };
+}
+
+test('toast pause cancels a pending retry and a stale button cannot cancel a new generation', t => {
+    const f = interactive(t);
+    f.end();
+    f.pause();
+    f.tick(1500);
+    assert.equal(f.regenerate.clicks, 0);
+    f.end();
+    f.buttons[0].dispatchEvent(new Event('click'));
+    f.tick(1500);
+    assert.equal(f.regenerate.clicks, 1);
+    f.module.stop();
+});
+
+test('pause before or after the automatic start does not cancel native generation or retry again', t => {
+    const f = interactive(t);
+    for (const late of [true, false]) {
+        emptyRound(f);
+        const before = f.swipe.clicks;
+        if (late) f.pause();
+        f.emit('GENERATION_STARTED', 'swipe', {}, false);
+        if (!late) f.pause();
+        f.emit('MESSAGE_RECEIVED', 0, 'swipe');
+        f.emit('GENERATION_ENDED');
+        f.tick(16000);
+        assert.equal(f.swipe.clicks, before);
+    }
+    assert.equal(f.swipe.clicks, 2);
+    f.module.stop();
+});

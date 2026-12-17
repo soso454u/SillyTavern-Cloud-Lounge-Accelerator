@@ -49,6 +49,8 @@ export class EmptyReplyRetry {
     }
 
     clear() {
+        this.clearNotice();
+        this.paused = false;
         this.w.clearTimeout(this.timer);
         this.timer = null;
         this.expected = null;
@@ -63,56 +65,47 @@ export class EmptyReplyRetry {
         const context = this.context();
         const automatic = this.expected !== null && this.expected === this.key(context);
         this.expected = null;
-        if (!automatic) this.retries = 0;
+        if (automatic && this.paused) { this.clear(); return; }
+        if (!automatic) this.clear();
         this.active = null;
         if (!context || context.groupId != null || !GENERATION_TYPES.has(type ?? 'normal')) return;
         this.active = { key: this.key(context), before: context.chat?.at(-1), received: null };
     }
 
+    candidate(run, context) {
+        if (!context || this.key(context) !== run.key || context.groupId != null) return;
+        const messages = context.chat ?? [];
+        const message = messages.at(-1);
+        if (message?.is_user) return '#option_regenerate';
+        if (message === run.before && run.received !== messages.length - 1) return;
+        if (!this.shouldRetry(message) || (message.swipe_id ?? 0) < (message.swipes?.length ?? 1) - 1) return;
+        return '#chat .last_mes .swipe_right';
+    }
+
     onGenerationEnded() {
         if (!this.active || this.timer !== null && this.timer !== undefined) return;
         const run = this.active;
+        // Offer pause during the existing delay, then recheck the final reply.
+        if (this.retries < this.maxRetries && this.candidate(run, this.context())) this.showRetry(run);
         this.timer = this.w.setTimeout(() => {
             this.timer = null;
             if (this.active !== run) return;
             this.active = null;
-            const context = this.context();
-            if (!context || this.key(context) !== run.key || context.groupId != null) return;
+            const selector = this.candidate(run, this.context());
             const stop = this.document?.querySelector('#mes_stop');
-            if (!stop || this.w.getComputedStyle(stop).display !== 'none') return;
-            const messages = context.chat ?? [];
-            const message = messages.at(-1);
-            const newReply = message !== run.before || run.received === messages.length - 1;
-            const emptyReply = newReply && this.shouldRetry(message);
-            const missingReply = message?.is_user === true;
-            if (!emptyReply && !missingReply) {
-                this.retries = 0;
-                return;
-            }
+            if (!selector || !stop || this.w.getComputedStyle(stop).display !== 'none') return this.clear();
             if (this.retries >= this.maxRetries) {
+                this.clear();
                 this.notify('已达到自动重试上限，请手动检查 API。', 'warning');
-                this.retries = 0;
                 return;
             }
-            let button;
-            if (emptyReply) {
-                if ((message.swipe_id ?? 0) < (message.swipes?.length ?? 1) - 1) return;
-                button = this.document?.querySelector('#chat .last_mes .swipe_right');
-            } else {
-                button = this.document?.querySelector('#option_regenerate');
-            }
-            if (!button) return;
+            const button = this.document?.querySelector(selector);
+            if (!button) return this.clear();
+            if (this.notice?.run !== run) this.showRetry(run);
             this.retries++;
             this.expected = run.key;
-            this.notify(`检测到空回或异常回复，自动重试 ${this.retries}/${this.maxRetries}`);
             button.click();
-            if (this.expected !== null) {
-                this.timer = this.w.setTimeout(() => {
-                    this.expected = null;
-                    this.retries = 0;
-                    this.timer = null;
-                }, RETRY_TIMEOUT);
-            }
+            if (this.expected !== null) this.timer = this.w.setTimeout(() => this.clear(), RETRY_TIMEOUT);
         }, RETRY_DELAY);
     }
 
@@ -133,8 +126,42 @@ export class EmptyReplyRetry {
         return this.tails.some(tail => text.endsWith(tail));
     }
 
+    clearNotice() {
+        const notice = this.notice;
+        this.notice = null;
+        if (!notice?.button) return;
+        notice.button.removeEventListener('click', notice.pause);
+        this.toastr?.clear?.(notice.toast, { force: true });
+    }
+
+    showRetry(run) {
+        this.clearNotice();
+        const toast = this.notify(`检测到空回或异常回复，自动重试 ${this.retries + 1}/${this.maxRetries}`);
+        const notice = this.notice = { run, toast };
+        const title = toast?.[0]?.querySelector?.('.toast-title');
+        if (!title) return;
+        const button = notice.button = this.document.createElement('button');
+        button.type = 'button';
+        button.className = 'cla-retry-pause';
+        button.textContent = '暂停';
+        button.title = '暂停本轮自动重试，保留正在生成的回复';
+        notice.pause = event => {
+            event.stopPropagation();
+            if (this.notice !== notice || !this.started || this.key(this.context()) !== run.key) return;
+            // A native click may have been dispatched before GENERATION_STARTED.
+            // Keep its existing timeout so the late start cannot restart the chain.
+            if (this.expected != null) {
+                this.paused = true;
+                this.clearNotice();
+            } else this.clear();
+            this.notify('本轮自动重试已暂停，下次手动生成时恢复。');
+        };
+        button.addEventListener('click', notice.pause);
+        title.prepend(button);
+    }
+
     notify(message, level = 'info') {
-        this.toastr?.[level]?.(message, 'CloudMoon · 空回自动 Roll');
+        return this.toastr?.[level]?.(message, 'CloudMoon · 空回自动 Roll');
     }
 
     stop() {

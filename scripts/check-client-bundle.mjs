@@ -591,6 +591,43 @@ try {
         await page.locator('.cla-empty-retry-popup [data-cla-setting="retryTail"]').evaluate(input=>input.dispatchEvent(new Event('change',{bubbles:true})));
         await page.waitForFunction(async()=>{const {extension_settings}=await import('/scripts/extensions.js');return extension_settings.cloud_lounge_accelerator.emptyReplyRetryCount===25&&extension_settings.cloud_lounge_accelerator.retryTail==='[截断]'});
         await page.evaluate(()=>document.querySelector('.cla-empty-retry-popup').closeFixture());
+        await page.evaluate(() => {
+            const container = document.createElement('div');
+            container.id = 'toast-container';
+            container.style.cssText = 'position:fixed;top:20px;left:10px;width:280px;z-index:999999;background:teal;color:white';
+            document.body.append(container);
+            window.toastr = {
+                info(text, title) {
+                    const node = document.createElement('div');
+                    node.innerHTML = '<div class="toast-title"></div>';
+                    node.firstChild.textContent = title;
+                    node.append(text);
+                    container.append(node);
+                    return [node];
+                },
+                clear(toast) { toast[0].remove(); },
+            };
+        });
+        const retryToggle = mini.locator('[data-cla-setting="emptyReplyRetry"]');
+        await retryToggle.check();
+        await page.waitForFunction(() => !document.querySelector('[data-cla-setting="emptyReplyRetry"]').disabled);
+        await page.evaluate(async () => {
+            const native = await import('/script.js');
+            native.chat.push({ is_user: true, mes: 'test' });
+            await native.eventSource.emit('start', 'normal', {}, false);
+            await native.eventSource.emit('end');
+        });
+        const pause = page.getByRole('button', { name: '暂停', exact: true });
+        if (options.hasTouch) await pause.tap();
+        else await pause.click();
+        assert.match(await page.locator('#toast-container').textContent(), /本轮自动重试已暂停/);
+        assert.equal(await retryToggle.isChecked(), true);
+        await retryToggle.uncheck();
+        await page.evaluate(async () => {
+            (await import('/script.js')).chat.pop();
+            document.querySelector('#toast-container').remove();
+            delete window.toastr;
+        });
         await page.screenshot({ path: join(tmpdir(), 'cla-mini-features-' + (options.isMobile ? 'touch' : 'desktop') + '.png') });
         await mini.locator('summary').filter({ has: page.getByText('条目转移', { exact: true }) }).click();
         await mini.locator('[data-cla-setting="transferWandShortcut"]').check();
