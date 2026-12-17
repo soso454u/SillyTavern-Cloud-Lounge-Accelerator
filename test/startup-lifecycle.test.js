@@ -58,6 +58,7 @@ async function fixture(t, previous, { optionalChatApi = true } = {}) {
             import {MiniFeatures} from '${new URL('../modules/mini-features.js', import.meta.url).href}';
             export function createDeferredRuntime() {
                 const modules={
+                    chatGuard:{start(){state.guardStarts=(state.guardStarts||0)+1;},stop(){return state.flush;}},
                     regexUiAdapter:{async start(){},stop(){},configure(){}},
                     presetEntryActions:{async start(){},stop(){}},presetTokenPreview:{async start(){},stop(){}},
                     chatHistoryBatch:{async start(){state.batchStarts++;await state.batchGate;},stop(){state.batchStops++;}},
@@ -290,4 +291,22 @@ test('disable during automatic connection imports prevents cache and panel reviv
     plugin.onActivate();events.emit('ready');await tick();
     assert.equal(state.autoStarts,1);await plugin.onDisable();release();await tick();
     assert.ok(state.autoStops>=1);assert.equal(state.cacheStarts,0);assert.equal(state.panels,0);
+});
+
+test('disable awaits ChatGuard persistence before reactivation and duplicate cleanup shares the flush', async t => {
+    const { plugin, state, events } = await fixture(t, { ...oldSettings, chatGuard: true });
+    plugin.onActivate(); events.emit('ready'); await tick();
+    let release, done = false;
+    state.flush = new Promise(resolve => { release = resolve; });
+    const first = plugin.onDisable().then(() => { done = true; });
+    const second = plugin.onDelete();
+    const next = plugin.onActivate();
+    await tick();
+    assert.equal(done, false);
+    assert.equal(state.panels, 0);
+    assert.equal(state.guardStarts, 1);
+    release();
+    await Promise.all([first, second, next]); await tick();
+    assert.equal(state.guardStarts, 2);
+    assert.equal(state.panels, 1);
 });

@@ -21,6 +21,8 @@ const PANEL_RETRY_LIMIT = 24;
 let settings = null;
 let legacyTruncation = null;
 let activated = false;
+let stopping = null;
+let activation = 0;
 let appReady = false;
 let settingsLoaded = false;
 let settingsSavePending = false;
@@ -87,8 +89,9 @@ function createRuntime() {
 }
 
 async function loadDeferredRuntime(current) {
+    const generation = current.generation;
     current.deferredPromise ??= import('./modules/deferred-runtime.js').then(module => {
-        if (!activated || current !== runtime) return;
+        if (!activated || current !== runtime || current.generation !== generation) { current.deferredPromise = null; return; }
         Object.assign(current, module.createDeferredRuntime({
             chat, chatOptimizer: current.chatOptimizer, eventSource, eventTypes: event_types, getCurrentChatId,
             getRequestHeaders, isGenerating, scheduler: current.scheduler,
@@ -106,6 +109,7 @@ async function loadDeferredRuntime(current) {
         throw error;
     });
     await current.deferredPromise;
+    if (activated && current === runtime && generation === current.generation && !current.deferredPromise) await loadDeferredRuntime(current);
 }
 
 function getRuntime() {
@@ -155,14 +159,14 @@ async function startEnabledModules({ skipCache = false, forceCache = false } = {
         await afterFrame(() => loadDeferredRuntime(current));
         if (!isCurrent()) return;
         await afterFrame(() => {
-            if (settings.chatOptimization) current.chatOptimizer.startCodeObservation();
-            if (settings.interactionOptimization) return current.interactionOptimizer.start();
+            if (settings.chatOptimization) void optional('code', () => current.chatOptimizer.startCodeObservation());
+            if (settings.interactionOptimization) return optional('interaction', () => current.interactionOptimizer.start());
         });
         if (!isCurrent()) return;
         await afterFrame(() => {
             if (!settings.chatOptimization) return;
-            current.streamingRender.start();
-            return current.regexRefresh.start();
+            void optional('streaming', () => current.streamingRender.start());
+            return optional('regex', () => current.regexRefresh.start());
         });
         if (!isCurrent()) return;
         await current.miniFeatures.apply(settings, { scheduleStart: afterFrame });
@@ -180,6 +184,11 @@ async function startEnabledModules({ skipCache = false, forceCache = false } = {
     }
 }
 
+async function optional(key, run) {
+    try { await run(); }
+    catch (error) { if (error?.name !== 'AbortError') console.warn(LOG_PREFIX, key, error); }
+}
+
 function scheduleEnabledModules(options) {
     void startEnabledModules(options).catch(error => {
         if (error?.name !== 'AbortError') console.debug(LOG_PREFIX, '后台优化启动失败', error);
@@ -192,20 +201,20 @@ async function stopOptimizationModules({ stopCache = false } = {}) {
     runtime.chatStart = null;
     runtime.readyStart = null;
     runtime.cacheRefresh = null;
-    runtime.scheduler.cancelAll('优化模块正在重启');
-    runtime.miniFeatures?.stop();
-    runtime.startupOptimizer.stop();
-    runtime.regexRefresh?.stop();
-    runtime.streamingRender?.stop();
-    runtime.performanceDiagnostics?.stop();
-    await runtime.chatOptimizer.stop();
-    runtime.interactionOptimizer?.stop();
-    if (stopCache) await runtime.cacheController?.stop({ clear: true });
+    const current = runtime;
+    const keys = ['miniFeatures', 'startupOptimizer', 'regexRefresh', 'streamingRender',
+        'performanceDiagnostics', 'chatOptimizer', 'interactionOptimizer'];
+    if (stopCache) keys.push('cacheController');
+    await Promise.all([
+        optional('scheduler', () => current.scheduler.cancelAll('优化模块正在重启')),
+        ...keys.map(key => optional(key, () => key === 'cacheController'
+            ? current[key]?.stop({ clear: true }) : current[key]?.stop())),
+    ]);
 }
 
 async function restartModules({ stopOnly = false, skipCache = false } = {}) {
     await stopOptimizationModules({ stopCache: false });
-    if (!stopOnly) await startEnabledModules({ skipCache });
+    if (!stopOnly && activated) await startEnabledModules({ skipCache });
 }
 
 async function changePageAcceleration(enabled, current) {
@@ -220,16 +229,18 @@ async function changePageAcceleration(enabled, current) {
 }
 
 async function changeChatOptimization(enabled, current) {
+    const token = current.chatChange = {};
     if (!enabled) {
         current.regexRefresh.stop();
         current.streamingRender.stop();
         await current.chatOptimizer.stop();
-        if (!settings.pageAcceleration) current.startupOptimizer.stop();
+        if (current === runtime && token === current.chatChange && !settings.pageAcceleration) current.startupOptimizer.stop();
         return;
     }
     const chatStart = current.chatOptimizer.start({ legacyTruncation, chatPageSize: settings.chatPageSize });
     current.startupOptimizer.start({ startupFeatures: settings.pageAcceleration, observeStartup: !appReady });
     await chatStart;
+    if (!activated || current !== runtime || token !== current.chatChange) return;
     legacyTruncation = null;
     if (!appReady) return;
     current.chatOptimizer.startCodeObservation();
@@ -255,10 +266,14 @@ const settingHandlers = Object.freeze({
 });
 
 async function changeSetting(key, value) {
+    if (!activated) return;
+    const current = runtime;
     const handler = settingHandlers[key];
     settings[key] = value;
-    if (handler) await handler(value, getRuntime());
-    if (appReady && (!handler || key === 'chatOptimization')) await getRuntime().miniFeatures?.apply(settings);
+    if (handler) await handler(value, current);
+    if (!activated || current !== runtime || settings[key] !== value) return;
+    if (appReady && (!handler || key === 'chatOptimization')) await current.miniFeatures?.apply(settings);
+    if (!activated || current !== runtime) return;
     persistSettings();
     await panel?.refresh();
 }
@@ -325,7 +340,10 @@ eventSource.once(event_types.APP_READY, () => {
     if (activated) scheduleEnabledModules();
 });
 
-export function onActivate() {
+export async function onActivate() {
+    const token = ++activation;
+    if (stopping) await stopping;
+    if (token !== activation || activated) return;
     activated = true;
     loadSettings();
     const current = getRuntime();
@@ -345,17 +363,22 @@ export function onUpdate() {
     }
 }
 
-async function cleanup() {
+function cleanup() {
+    activation++;
+    if (stopping) return stopping;
     activated = false;
     settingsSavePending = false;
     if (panelTimer !== null) clearTimeout(panelTimer);
     panelTimer = null;
     panelRetries = 0;
-    panel?.remove();
+    const oldPanel = panel;
     panel = null;
-    await stopOptimizationModules({ stopCache: true });
-    runtime?.scheduler.destroy();
-    runtime = null;
+    stopping = Promise.all([
+        optional('panel', () => oldPanel?.remove()),
+        stopOptimizationModules({ stopCache: true }),
+    ]).then(() => optional('scheduler', () => runtime?.scheduler.destroy()))
+        .finally(() => { runtime = null; stopping = null; });
+    return stopping;
 }
 
 export async function onDisable() {

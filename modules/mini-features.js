@@ -1,9 +1,18 @@
+const CONFIG_KEYS = {
+    generationSound: ['generationSound', 'generationNotification', 'generationSoundPreset', 'generationSoundVolume'],
+    emptyReplyRetry: ['emptyReplyRetry', 'emptyReplyRetryCount', 'retryMin', 'retryTail'],
+    transferTools: ['transferWandShortcut'],
+    regexUiAdapter: ['regexCollections'],
+};
+
 // Convenience tools have independent preferences and do not inherit the three
 // performance switches. Serialize startup; disabling invalidates late imports.
 export class MiniFeatures {
-    constructor({ factories, regions = null }) {
+    constructor({ factories, regions = null, onError = (key, error) => console.warn('[CloudMoon]', key, error) }) {
+        this.onError = onError;
+        this.pendingStops = new Map();
         Object.assign(this, { factories, regions }); this.modules = {}; this.active = new Set(); this.configured = {}; this.queue = Promise.resolve(); this.generation = 0;
-        if (regions) regions.onChange = () => { void this.apply(this.desired, this.startOptions).catch(error => {
+        if (regions) regions.onChange = () => { if (!this.stopped && this.desired) void this.apply(this.desired, this.startOptions).catch(error => {
             if (error?.name !== 'AbortError') console.debug('[CloudMoon · 云月 · 加速] 按需功能启动失败', error);
         }); };
     }
@@ -26,37 +35,41 @@ export class MiniFeatures {
             for (const [key, create] of Object.entries(this.factories)) {
                 if (!current()) return;
                 if (!enabled(key)) continue;
-                const dependencies = key === 'generationSound'
-                    ? ['generationSound', 'generationNotification', 'generationSoundPreset', 'generationSoundVolume']
-                    : key === 'emptyReplyRetry' ? ['emptyReplyRetry', 'emptyReplyRetryCount', 'retryMin', 'retryTail']
-                        : key === 'transferTools' ? ['transferWandShortcut']
-                        : key === 'regexUiAdapter' ? ['regexCollections'] : [key];
+                const dependencies = CONFIG_KEYS[key] ?? [key];
                 const configured = this.configured[key];
-                const needsConfigure = !configured || dependencies.some(name => configured[name] !== desired[name]);
-                if (this.active.has(key) && !needsConfigure) continue;
-                await scheduleStart(async () => {
+                const changed = !configured || dependencies.some(name => configured[name] !== desired[name]);
+                if (this.active.has(key) && !changed) continue;
+                try {
+                    if (this.pendingStops.has(key)) await this.pendingStops.get(key);
                     if (!current()) return;
-                    // A dynamic import cannot be unloaded, but an obsolete
-                    // factory must never install/start an instance after stop.
-                    let module = this.modules[key];
-                    if (!module) {
-                        module = await create();
-                        if (!current() || !enabled(key)) { module.stop(); return; }
-                        this.modules[key] = module;
-                    }
-                    if (needsConfigure) { module.configure?.(desired); this.configured[key] = Object.fromEntries(dependencies.map(name => [name, desired[name]])); }
-                    if (!this.active.has(key)) {
-                        this.active.add(key);
-                        try {
-                            const started = await module.start();
-                            if (started === false) this.stopModule(key);
+                    await scheduleStart(async () => {
+                        if (!current()) return;
+                        let module = this.modules[key];
+                        if (!module) {
+                            module = await create();
+                            if (!current() || !enabled(key)) { await module.stop(); return; }
+                            this.modules[key] = module;
                         }
-                        catch (error) { this.stopModule(key); throw error; }
-                    }
-                    if (!current() && (this.stopped || !this.isEnabled(key, this.desired))) this.stopModule(key);
-                });
+                        // Register before configure/start so partial installation is reversible.
+                        const starting = !this.active.has(key);
+                        this.active.add(key);
+                        if (changed) {
+                            const result = module.configure?.(desired);
+                            if (result?.then) await result;
+                            if (!current()) {
+                                if (starting) this.stopModule(key);
+                                return;
+                            }
+                            this.configured[key] = Object.fromEntries(dependencies.map(name => [name, desired[name]]));
+                        }
+                        if (starting && await module.start() === false) this.stopModule(key);
+                    });
+                } catch (error) {
+                    this.stopModule(key);
+                    if (error?.name !== 'AbortError') this.onError(key, error);
+                }
             }
-
+            await Promise.all(this.pendingStops.values());
         };
         this.queue = this.queue.then(run, run);
         return this.queue;
@@ -71,14 +84,29 @@ export class MiniFeatures {
     }
     stopModule(key) {
         if (!this.active.delete(key)) return;
-        this.modules[key]?.stop();
         delete this.configured[key];
+        this.trackStop(key, this.modules[key]);
+    }
+    trackStop(key, module) {
+        try {
+            const result = module.stop();
+            if (!result?.then) return;
+            const pending = Promise.resolve(result)
+                .catch(error => this.onError(key, error))
+                .finally(() => this.pendingStops.delete(key));
+            this.pendingStops.set(key, pending);
+        } catch (error) { this.onError(key, error); }
     }
     stop() {
-        this.stopped = true; this.generation++;
-        this.regions?.stop();
-        for (const key of Object.keys(this.factories).reverse()) this.stopModule(key);
-        this.configured = {}; this.desired = null; this.startOptions = null;
+        if (!this.stopped) {
+            this.stopped = true;
+            this.generation++;
+            if (this.regions) this.trackStop('regions', this.regions);
+            for (const key of Object.keys(this.factories).reverse()) this.stopModule(key);
+            this.configured = {}; this.desired = null; this.startOptions = null;
+        }
+        // Wait for real writes, never for an unresolved import or a cancelled start.
+        return Promise.all(this.pendingStops.values());
     }
 
     getLifecycleDiagnostics() {

@@ -161,3 +161,33 @@ test('regex adapter is constructed only when the native region opens and either 
     assert.equal(f.regexUiAdapter.started, true);
     assert.equal(f.regexUiAdapter.collections, false);
 });
+
+test('failure containment covers factories, partial starts and sync/async cleanup', async () => {
+    const events = [];
+    const features = new MiniFeatures({ onError: key => events.push(key), factories: {
+        broken() { throw new Error('import'); },
+        partial: () => ({ start() { throw new Error('start'); }, stop() { events.push('unwind'); } }),
+        live: () => ({ start() { events.push('started'); }, stop() { events.push('stopped'); } }),
+        asyncError: () => ({ start() {}, async stop() { throw new Error('flush'); } }),
+        syncError: () => ({ start() {}, stop() { throw new Error('cleanup'); } }),
+    } });
+    await features.apply({});
+    await features.stop();
+    assert.deepEqual(events, ['broken', 'unwind', 'partial', 'started', 'syncError', 'stopped', 'asyncError']);
+    assert.equal(features.active.size, 0);
+});
+
+test('quick off/on waits for pending snapshot before restarting', async () => {
+    let release, starts = 0;
+    const gate = new Promise(resolve => { release = resolve; });
+    const f = new MiniFeatures({ factories: { chatGuard: () => ({ start() { starts++; }, stop: () => gate }) } });
+    await f.apply({ chatGuard: true });
+    const off = f.apply({ chatGuard: false });
+    const on = f.apply({ chatGuard: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(starts, 1);
+    release();
+    await Promise.all([off, on]);
+    assert.equal(starts, 2);
+    await f.stop();
+});
