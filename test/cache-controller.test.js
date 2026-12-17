@@ -282,3 +282,45 @@ test('warmup sends only unique allowlisted static URLs, even after hundreds of p
     assert.ok(!urls.includes('https://example.test/scripts/extensions/regex/editor.html'));
     assert.ok(!urls.some(url => /thumbnail|\/api\/|\/characters\/|third-party|user\.css|other\.test/.test(url)));
 });
+
+test('rapid cache off/on cannot register before previous cleanup finishes', async () => {
+    const c = new CacheController({ detectIOSStandalone: () => false });
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const calls = [];
+    c.findRegistration = async () => ({ async unregister() { await gate; calls.push('retired'); } });
+    c.isOurs = () => true;
+    c.probe = async () => ({ ok: true });
+    c.probeNativeHttpCache = async () => false;
+    c.register = async () => { calls.push('registered'); return {}; };
+    c.message = async () => ({});
+    const stopping = c.stop({ clear: false });
+    const restarting = c.startAfterLogin({ warmup: false });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, []);
+    release();
+    await Promise.all([stopping, restarting]);
+    assert.deepEqual(calls, ['retired', 'registered']);
+});
+
+test('disable during repair prevents worker revival', async () => {
+    const c = new CacheController();
+    c.findRegistration = async () => null;
+    c.clearOwnCaches = async () => {};
+    c.startAfterLogin = () => assert.fail('disabled');
+    const repair = assert.rejects(c.repair(), { name: 'AbortError' });
+    await c.stop();
+    await repair;
+});
+
+test('repair resumes independent features once after cache failure, unless revoked', async () => {
+    const { repairAccelerator } = await import('../modules/repair.js');
+    let current = true, resumes = 0, attempts = 0;
+    const controller = { stop() {}, resume() { resumes++; }, isCurrent: () => current,
+        cacheController: { repair() { attempts++; throw new Error('worker unavailable'); } } };
+    await assert.rejects(repairAccelerator(controller), /worker unavailable/);
+    current = false;
+    await repairAccelerator(controller);
+    assert.equal(attempts, 1);
+    assert.equal(resumes, 1);
+});

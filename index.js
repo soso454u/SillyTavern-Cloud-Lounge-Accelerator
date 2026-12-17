@@ -212,9 +212,15 @@ async function stopOptimizationModules({ stopCache = false } = {}) {
     ]);
 }
 
-async function restartModules({ stopOnly = false, skipCache = false } = {}) {
-    await stopOptimizationModules({ stopCache: false });
-    if (!stopOnly && activated) await startEnabledModules({ skipCache });
+function restartModules() {
+    const current = runtime;
+    const ticket = current.generation + 1;
+    return current.repairAccelerator({
+        cacheController: settings.pageAcceleration ? current.cacheController : null,
+        stop: () => stopOptimizationModules(),
+        resume: () => startEnabledModules({ skipCache: true }),
+        isCurrent: () => activated && current === runtime && current.generation === ticket,
+    });
 }
 
 async function changePageAcceleration(enabled, current) {
@@ -287,16 +293,14 @@ async function changePerformanceSetting(key, enabled) {
 
 function mountPanel() {
     if (!settings) loadSettings();
-    const { SettingsPanel, repairAccelerator } = getRuntime();
+    const { SettingsPanel } = getRuntime();
     if (!SettingsPanel || !activated) return false;
     panel ??= new SettingsPanel({
         settings,
         onSettingChange: changeSetting,
         onPerformanceChange: changePerformanceSetting,
         onRerender: () => getRuntime().regexRefresh.reapply({ automatic: false }),
-        onRepair: () => settings.pageAcceleration
-            ? repairAccelerator({ cacheController: getRuntime().cacheController, restartModules })
-            : restartModules().then(() => ({ warmed: 0 })),
+        onRepair: restartModules,
         onCopyDiagnostics: () => getRuntime().copyDiagnostics(settings),
         performanceDiagnostics: getRuntime().performanceDiagnostics,
         resourceOptions: {

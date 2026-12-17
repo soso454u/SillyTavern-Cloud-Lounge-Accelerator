@@ -206,8 +206,22 @@ export class CacheController {
             : CLIENT_VERSION;
     }
 
+    // Browser worker mutations are not abortable. Serialize only registration
+    // and retirement so a stale cleanup cannot unregister a newer worker.
+    changeWorker(operation) {
+        const pending = this.workerChange
+            ? this.workerChange.then(operation, operation)
+            : Promise.resolve().then(operation);
+        this.workerChange = pending;
+        return pending.finally(() => {
+            if (this.workerChange === pending) this.workerChange = null;
+        });
+    }
+
     async startAfterLogin({ force = false, warmup = true } = {}) {
         const generation = ++this.generation;
+        if (this.workerChange) await this.workerChange;
+        if (generation !== this.generation) return null;
         const health = await this.probe({ force });
         if (generation !== this.generation) return null;
         if (!health) {
@@ -215,13 +229,13 @@ export class CacheController {
             return null;
         }
         if (this.state === 'version-mismatch') {
-            await this.retireIncompatibleWorker();
+            await this.changeWorker(() => generation === this.generation && this.retireIncompatibleWorker());
             if (generation !== this.generation) return null;
             this.onStatus?.('cache', '已停用（服务端需更新）');
             return null;
         }
         if (this.detectIOSStandalone() && this.health?.basicAuthMode === true) {
-            await this.retireIncompatibleWorker();
+            await this.changeWorker(() => generation === this.generation && this.retireIncompatibleWorker());
             if (generation !== this.generation) return null;
             this.state = 'ios-basic-auth';
             this.onStatus?.('cache', '已停用（iOS 主屏幕 + Basic Auth）');
@@ -230,17 +244,14 @@ export class CacheController {
         const nativeCache = await this.probeNativeHttpCache();
         if (generation !== this.generation) return null;
         if (nativeCache) {
-            await this.retireIncompatibleWorker();
+            await this.changeWorker(() => generation === this.generation && this.retireIncompatibleWorker());
             if (generation !== this.generation) return null;
             this.state = 'native-http-cache';
             this.onStatus?.('cache', '原生缓存');
             return null;
         }
-        const registration = await this.register();
-        if (generation !== this.generation) {
-            if (registration && this.isOurs(registration)) await registration.unregister();
-            return null;
-        }
+        const registration = await this.changeWorker(() => generation === this.generation ? this.register() : null);
+        if (generation !== this.generation) return null;
         const signature = this.readVersionSignature();
         try {
             await this.message('VERSION_SIGNATURE', { signature });
@@ -306,15 +317,20 @@ export class CacheController {
         this.generation += 1;
         this.cancelWarmup();
         for (const cancel of this.pendingMessages) cancel();
-        const registration = await this.findRegistration({ refresh: true });
-        if (registration && this.isOurs(registration)) await registration.unregister();
-        this.registration = undefined;
-        if (clear) await this.clearOwnCaches();
+        return this.changeWorker(async () => {
+            const registration = await this.findRegistration({ refresh: true });
+            if (registration && this.isOurs(registration)) await registration.unregister();
+            this.registration = undefined;
+            if (clear) await this.clearOwnCaches();
+        });
     }
 
     async repair() {
         this.cancelWarmup();
-        await this.stop({ clear: true });
+        const stopping = this.stop({ clear: true });
+        const ticket = this.generation;
+        await stopping;
+        if (ticket !== this.generation) throw new DOMException('修复已取消', 'AbortError');
         localStorage.removeItem(WARM_KEY);
         const registration = await this.startAfterLogin({ force: true, warmup: false });
         if (!registration) return { warmed: 0, skipped: true, state: this.state };
