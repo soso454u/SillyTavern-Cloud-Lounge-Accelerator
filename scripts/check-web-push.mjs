@@ -74,7 +74,7 @@ try {
     let payload;
     await initializeKeys(root);
     await startPush({ post: (path, handler) => routes.set(path, handler) }, {
-        bridge, root, subject: 'mailto:test@example.org',
+        bridge, root,
         transport: { ...webPush, async sendNotification(sub, data, options) {
             webPush.generateRequestDetails(sub, data, options);
             payload = data;

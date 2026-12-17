@@ -74,13 +74,13 @@ cd ~/SillyTavern
 
 #### 可选 · 连同后台推送一起安装
 
-适用于已开通酒馆账户的 SillyTavern 1.19.1（`82b64a45c`）。在酒馆根目录执行，把 `admin@example.org` 换成管理员联系邮箱或 HTTPS 联系地址。脚本会安装推送依赖，生成或复用密钥，备份并修改匹配的原生生成路由。普通安装不执行这些步骤。
+适用于已开通酒馆账户的 SillyTavern 1.19.1（`82b64a45c`）。在酒馆根目录执行以下命令即可。脚本会安装推送依赖，生成或复用密钥，备份并修改匹配的原生生成路由。普通安装不执行这些步骤。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.sh | bash -s -- --web-push admin@example.org
+curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.sh | bash -s -- --web-push
 ```
 
-Windows 在上面的 PowerShell 安装命令末尾加 `-WebPush 'admin@example.org'`。重启酒馆后从 HTTPS 页面登录，在「小功能 → 生成完成系统通知」打开开关，点击「启用本机后台推送」。[查看适用条件和一键回退](docs/web-push.md)。
+Windows 在上面的 PowerShell 安装命令末尾加 `-WebPush`。重启酒馆后从 HTTPS 页面登录，在「小功能 → 生成完成系统通知」打开开关，点击「启用本机后台推送」。[查看适用条件和一键回退](docs/web-push.md)。
 
 #### 安装后确认
 
