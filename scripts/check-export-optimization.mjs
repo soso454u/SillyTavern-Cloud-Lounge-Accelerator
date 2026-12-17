@@ -139,8 +139,8 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const metrics = [];
 try {
     for (const [engineName, engine, launchOptions] of [
-        ['Chromium', chromium, { executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }],
-        ['WebKit', webkit, {}],
+        ['Chromium', chromium, { executablePath: process.env.CLA_BROWSER_EXECUTABLE ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }],
+        ['WebKit', webkit, { executablePath: process.env.CLA_WEBKIT_EXECUTABLE }],
     ]) {
         let browser;
         try { browser = await engine.launch({ headless: true, ...launchOptions }); }

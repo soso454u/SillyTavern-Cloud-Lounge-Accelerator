@@ -72,8 +72,8 @@ const server = createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 try {
     for (const [name, engine, options, cases] of [
-        ['Chromium', chromium, { executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }, [[1100,16],[390,16],[260,28]]],
-        ['WebKit', webkit, {}, [[390,16]]],
+        ['Chromium', chromium, { executablePath: process.env.CLA_BROWSER_EXECUTABLE ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }, [[1100,16],[390,16],[260,28]]],
+        ['WebKit', webkit, { executablePath: process.env.CLA_WEBKIT_EXECUTABLE }, [[390,16]]],
     ]) {
         const browser = await engine.launch({headless:true,...options});
         try {

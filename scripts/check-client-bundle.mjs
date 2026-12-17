@@ -65,7 +65,27 @@ assets.set('/scripts/extensions.js', `export const extension_settings = {cloud_l
 assets.set('/scripts/power-user.js', 'export const power_user = {chat_truncation:100,streaming_fps:30,stream_fade_in:true};');
 assets.set('/lib.js', 'export const hljs = {highlightElement() {}, highlightBlock() {}, highlightAll() {}};');
 assets.set('/scripts/openai.js', 'export const promptManager = null;');
-assets.set('/scripts/popup.js', `export const POPUP_TYPE={TEXT:'text'};export class Popup{constructor(body){this.body=body;this.dlg=document.createElement('div');this.dlg.append(body)}show(){document.body.append(this.dlg);return Promise.resolve(0)}}Popup.util={popups:[]};Popup.show={confirm:async()=>true};`);
+// Native Popup.show stays pending until completion, including when the plugin closes it.
+assets.set('/scripts/popup.js', `
+    export const POPUP_TYPE={TEXT:'text'};
+    export class Popup {
+        constructor(body) {
+            this.dlg=document.createElement('div');
+            this.dlg.append(body);
+            this.dlg.closeFixture=()=>this.complete(0);
+        }
+        show() {
+            document.body.append(this.dlg);
+            return new Promise(resolve=>this.resolve=resolve);
+        }
+        complete(result) {
+            this.dlg.remove();
+            this.resolve(result);
+        }
+    }
+    Popup.util={popups:[]};
+    Popup.show={confirm:async()=>true};
+`);
 assets.set('/scripts/user.js', 'export const getCurrentUserHandle=()=>"fixture-user";');
 assets.set('/scripts/secrets.js', 'export const SECRET_KEYS={CUSTOM:"api_key_custom"}; export const resolveSecretKey=()=>"api_key_custom";export const secret_state={}; export async function deleteSecret() {}');
 assets.set('/scripts/tokenizers.js','export const countTokensOpenAIAsync=async()=>0;export const getTokenizerModel=()=>"fixture";');
@@ -411,8 +431,10 @@ try {
         assert.equal(idleScroll.generating,false,'exercise ordinary scrolling without a generation');
         assert.equal(idleScroll.during,'blur(8px)');
         assert.equal(idleScroll.after,'blur(8px)');
-        assert.equal(idleScroll.height,idleScroll.duringHeight);
-        assert.equal(idleScroll.height,idleScroll.afterHeight);
+        // WebKit can round a 3000px DOMRect to 2999.999755859375 after scrolling.
+        for (const height of [idleScroll.duringHeight, idleScroll.afterHeight]) {
+            assert.ok(Math.abs(idleScroll.height - height) < 0.001, `message height changed from ${idleScroll.height} to ${height}`);
+        }
         assert.equal(idleScroll.top,600,'scrolling preserves the reading position');
         assert.equal(idleScroll.text,'Existing unchanged message');
         const streaming = await page.evaluate(async () => {
@@ -568,7 +590,7 @@ try {
         await page.locator('.cla-empty-retry-popup [data-cla-setting="retryTail"]').fill('[截断]');
         await page.locator('.cla-empty-retry-popup [data-cla-setting="retryTail"]').evaluate(input=>input.dispatchEvent(new Event('change',{bubbles:true})));
         await page.waitForFunction(async()=>{const {extension_settings}=await import('/scripts/extensions.js');return extension_settings.cloud_lounge_accelerator.emptyReplyRetryCount===25&&extension_settings.cloud_lounge_accelerator.retryTail==='[截断]'});
-        await page.evaluate(()=>document.querySelector('.cla-empty-retry-popup')?.remove());
+        await page.evaluate(()=>document.querySelector('.cla-empty-retry-popup').closeFixture());
         await page.screenshot({ path: join(tmpdir(), 'cla-mini-features-' + (options.isMobile ? 'touch' : 'desktop') + '.png') });
         await mini.locator('summary').filter({ has: page.getByText('条目转移', { exact: true }) }).click();
         await mini.locator('[data-cla-setting="transferWandShortcut"]').check();
@@ -631,14 +653,14 @@ try {
         await page.waitForFunction(()=>document.querySelector('.cla-chat-guard-storage')?.textContent.includes('已确认保存'));
         await page.locator('.cla-chat-guard-record button').filter({hasText:'预览'}).first().click();
         await page.waitForFunction(()=>document.querySelector('.cla-chat-guard-preview')?.textContent.includes('raw reasoning'));
-        await page.evaluate(()=>document.querySelector('.cla-chat-guard-popup')?.remove());
+        await page.evaluate(()=>document.querySelector('.cla-chat-guard-popup').closeFixture());
         await mini.locator('[data-cla-setting="chatGuard"]').uncheck();
         await mini.locator('[data-cla-setting="chatGuard"]').check();
         await page.waitForTimeout(500);
         await mini.locator('[data-cla-feature="chatGuard"] button').click();
         await page.locator('.cla-chat-guard-popup .cla-chat-guard-record').first().waitFor();
-        await page.evaluate(()=>document.querySelector('.cla-chat-guard-popup')?.remove());
         await page.evaluate(() => accelerator.onDisable());
+        assert.equal(await page.locator('.cla-chat-guard-popup').count(), 0, 'disable closes the active recovery popup');
         assert.equal(await page.locator('[data-cla-avatar-hints]').count(), 0);
         assert.equal(await page.locator('#user_avatar_block img').getAttribute('loading'), 'eager');
         assert.equal(await page.locator('#user_avatar_block img').getAttribute('decoding'), 'sync');
