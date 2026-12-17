@@ -177,6 +177,15 @@ export class ChatOptimizer {
         return document.hidden || this.scrollActivity?.active || this.highlightPointerId !== null || this.hasActiveChatSelection();
     }
 
+    flushHighlights(deadline) {
+        for (const [element, force] of this.deferredHighlights) {
+            if (performance.now() >= deadline) return false;
+            this.deferredHighlights.delete(element);
+            if (this.chatElement?.contains(element)) this.queueHighlight(element, force);
+        }
+        return true;
+    }
+
     queueCodeScan(scanAll = false) {
         if (this.codeObservationStarted) this.scanner.schedule(this, scanAll);
     }

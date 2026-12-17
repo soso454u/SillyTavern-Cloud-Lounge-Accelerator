@@ -27,11 +27,7 @@ export class ChatCodeScanner {
         const job = this.job = new AbortController();
         void chat.scheduler.schedule(deadline => {
             if (chat.generationCode?.paused || chat.isGenerating?.() || chat.highlightBlocked()) return;
-            for (const [element, force] of chat.deferredHighlights) {
-                if (performance.now() >= deadline) return;
-                chat.deferredHighlights.delete(element);
-                if (chat.chatElement?.contains(element)) chat.queueHighlight(element, force);
-            }
+            if (!chat.flushHighlights(deadline)) return;
             this.scan(chat.chatElement, deadline, node => chat.deferHighlight(node));
         }, { priority: 3, signal: job.signal }).catch(error => {
             if (error?.name !== 'AbortError') console.debug('[CloudMoon]', '代码块扫描失败', error);

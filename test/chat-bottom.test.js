@@ -268,3 +268,18 @@ test('independent follow positions only when native autoscroll is off and yields
     optimizer.position.captureHistoryAnchor();
     assert.equal(optimizer.position.historyAnchor, null);
 });
+
+test('same-length switch before CHAT_CHANGED revokes all entry timers', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let id = 'a';
+    const optimizer = new ChatOptimizer({ chat: [{}], getCurrentChatId: () => id,
+        scrollToBottom: () => assert.fail('old timer moved a new chat') });
+    optimizer.chatElement = createChatElement(0);
+    optimizer.powerUser = { auto_scroll_chat_to_bottom: false };
+    optimizer.started = true;
+    optimizer.position.settleInitialBottom();
+    assert.ok(optimizer.position.bottomSettleTimers.size > 0);
+    id = 'b';
+    t.mock.timers.tick(80);
+    assert.equal(optimizer.position.bottomSettleTimers.size, 0);
+});

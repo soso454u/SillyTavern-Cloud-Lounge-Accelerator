@@ -19,10 +19,15 @@ test('late image and viewport changes coalesce, recheck ownership and stop after
     const powerUser = { auto_scroll_chat_to_bottom: false };
     const scrollActivity = { getFollow: () => true };
     const optimizer = { started: true, chatElement, chat: [{}], powerUser, scrollActivity, scrollToBottom() { writes++; } };
+    let id = 'a';
+    optimizer.getCurrentChatId = () => id;
     const stop = observeEntryLayout(chatElement, 0, optimizer);
     notify(); notify(); frame();
     assert.equal(queued, 1);
     assert.equal(writes, 1);
+    notify(); id = 'b'; frame();
+    assert.equal(writes, 1, 'same-length chat switched between callback and paint');
+    id = 'a';
     notify(); powerUser.auto_scroll_chat_to_bottom = true; frame();
     powerUser.auto_scroll_chat_to_bottom = false;
     notify(); scrollActivity.reader = true; frame();

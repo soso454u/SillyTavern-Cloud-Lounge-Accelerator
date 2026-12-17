@@ -1,5 +1,13 @@
 import { blocked, canFollow } from '../client-core.js';
 
+function schedule(timers, callback, delay) {
+    const timer = setTimeout(() => {
+        timers.delete(timer);
+        callback();
+    }, delay);
+    timers.add(timer);
+}
+
 function getRenderedChatTail(chatElement, expectedLastId) {
     if (!chatElement || !Number.isInteger(expectedLastId) || expectedLastId < 0) return null;
     let lastMessage = chatElement.lastElementChild;
@@ -76,18 +84,11 @@ export class ChatPositioning {
             this.historyAnchorFrame = null;
             this.restoreHistoryAnchor();
         });
-        const schedule = (callback, delay) => {
-            const timer = setTimeout(() => {
-                this.historyAnchorTimers.delete(timer);
-                callback();
-            }, delay);
-            this.historyAnchorTimers.add(timer);
-        };
         // SillyTavern starts its media watcher after debounce_timeout.short
         // (200ms), then accepts loads for another 1000ms. Keep the DOM message
         // anchor stable across that exact upstream window, then release it.
-        for (const delay of [80, 240, 600, 1100, 1280]) schedule(() => this.restoreHistoryAnchor(), delay);
-        schedule(() => this.cancelHistoryAnchor(), 1400);
+        for (const delay of [80, 240, 600, 1100, 1280]) schedule(this.historyAnchorTimers, () => this.restoreHistoryAnchor(), delay);
+        schedule(this.historyAnchorTimers, () => this.cancelHistoryAnchor(), 1400);
     }
 
     cancelHistoryAnchor() {
@@ -109,7 +110,8 @@ export class ChatPositioning {
     settleInitialBottom() {
         this.cancelInitialBottom();
         const chatElement = this.host.chatElement;
-        if (!chatElement || !this.host.started || this.host.getCurrentChatId?.() == null || !canFollow(this.host)) return;
+        const chatId = this.host.getCurrentChatId?.();
+        if (!chatElement || !this.host.started || chatId == null || !canFollow(this.host)) return;
 
         const expectedLastId = this.host.chat.length - 1;
         const cancelByUser = () => this.cancelInitialBottom();
@@ -123,17 +125,10 @@ export class ChatPositioning {
             cleanupLayout?.();
         };
 
-        const schedule = (callback, delay) => {
-            const timer = setTimeout(() => {
-                this.bottomSettleTimers.delete(timer);
-                callback();
-            }, delay);
-            this.bottomSettleTimers.add(timer);
-        };
         let swipeTail = null;
         const snapToBottom = () => {
             if (!active || !this.host.started || this.host.chatElement !== chatElement) return;
-            if (this.host.chat.length - 1 !== expectedLastId || !canFollow(this.host)) { this.cancelInitialBottom(); return; }
+            if (this.host.getCurrentChatId() !== chatId || this.host.chat.length - 1 !== expectedLastId || !canFollow(this.host)) { this.cancelInitialBottom(); return; }
             const tail = getRenderedChatTail(chatElement, expectedLastId);
             if (!tail) return;
             if (swipeTail !== tail) {
@@ -147,7 +142,7 @@ export class ChatPositioning {
             cleanupLayout ??= this.host.observeEntryLayout?.(chatElement, expectedLastId, this.host);
         };
 
-        for (const delay of [0, 80, 220, 500, 900]) schedule(snapToBottom, delay);
-        schedule(() => this.cancelInitialBottom(), this.host.observeEntryLayout ? 3000 : 1100);
+        for (const delay of [0, 80, 220, 500, 900]) schedule(this.bottomSettleTimers, snapToBottom, delay);
+        schedule(this.bottomSettleTimers, () => this.cancelInitialBottom(), this.host.observeEntryLayout ? 3000 : 1100);
     }
 }

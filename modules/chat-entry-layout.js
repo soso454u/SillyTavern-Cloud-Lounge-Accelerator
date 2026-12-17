@@ -5,6 +5,7 @@ import { canFollow } from '../client-core.js';
 export function observeEntryLayout(chatElement, expectedLastId, optimizer) {
     if (!canFollow(optimizer)
         || typeof globalThis.ResizeObserver !== 'function' || typeof globalThis.requestAnimationFrame !== 'function') return undefined;
+    const chatId = optimizer.getCurrentChatId?.();
     const tail = chatElement.querySelector?.(`.mes[mesid="${expectedLastId}"]`);
     if (!tail) return undefined;
     let frame = null;
@@ -14,7 +15,7 @@ export function observeEntryLayout(chatElement, expectedLastId, optimizer) {
         frame = requestAnimationFrame(() => {
             frame = null;
             if (!active || !optimizer.started || optimizer.chatElement !== chatElement
-                || !canFollow(optimizer)
+                || optimizer.getCurrentChatId?.() !== chatId || !canFollow(optimizer)
                 || optimizer.chat.length - 1 !== expectedLastId || !tail.isConnected || !chatElement.contains(tail)) return;
             if (chatElement.scrollHeight - chatElement.clientHeight - chatElement.scrollTop > 5) {
                 if (optimizer.scrollToBottom) optimizer.scrollToBottom({ waitForFrame: false });
