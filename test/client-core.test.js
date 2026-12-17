@@ -158,7 +158,7 @@ test('removes the public safe-mode navigation entry and global takeover wording'
 
 test('pauses chat scanning during generation and leaves native sortable ownership untouched', async () => {
     const [chatSource, generationSource, interactionSource, promptToggleSource, regexRefreshSource, regexUiSource, styles] = await Promise.all([
-        readFile(new URL('../modules/chat-optimizer.js', import.meta.url), 'utf8'),
+        Promise.all(['chat-optimizer', 'chat-positioning', 'chat-code-scanner'].map(name => readFile(new URL(`../modules/${name}.js`, import.meta.url), 'utf8'))).then(parts => parts.join('\n')),
         readFile(new URL('../modules/chat-generation-code.js', import.meta.url), 'utf8'),
         readFile(new URL('../modules/interaction-optimizer.js', import.meta.url), 'utf8'),
         readFile(new URL('../adapters/prompt-toggle.js', import.meta.url), 'utf8'),

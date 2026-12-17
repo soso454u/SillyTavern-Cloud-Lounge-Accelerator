@@ -35,8 +35,7 @@ export function createDeferredRuntime({
 }) {
     let miniFeatures, streamingRender;
     const interruptFollow = () => {
-        chatOptimizer?.cancelInitialBottom();
-        chatOptimizer?.cancelHistoryAnchor();
+        chatOptimizer?.position.cancel();
         streamingRender?.noteScrollInput();
     };
     const chatScrollActivity = new ChatScrollActivity({

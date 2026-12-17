@@ -60,7 +60,7 @@ test('settles a switched chat synchronously and stops on user input', () => {
         optimizer.chatElement = chatElement;
         optimizer.powerUser = { auto_scroll_chat_to_bottom: false };
         optimizer.scrollActivity = { getFollow: () => true };
-        optimizer.settleInitialBottom();
+        optimizer.position.settleInitialBottom();
 
         const firstTimer = [...timers].sort((left, right) => left[1].delay - right[1].delay)[0];
         timers.delete(firstTimer[0]);
@@ -85,8 +85,8 @@ test('native autoscroll owns positioning without duplicate CloudMoon bottom task
     optimizer.started = true;
     optimizer.chatElement = createChatElement(0);
     optimizer.powerUser = { auto_scroll_chat_to_bottom: true };
-    optimizer.settleInitialBottom();
-    assert.equal(optimizer.bottomSettleTimers.size, 0);
+    optimizer.position.settleInitialBottom();
+    assert.equal(optimizer.position.bottomSettleTimers.size, 0);
 });
 
 test('settles only once per actual chat entry and not for same-chat history updates', () => {
@@ -99,8 +99,8 @@ test('settles only once per actual chat entry and not for same-chat history upda
     optimizer.refreshChatBindings = () => {};
     let settleCalls = 0;
     let cancelCalls = 0;
-    optimizer.settleInitialBottom = () => settleCalls++;
-    optimizer.cancelInitialBottom = () => cancelCalls++;
+    optimizer.position.settleInitialBottom = () => settleCalls++;
+    optimizer.position.cancelInitialBottom = () => cancelCalls++;
 
     optimizer.handleChatChanged();
     optimizer.handleChatChanged();
@@ -128,8 +128,8 @@ test('claims history pagination as the current chat before a following chat even
     optimizer.refreshChatBindings = () => {};
     let settleCalls = 0;
     let cancelCalls = 0;
-    optimizer.settleInitialBottom = () => settleCalls++;
-    optimizer.cancelInitialBottom = () => cancelCalls++;
+    optimizer.position.settleInitialBottom = () => settleCalls++;
+    optimizer.position.cancelInitialBottom = () => cancelCalls++;
 
     optimizer.handleMoreMessagesLoaded();
     optimizer.handleChatChanged();
@@ -152,12 +152,12 @@ test('restores the rendered message anchor after an upstream delayed bottom scro
     const optimizer = new ChatOptimizer({ getCurrentChatId: () => 'chat-a' });
     optimizer.started = true;
     optimizer.chatElement = chatElement;
-    optimizer.cancelInitialBottom = () => {};
+    optimizer.position.cancelInitialBottom = () => {};
 
-    optimizer.captureHistoryAnchor();
+    optimizer.position.captureHistoryAnchor();
     chatElement.scrollTop = 2400;
     anchorTop = -1800;
-    optimizer.restoreHistoryAnchor();
+    optimizer.position.restoreHistoryAnchor();
 
     assert.equal(chatElement.scrollTop, 420, 'the same rendered message must return to its pre-click screen position');
 });
@@ -168,30 +168,30 @@ test('releases a history anchor as soon as the user starts another interaction',
     optimizer.chatElement = {
         querySelector: () => ({ getBoundingClientRect: () => ({ top: 100 }) }),
     };
-    optimizer.cancelInitialBottom = () => {};
-    optimizer.captureHistoryAnchor();
-    assert.ok(optimizer.historyAnchor);
+    optimizer.position.cancelInitialBottom = () => {};
+    optimizer.position.captureHistoryAnchor();
+    assert.ok(optimizer.position.historyAnchor);
 
-    optimizer.cancelHistoryAnchor();
-    assert.equal(optimizer.historyAnchor, null);
+    optimizer.position.cancelHistoryAnchor();
+    assert.equal(optimizer.position.historyAnchor, null);
 });
 
 test('one user-scroll cancellation releases every delayed positioning task', () => {
     const optimizer = new ChatOptimizer({});
     let layoutCleanups = 0;
-    optimizer.bottomSettleTimers = new Set([1, 2]);
-    optimizer.bottomSettleCleanup = () => layoutCleanups++;
-    optimizer.historyAnchorTimers = new Set([3]);
-    optimizer.historyAnchorFrame = 4;
-    optimizer.historyAnchor = { chatKey: 'chat' };
+    optimizer.position.bottomSettleTimers = new Set([1, 2]);
+    optimizer.position.bottomSettleCleanup = () => layoutCleanups++;
+    optimizer.position.historyAnchorTimers = new Set([3]);
+    optimizer.position.historyAnchorFrame = 4;
+    optimizer.position.historyAnchor = { chatKey: 'chat' };
     const originalCancel = globalThis.cancelAnimationFrame;
     globalThis.cancelAnimationFrame = () => {};
     try {
-        optimizer.cancelInitialBottom(); optimizer.cancelHistoryAnchor();
-        assert.equal(optimizer.bottomSettleTimers.size, 0);
-        assert.equal(optimizer.historyAnchorTimers.size, 0);
-        assert.equal(optimizer.historyAnchor, null);
-        assert.equal(optimizer.historyAnchorFrame, null);
+        optimizer.position.cancelInitialBottom(); optimizer.position.cancelHistoryAnchor();
+        assert.equal(optimizer.position.bottomSettleTimers.size, 0);
+        assert.equal(optimizer.position.historyAnchorTimers.size, 0);
+        assert.equal(optimizer.position.historyAnchor, null);
+        assert.equal(optimizer.position.historyAnchorFrame, null);
         assert.equal(layoutCleanups, 1);
     } finally { globalThis.cancelAnimationFrame = originalCancel; }
 });
@@ -205,7 +205,7 @@ test('does not force the welcome screen to the bottom', () => {
     });
     optimizer.started = true;
     optimizer.chatElement = chatElement;
-    optimizer.settleInitialBottom();
+    optimizer.position.settleInitialBottom();
     assert.deepEqual(chatElement.scrollCalls, []);
 });
 
@@ -229,7 +229,7 @@ test('a same-id chat whose original rows were replaced is treated as a new entry
     optimizer.refreshChatBindings = () => {};
     optimizer.chatElement = { querySelector: () => first, contains: node => node === first };
     let settles = 0;
-    optimizer.settleInitialBottom = () => settles++;
+    optimizer.position.settleInitialBottom = () => settles++;
     optimizer.handleChatChanged();
     optimizer.handleChatChanged();
     assert.equal(settles, 1);
@@ -248,8 +248,8 @@ test('disabled native autoscroll schedules no entry work', () => {
     optimizer.chatElement = createChatElement(0);
     optimizer.powerUser = { auto_scroll_chat_to_bottom: false };
     optimizer.scrollActivity = { getFollow: () => false };
-    optimizer.settleInitialBottom();
-    assert.equal(optimizer.bottomSettleTimers.size, 0);
+    optimizer.position.settleInitialBottom();
+    assert.equal(optimizer.position.bottomSettleTimers.size, 0);
     assert.equal(optimizer.chatElement.listeners.size, 0);
 });
 
@@ -259,12 +259,12 @@ test('independent follow positions only when native autoscroll is off and yields
     optimizer.chatElement = createChatElement(0);
     optimizer.powerUser = { auto_scroll_chat_to_bottom: false };
     optimizer.scrollActivity = { getFollow: () => true };
-    optimizer.settleInitialBottom();
-    assert.ok(optimizer.bottomSettleTimers.size > 0);
+    optimizer.position.settleInitialBottom();
+    assert.ok(optimizer.position.bottomSettleTimers.size > 0);
     optimizer.chatElement.dispatch('click');
     optimizer.scrollActivity = { reader: true };
-    optimizer.settleInitialBottom();
-    assert.equal(optimizer.bottomSettleTimers.size, 0);
-    optimizer.captureHistoryAnchor();
-    assert.equal(optimizer.historyAnchor, null);
+    optimizer.position.settleInitialBottom();
+    assert.equal(optimizer.position.bottomSettleTimers.size, 0);
+    optimizer.position.captureHistoryAnchor();
+    assert.equal(optimizer.position.historyAnchor, null);
 });

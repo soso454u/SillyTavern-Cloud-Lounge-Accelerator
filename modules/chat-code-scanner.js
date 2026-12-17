@@ -9,9 +9,37 @@ export class ChatCodeScanner {
     }
 
     reset() {
+        this.job?.abort();
+        this.job = null;
         this.addedCodeRoots.clear();
         this.codeScanCursor = null;
         this.scanAllCode = false;
+    }
+
+    add(root) { this.addedCodeRoots.add(root); }
+
+    schedule(chat, scanAll) {
+        this.scanAllCode ||= scanAll;
+        if (chat.generationCode?.paused || chat.isGenerating?.()) return;
+        if (this.job) return;
+        if (!this.pending && !chat.deferredHighlights.size) return;
+        if (chat.highlightBlocked()) return;
+        const job = this.job = new AbortController();
+        void chat.scheduler.schedule(deadline => {
+            if (chat.generationCode?.paused || chat.isGenerating?.() || chat.highlightBlocked()) return;
+            for (const [element, force] of chat.deferredHighlights) {
+                if (performance.now() >= deadline) return;
+                chat.deferredHighlights.delete(element);
+                if (chat.chatElement?.contains(element)) chat.queueHighlight(element, force);
+            }
+            this.scan(chat.chatElement, deadline, node => chat.deferHighlight(node));
+        }, { priority: 3, signal: job.signal }).catch(error => {
+            if (error?.name !== 'AbortError') console.debug('[CloudMoon]', '代码块扫描失败', error);
+        }).finally(() => {
+            if (this.job !== job) return;
+            this.job = null;
+            chat.queueCodeScan();
+        });
     }
 
     get pending() { return this.scanAllCode || this.addedCodeRoots.size > 0 || Boolean(this.codeScanCursor); }

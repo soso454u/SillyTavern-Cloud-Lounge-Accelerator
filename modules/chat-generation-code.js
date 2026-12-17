@@ -65,7 +65,7 @@ export class ChatGenerationCode {
             chat.releaseDetachedCode();
             if (!scanAll) {
                 for (let node = chat.chatElement?.lastElementChild; node && node !== anchor; node = node.previousElementSibling) {
-                    if (node.matches('.mes[mesid]')) chat.scanner.addedCodeRoots.add(node);
+                    if (node.matches('.mes[mesid]')) chat.scanner.add(node);
                 }
             }
         }
@@ -92,8 +92,8 @@ export class ChatGenerationCode {
             addedCodeRoots: chat.scanner.addedCodeRoots.size,
             scanCursorActive: Boolean(chat.scanner.codeScanCursor),
             scanAllPending: chat.scanner.scanAllCode,
-            historyAnchorTimers: chat.historyAnchorTimers.size,
-            bottomSettleTimers: chat.bottomSettleTimers.size,
+            historyAnchorTimers: chat.position.historyAnchorTimers.size,
+            bottomSettleTimers: chat.position.bottomSettleTimers.size,
         };
     }
 }

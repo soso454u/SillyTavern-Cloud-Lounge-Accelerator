@@ -8,7 +8,7 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const prefix='/scripts/extensions/third-party/cla/';
 const assets=new Map(await Promise.all([
-    'modules/chat-optimizer.js','modules/chat-generation-code.js','modules/interaction-diagnostics.js', 'modules/diagnostic-source.js','modules/interaction-recovery-guard.js','client-core.js','utils/scheduler.js','utils/copy-diagnostic-text.js',
+    'modules/chat-optimizer.js','modules/chat-positioning.js','modules/chat-swipe-guard.js','modules/chat-pagination.js','modules/chat-code-scanner.js','utils/device-profile.js','modules/chat-generation-code.js','modules/interaction-diagnostics.js', 'modules/diagnostic-source.js','modules/interaction-recovery-guard.js','client-core.js','utils/scheduler.js','utils/copy-diagnostic-text.js',
 ].map(async file=>[prefix+file,await readFile(new URL('../'+file,import.meta.url),'utf8')])));
 assets.set('/scripts/power-user.js','export const power_user={chat_truncation:100};');
 assets.set('/lib.js',`export const hljs={highlightElement(code){window.highlights++;code.innerHTML='<span class="hljs-keyword">'+code.textContent+'</span>';code.dataset.highlighted='yes';}};`);
@@ -24,6 +24,7 @@ const html=`<!doctype html><meta name="viewport" content="width=device-width,ini
 <div id="chat"></div><textarea id="send_textarea"></textarea><button id="other">Other</button>
 <script type="module">
 import {ChatOptimizer} from '${prefix}modules/chat-optimizer.js';
+import {ChatCodeScanner} from '${prefix}modules/chat-code-scanner.js';
 import {ChatGenerationCode} from '${prefix}modules/chat-generation-code.js';
 import {InteractionDiagnostics} from '${prefix}modules/interaction-diagnostics.js';
 import {InteractionRecoveryGuard} from '${prefix}modules/interaction-recovery-guard.js';
@@ -38,7 +39,7 @@ window.scheduler=new FrameScheduler();
 window.optimizer=new ChatOptimizer({eventSource,eventTypes:event_types,chat:[{mes:'text'}],isGenerating:()=>generating,getCurrentChatId:()=>null,scheduler});
 window.diagnostics=new InteractionDiagnostics();diagnostics.start();
 window.guard=new InteractionRecoveryGuard();guard.start();
-await optimizer.start();optimizer.generationCode=new ChatGenerationCode(optimizer);optimizer.startCodeObservation();window.ready=true;
+await optimizer.start();optimizer.attachReadyTools({generationCode:new ChatGenerationCode(optimizer),scanner:new ChatCodeScanner()});optimizer.startCodeObservation();window.ready=true;
 </script>`;
 const server=createServer((req,res)=>{res.setHeader('Content-Type',assets.has(req.url)?'text/javascript':'text/html');res.end(assets.get(req.url)||html);});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -78,7 +79,7 @@ try{
         assert.equal(await page.evaluate(()=>{emit('data',{},true);return optimizer.generationCode.paused;}),false,'dry run keeps the chat observer connected');
         await page.evaluate(async()=>{
             window.popupScans=0;const old=guard.scheduleScan.bind(guard);guard.scheduleScan=()=>{popupScans++;old();};
-            window.codeScans=0;const scan=optimizer.observeCodeBlocks.bind(optimizer);optimizer.observeCodeBlocks=deadline=>{codeScans++;scan(deadline);};
+            window.codeScans=0;const scan=optimizer.scanner.scan.bind(optimizer.scanner);optimizer.scanner.scan=(...args)=>{codeScans++;scan(...args);};
             generating=true;document.body.dataset.generating='true';emit('data',{},false);
             const tail=document.querySelector('.mes:last-child .mes_text');
             for(let i=0;i<25;i++){tail.innerHTML='<p>'+Array.from({length:120},(_,n)=>'<span class="text_segment">'+n+'</span>').join('')+'</p>';await new Promise(requestAnimationFrame);}

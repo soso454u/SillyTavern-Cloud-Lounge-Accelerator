@@ -60,16 +60,16 @@ for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
 
             const optimizer = new ChatOptimizer({ getCurrentChatId: () => 'chat' });
             optimizer.started = true; optimizer.chatElement = chat; optimizer.scrollActivity = activity;
-            optimizer.captureHistoryAnchor(); optimizer.settleHistoryAnchor(); optimizer.cancelInitialBottom(); optimizer.cancelHistoryAnchor();
+            optimizer.position.captureHistoryAnchor(); optimizer.position.settleHistoryAnchor(); optimizer.position.cancelInitialBottom(); optimizer.position.cancelHistoryAnchor();
             const topAfterCancel = chat.scrollTop;
             await new Promise(resolve => setTimeout(resolve, 1450));
-            const anchorCancelled = optimizer.historyAnchor === null && chat.scrollTop === topAfterCancel;
+            const anchorCancelled = optimizer.position.historyAnchor === null && chat.scrollTop === topAfterCancel;
 
             document.body.setAttribute('data-fq-scroll-owner', 'reader');
             await new Promise(resolve => setTimeout(resolve, 0));
             const reader = activity.reader;
-            optimizer.settleInitialBottom();
-            const readerTimers = optimizer.bottomSettleTimers.size;
+            optimizer.position.settleInitialBottom();
+            const readerTimers = optimizer.position.bottomSettleTimers.size;
             document.body.removeAttribute('data-fq-scroll-owner');
             await new Promise(resolve => setTimeout(resolve, 0));
             const readerReleased = !activity.reader;

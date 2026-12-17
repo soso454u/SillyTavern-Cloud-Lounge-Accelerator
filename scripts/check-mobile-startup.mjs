@@ -159,7 +159,7 @@ try {
     await page.evaluate(async () => {
         const classes = [
             ['interaction-diagnostics', 'InteractionDiagnostics'],
-            ['native-input', 'InputRevealGuard'],
+            ['interaction-diagnostics', 'InputRevealGuard'],
             ['interaction-recovery-guard', 'InteractionRecoveryGuard'],
         ];
         for (const [path, name] of classes) {
