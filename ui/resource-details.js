@@ -1,3 +1,5 @@
+import { hideInspector, selectable, updateFileSelection } from './resource-selection.js';
+import { confirmFiles, copyPath, editControl } from './resource-operations.js';
 import { entryKey, resourceFileUrl } from '../modules/resource-client.js';
 import { copyDiagnosticText } from '../utils/copy-diagnostic-text.js';
 import { mountResourceChatReader } from './resource-chat-reader.js';
@@ -157,9 +159,9 @@ export class ResourceDetails {
     select(item) {
         if (this.panel.work?.writing) return;
         this.item = item;
-        this.panel.hideInspector(false);
+        hideInspector(this.panel, false);
         this.panel.fileWorkspace.classList.add('has-selection');
-        this.panel.updateFileSelection();
+        updateFileSelection(this.panel);
         this.open(item);
     }
 
@@ -172,12 +174,11 @@ export class ResourceDetails {
 
     close() {
         if (this.panel.work?.writing) return;
-        this.panel.work?.abort();
-        this.panel.work = null;
+        this.panel.cancelWork();
         this.releaseImage();
         this.item = this.status = null;
         this.panel.fileWorkspace.classList.remove('has-selection', 'focus-inspector');
-        this.panel.updateFileSelection();
+        updateFileSelection(this.panel);
         this.panel.removeConfirmation();
         this.renderEmpty();
     }
@@ -207,8 +208,7 @@ export class ResourceDetails {
 
     open(item, back) {
         if (this.panel.work?.writing) return;
-        this.panel.work?.abort();
-        this.panel.work = null;
+        this.panel.cancelWork();
         this.releaseImage();
         this.panel.removeConfirmation();
         const workspace = this.panel.fileWorkspace;
@@ -227,7 +227,7 @@ export class ResourceDetails {
         const dismiss = () => {
             const path = this.item?.path;
             this.close();
-            this.panel.hideInspector(true);
+            hideInspector(this.panel, true);
             const row = [...this.panel.fileRows.children].find(child => child.dataset.path === path);
             row?.querySelector('.cla-resource-file-name')?.focus({ preventScroll: true });
         };
@@ -247,13 +247,13 @@ export class ResourceDetails {
             title, expand, iconButton('关闭预览', 'close', dismiss));
         header.classList.add('cla-resource-detail-heading');
 
-        const edit = this.panel.editControl(item, this.status);
-        const copy = iconButton('复制路径', 'copy', () => this.panel.copyPath(item));
+        const edit = editControl(this.panel, item, this.status);
+        const copy = iconButton('复制路径', 'copy', () => copyPath(this.panel, item));
         const actions = toolbar(...(edit ? [edit] : []), copy, ...(supported ? [backup(item)] : []));
         actions.classList.add('cla-resource-detail-actions');
-        if (this.panel.selectable(item)) {
+        if (selectable(this.panel, item)) {
             const remove = iconButton(character ? '删除角色卡' : '删除文件', 'trash',
-                () => this.panel.confirmFiles([item], this.host, back, { feedback: this.status }));
+                () => confirmFiles(this.panel, [item], this.host, back, { feedback: this.status }));
             remove.classList.add('cla-resource-danger');
             actions.append(remove);
         }
@@ -403,7 +403,7 @@ export class ResourceDetails {
                 row.append(toolbar(...(readOnly ? [] : [select]), element('strong', chat.name || chat.path)), note(
                     `${size(chat.size)} · ${date(chat.modified)}${chat.saved ? ' · 最近使用' : ''}${chat.world ? ' · 世界书 ' + chat.world : ''}${chat.unknown ? ' · 关系未知' : ''}`));
                 if (chat.stamp) {
-                    const edit = this.panel.editControl(chat, this.status);
+                    const edit = editControl(this.panel, chat, this.status);
                     row.append(toolbar(button('阅读聊天', () => {
                         this.focusMode(true);
                         this.open(chat, back);
@@ -418,11 +418,11 @@ export class ResourceDetails {
             actions.replaceChildren();
             if (readOnly) return;
             if (selected.size) actions.append(
-                button(`删除选中的 ${selected.size} 份聊天`, () => this.panel.confirmFiles([...selected.values()], this.host, back)),
+                button(`删除选中的 ${selected.size} 份聊天`, () => confirmFiles(this.panel, [...selected.values()], this.host, back)),
                 button('清空聊天选择', () => { selected.clear(); void load(0); update(); }),
             );
             if (canRemoveCard && selected.size) actions.append(button(`删除角色卡及选中的 ${selected.size} 份聊天`, () => {
-                this.panel.confirmFiles([item, ...selected.values()], this.host, () => this.close(), { requiredCard: item });
+                confirmFiles(this.panel, [item, ...selected.values()], this.host, () => this.close(), { requiredCard: item });
             }));
         };
         const browse = button('浏览关联聊天', () => {
@@ -462,7 +462,7 @@ export class ResourceDetails {
             for (const ref of result.refs) refs.append(note(`${ref.source} · ${ref.name || ref.path}${ref.path ? ' · ' + ref.path : ''}`));
             if (result.hiddenReferences) refs.append(note(`另有 ${result.hiddenReferences} 个设置引用超出本批显示上限。`));
             if (!done) refs.append(button('检查下一批引用', () => load(result.next)));
-            else if (item.native) refs.append(button('预览删除世界书', () => this.panel.confirmFiles([item], this.host, () => this.close())));
+            else if (item.native) refs.append(button('预览删除世界书', () => confirmFiles(this.panel, [item], this.host, () => this.close())));
         });
         target.append(toolbar(button('核查引用', () => load(0)), button('检测重复世界书', () => this.duplicates(item, () => this.open(item)))), refs);
     }
