@@ -168,8 +168,8 @@ export function createDeferredRuntime({
         performanceDiagnostics,
         getResourceOptions() {
             return {
-                openEmptyReplyRetry: (settings, onChange) => import('./chat-safety.js').then(({ openEmptyReplySettings }) => openEmptyReplySettings(settings, onChange)),
-                openChatGuard: () => import('./chat-safety.js').then(({ openChatGuardPanel }) => openChatGuardPanel(miniFeatures.modules.chatGuard)),
+                openEmptyReplyRetry: (settings, onChange, scope) => import('./chat-safety.js').then(({ openEmptyReplySettings }) => openEmptyReplySettings(settings, onChange, scope)),
+                openChatGuard: scope => import('./chat-safety.js').then(({ openChatGuardPanel }) => openChatGuardPanel(miniFeatures.modules.chatGuard, scope)),
                 openTransfer: () => transferMenu.open(),
                 closeTransfer: () => transferMenu.close(),
                 openExport: () => miniFeatures.modules.exportOptimization?.open(),

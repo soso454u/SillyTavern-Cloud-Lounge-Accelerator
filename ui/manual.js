@@ -40,8 +40,10 @@ export const MANUAL = [
     ['高级信息与问题排查', '位置：常用 → 高级信息。查看插件版本、服务端、缓存、聊天及界面状态；排查卡顿时点「记录 30 秒性能数据」，复现一次操作，再「复制诊断」。如点击失效但仍能滑动，尝试点击原生顶栏两次，间隔约两秒，刷新恢复后复制诊断；若本页有新异常，导出将额外保留前一页记录。仅 UI 模式也可采集浏览器诊断。更新插件后完整刷新页面；修改服务端配置还需重启酒馆。不要发送 API 密钥等敏感信息。', []],
 ];
 
-export async function openManual() {
+export async function openManual(scope) {
+    if (scope?.signal.aborted) return;
     const { Popup, POPUP_TYPE } = await import('../../../../popup.js');
+    if (scope?.signal.aborted) return;
     const body = document.createElement('div');
     body.className = 'cla-manual-content';
     const title = document.createElement('h3'); title.textContent = '简单说明书';
@@ -58,5 +60,5 @@ export async function openManual() {
         okButton: '知道啦', leftAlign: true, allowVerticalScrolling: true,
     });
     popup.dlg.classList.add('cla-manual-popup');
-    return popup.show();
+    return scope ? scope.show(popup) : popup.show();
 }

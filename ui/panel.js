@@ -56,7 +56,7 @@ function createButton(label, icon, onClick, className = '') {
         } catch (error) {
             globalThis.toastr?.error?.(error instanceof Error ? error.message : String(error), 'CloudMoon · 云月 · 加速');
         } finally {
-            button.disabled = button.dataset.claDisabled === 'true';
+            if (button.isConnected) button.disabled = button.dataset.claDisabled === 'true';
         }
     });
     return button;
@@ -356,7 +356,7 @@ export class SettingsPanel {
         statusText.dataset.claOverallStatus = '';
         statusText.textContent = '运行正常';
         status.append(dot, statusText);
-        status.append(createButton('说明书', 'fa-solid fa-book-open', openManual, 'cla-manual-button'));
+        status.append(createButton('说明书', 'fa-solid fa-book-open', () => this.openPopup(openManual), 'cla-manual-button'));
 
         const pages = [['main', '常用'], ['chat-display', '聊天显示'], ['mini-features', '小功能']].map(([key, label]) => {
             const page = document.createElement('section');
@@ -427,7 +427,9 @@ export class SettingsPanel {
         const repairText = document.createElement('span');
         repairText.textContent = '遇到显示异常？';
         repairBox.append(repairText, createButton('修复插件', 'fa-solid fa-screwdriver-wrench', async () => {
+            const root = this.root;
             const result = await this.onRepair();
+            if (!root || root !== this.root) return;
             globalThis.toastr?.success?.(`修复完成，已预热 ${result?.warmed || 0} 个资源`, 'CloudMoon · 云月 · 加速');
         }, 'cla-repair-button'));
         this.performance = createPerformancePanel(this.onPerformanceChange);
@@ -461,12 +463,12 @@ export class SettingsPanel {
         const controls = document.createElement('div'); controls.className = 'cla-feature-controls';
         if (key === 'emptyReplyRetry') {
             controls.append(createButton('重试设置', 'fa-solid fa-sliders', async () => {
-                await this.resourceOptions.openEmptyReplyRetry(this.settings, this.onSettingChange);
+                await this.openPopup(scope => this.resourceOptions.openEmptyReplyRetry(this.settings, this.onSettingChange, scope));
             }, 'cla-feature-action'));
         } else if (key === 'chatGuard') {
             controls.append(createButton('恢复', 'fa-solid fa-shield-halved', async () => {
                 if (this.settings.chatGuard !== true) { globalThis.toastr?.info?.('请先开启「聊天安全保护」。', 'CloudMoon · ChatGuard'); return; }
-                await this.resourceOptions.openChatGuard();
+                await this.openPopup(scope => this.resourceOptions.openChatGuard(scope));
             }, 'cla-feature-action'));
         } else if (key === 'generationSound' && this.resourceOptions?.previewGenerationSound) {
             mountSoundControls(controls, this, createButton);
@@ -534,7 +536,28 @@ export class SettingsPanel {
         if (label) label.textContent = status.overall || (problem ? '部分功能需要修复' : '运行正常');
     }
 
+    async openPopup(open) {
+        this.popupController?.abort();
+        const controller = this.popupController = new AbortController();
+        const { signal } = controller;
+        const show = async popup => {
+            if (signal.aborted) return;
+            const close = () => {
+                Promise.resolve(popup.complete?.(0)).catch(error => console.warn('[CloudMoon] 关闭弹窗失败', error));
+            };
+            signal.addEventListener('abort', close, { once: true });
+            try { return await popup.show(); }
+            finally { signal.removeEventListener('abort', close); }
+        };
+        try { return await open({ signal, show }); }
+        finally {
+            controller.abort();
+            if (this.popupController === controller) this.popupController = null;
+        }
+    }
+
     closeEntries() {
+        this.popupController?.abort();
         this.stopNotificationStatus();
         this.resourceEntry?.close();
         this.transferEntry?.close();

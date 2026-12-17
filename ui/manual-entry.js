@@ -1,4 +1,4 @@
-export async function openManual() {
+export async function openManual(scope) {
     const { openManual: show } = await import('./manual.js');
-    return show();
+    if (!scope?.signal.aborted) return show(scope);
 }

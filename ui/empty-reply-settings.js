@@ -1,7 +1,9 @@
 import { normalizeEmptyReplyRetryCount } from '../client-core.js';
 
-export async function openEmptyReplySettings(settings, onSettingChange) {
+export async function openEmptyReplySettings(settings, onSettingChange, scope) {
+    if (scope?.signal.aborted) return;
     const { Popup, POPUP_TYPE } = await import('../../../../popup.js');
+    if (scope?.signal.aborted) return;
     const body = document.createElement('div'); body.className = 'cla-empty-retry-settings';
     const note = document.createElement('p');
     note.textContent = '默认只重试空白和 ...。次数默认 3 次，可填写任意正整数；最短字数 0 和异常尾部留空均表示关闭。';
@@ -40,5 +42,5 @@ export async function openEmptyReplySettings(settings, onSettingChange) {
     tailLabel.append(document.createTextNode('异常尾部'), tail); body.append(tailLabel);
     const popup = new Popup(body, POPUP_TYPE.TEXT, '', { okButton: '完成', leftAlign: true, allowVerticalScrolling: true });
     popup.dlg.classList.add('cla-empty-retry-popup');
-    return popup.show();
+    return scope ? scope.show(popup) : popup.show();
 }

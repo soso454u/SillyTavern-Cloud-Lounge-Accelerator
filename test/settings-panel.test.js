@@ -55,3 +55,26 @@ test('every mini switch has one compatible boolean setting', async () => {
         for (const value of [true, false]) assert.equal(normalizeSettings({ [key]: value })[key], value, key);
     }
 });
+
+test('late popup imports cannot reopen removed settings or close a newer popup', async () => {
+    const panel = new SettingsPanel({});
+    let release, shown = 0, closed = 0;
+    const gate = new Promise(resolve => { release = resolve; });
+    const late = panel.openPopup(async scope => {
+        await gate;
+        await scope.show({ show() { shown++; } });
+    });
+    panel.remove();
+    let finish;
+    const current = panel.openPopup(scope => scope.show({
+        show() { shown++; return new Promise(resolve => { finish = resolve; }); },
+        complete() { closed++; finish(); },
+    }));
+    release();
+    await late;
+    assert.equal(shown, 1);
+    assert.equal(closed, 0);
+    panel.remove();
+    await current;
+    assert.equal(closed, 1);
+});
