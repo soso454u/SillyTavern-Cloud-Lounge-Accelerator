@@ -32,10 +32,10 @@ test('completion sound defaults off and requires an explicit boolean',()=>{
 
 test('changing the selected tone reuses the live controller without altering its listeners or session',t=>{
     const f=fixture(t);f.sound.start();f.emit('GENERATION_STARTED','normal',{},false);
-    const session=f.sound.session, bindings=f.sound.bindings.length;
+    const session=f.sound.watcher.session, bindings=f.sound.watcher.bindings.length;
     for(const preset of ['bell','short','chime','soft']){
         f.sound.configure(normalizeSettings({generationSoundPreset:preset}));
-        assert.equal(f.sound.preset,preset);assert.equal(f.sound.session,session);assert.equal(f.sound.bindings.length,bindings);
+        assert.equal(f.sound.preset,preset);assert.equal(f.sound.watcher.session,session);assert.equal(f.sound.watcher.bindings.length,bindings);
     }
     f.sound.configure({generationSoundPreset:'__proto__'});assert.equal(f.sound.preset,'soft');
 });
@@ -92,7 +92,7 @@ test('empty, missing and interrupted replies cue once when the native generation
         f.emit('MESSAGE_RECEIVED', 0, 'normal');
         t.mock.timers.tick(15000);
         assert.equal(f.plays, before + 1);
-        assert.equal(f.sound.session, null);
+        assert.equal(f.sound.watcher.session, null);
     }
 });
 

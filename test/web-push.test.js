@@ -212,7 +212,7 @@ test('same watcher keeps the cue but selects only one notification path per gene
     const feedback = new GenerationFeedback({ windowRef: w, notification, push, eventTypes,
         chat: [{ mes: 'ok' }], getCurrentChatId: () => 'chat',
         eventSource: { on: (key, fn) => events.set(key, fn), removeListener: key => events.delete(key) } });
-    feedback.cue = () => { cues++; };
+    feedback.sound.cue = () => { cues++; };
     feedback.configure({ generationNotification: true, generationSound: true });
     feedback.start();
     for (const [source, active, remote] of [['openai', true, true], ['claude', true, false], ['openai', false, false]]) {

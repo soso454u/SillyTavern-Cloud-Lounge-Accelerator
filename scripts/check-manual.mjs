@@ -152,7 +152,7 @@ try {
                     setTimeout(()=>{document.querySelector('.mes_text').textContent='正文解析、渲染完成';},150);
                 });
                 try { await page.waitForFunction(count=>soundPlays===count,previews+1,{timeout:4000}); }
-                catch(error){console.log(await page.evaluate(()=>({plays:soundPlays,session:sound.session,settling:sound.settling,voices:sound.voices.size,context:sound.context?.state,time:sound.context?.currentTime,hidden:document.hidden,root:!!document.querySelector('#chat .mes[mesid="0"]')})));throw error;}
+                catch(error){console.log(await page.evaluate(()=>({plays:soundPlays,session:sound.watcher.session,settling:sound.settling,voices:sound.voices.size,context:sound.context?.state,time:sound.context?.currentTime,hidden:document.hidden,root:!!document.querySelector('#chat .mes[mesid="0"]')})));throw error;}
                 await page.locator('[data-cla-setting=generationSound]').uncheck();
                 assert.equal(await page.evaluate(()=>sound.context),null);
                 await page.evaluate(async()=>{await events.emit(eventTypes.GENERATION_STARTED,'normal',{},false);await events.emit(eventTypes.CHARACTER_MESSAGE_RENDERED,0,'normal');await events.emit(eventTypes.GENERATION_ENDED);});

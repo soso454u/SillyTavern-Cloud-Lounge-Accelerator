@@ -124,11 +124,11 @@ test('shared native completion immediately triggers independent outputs without 
     const feedback = new GenerationFeedback({ notification: f.notification, windowRef: f.w,
         eventSource: { on(key, fn) { assert.equal(handlers.has(key), false); handlers.set(key, fn); }, removeListener(key) { handlers.delete(key); } },
         eventTypes: Object.fromEntries(events.map(key => [key, key])), chat: [{ mes: 'private reply' }], getCurrentChatId: () => 'chat', isGenerating: () => true });
-    feedback.play = () => { sounds++; };
+    feedback.sound.play = () => { sounds++; };
     t.after(() => feedback.stop());
     for (const [sound, notification] of [[true, false], [false, true], [true, true]]) {
         feedback.configure(normalizeSettings({ generationSound: sound, generationNotification: notification })); feedback.start();
-        if(sound) feedback.context={state:"running",async close(){this.state="closed";}};
+        if(sound) feedback.sound.context={state:"running",async close(){this.state="closed";}};
         const beforeSound = sounds, beforeNotification = f.shown.length;
         handlers.get('GENERATION_STARTED')('normal', {}, false);
         handlers.get('MESSAGE_RECEIVED')(0, 'normal'); handlers.get('GENERATION_ENDED')();
@@ -203,4 +203,30 @@ test('disable during showNotification closes the late notification using its old
     await started; f.notification.stop(); f.notification.setEnabled(true); release();
     assert.equal((await pending).ok, false); assert.equal(closed, 1);
     assert.equal(items[0].tag, `${f.notification.tag}-${oldEpoch}`);
+});
+
+test('one watcher keeps local delivery available after a sound error and cancels stale sessions', t => {
+    const warnings = [];
+    t.mock.method(console, 'warn', (...args) => warnings.push(args));
+    const events = new Map();
+    const chat = [{ mes: 'reply' }];
+    const eventTypes = { GENERATION_STARTED: 'start', MESSAGE_RECEIVED: 'message', GENERATION_ENDED: 'end', CHAT_CHANGED: 'switch' };
+    let checks = 0, valid;
+    const feedback = new GenerationFeedback({
+        eventSource: { on(name, callback) { assert.ok(!events.has(name)); events.set(name, callback); },
+            removeListener(name) { events.delete(name); } },
+        eventTypes, chat, getCurrentChatId: () => 'fixture',
+        notification: { setEnabled() {}, stop() {}, show({ isValid }) { checks++; valid = isValid; } },
+    });
+    feedback.configure({ generationSound: true, generationNotification: true });
+    feedback.sound.complete = () => { throw new Error('blocked'); };
+    feedback.start(); feedback.start();
+    events.get('start')('normal'); events.get('message')(0); events.get('end')(); events.get('end')();
+    assert.equal(checks, 1);
+    assert.equal(warnings.length, 1);
+    assert.equal(valid(), true);
+    events.get('switch')();
+    assert.equal(valid(), false);
+    feedback.stop();
+    assert.equal(events.size, 0);
 });

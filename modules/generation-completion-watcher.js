@@ -2,7 +2,8 @@ const SILENT_TYPES = new Set(['quiet', 'impersonate', 'first_message']);
 // Native reply + generation-end events only; no DOM or paint dependency.
 export class GenerationCompletionWatcher {
     constructor({ eventSource, eventTypes, chat, getCurrentChatId, isGenerating,
-        getStreamingProcessor = () => null, windowRef = globalThis }) {
+        getStreamingProcessor = () => null, windowRef = globalThis, output = null }) {
+        this.output = output;
         Object.assign(this, { eventSource, eventTypes, chat, getCurrentChatId, isGenerating, getStreamingProcessor, w: windowRef });
         this.bindings = [];
         this.counts = { starts: 0, completed: 0, incomplete: 0 };
@@ -46,15 +47,16 @@ export class GenerationCompletionWatcher {
         bind('GENERATION_STOPPED', () => this.reset());
         bind('CHAT_CHANGED', () => this.reset());
     }
-    valid(session) {
-        return this.started && this.session === session && this.getCurrentChatId() === session.chatId
+    isCurrent(session) {
+        const processor = this.getStreamingProcessor();
+        return this.started && this.getCurrentChatId() === session.chatId
             && this.chat[session.id] === session.message
-            && !session.signal?.aborted && !this.getStreamingProcessor()?.isStopped
-            && !this.getStreamingProcessor()?.abortController?.signal?.aborted;
+            && !session.signal?.aborted && !processor?.isStopped
+            && !processor?.abortController?.signal?.aborted;
     }
     ready() {
         const session = this.session;
-        if (!session?.message || !session.ended || !this.valid(session)) return;
+        if (!session?.message || !session.ended || !this.isCurrent(session)) return;
         // Closing the event session is not cancellation of its own audio.
         // Keep the epoch until a new generation, stop or chat change.
         this.clearSession();
@@ -70,6 +72,7 @@ export class GenerationCompletionWatcher {
         this.incomplete(session);
     }
     reset() {
+        this.output?.reset();
         this.completionEpoch = (this.completionEpoch || 0) + 1;
         this.clearSession();
     }
@@ -83,8 +86,8 @@ export class GenerationCompletionWatcher {
             settling: false, observer: false, quietTimer: false,
             deadline: this.deadline != null, framePending: false, completionEvents: { ...this.counts } };
     }
-    complete() {}
-    incomplete() {}
+    complete(session) { this.output?.complete(session); }
+    incomplete(session) { this.output?.incomplete(session); }
     stop() {
         this.started = false; this.reset();
         for (const [event, callback] of this.bindings) this.eventSource.removeListener(event, callback);

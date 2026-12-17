@@ -9,9 +9,15 @@ const TONES = Object.freeze({
     chime: [[523.25, 0, 0.18], [659.25, 0.13, 0.18], [783.99, 0.26, 0.2]],
 });
 
-export class GenerationSound extends GenerationCompletionWatcher {
-    constructor(options) {
-        super(options);
+export class GenerationSound {
+    constructor({ standalone = true, ...options }) {
+        // The standalone preview/test API owns a watcher. The runtime supplies
+        // completion events from GenerationFeedback instead.
+        if (standalone) this.watcher = new GenerationCompletionWatcher({ ...options, output: this });
+        this.w = options.windowRef ?? globalThis;
+        this.chat = options.chat;
+        this.getCurrentChatId = options.getCurrentChatId;
+        this.completionEpoch = 0;
         this.soundEnabled = true; this.audioBindings = [];
         this.lastCue = 'none'; this.audioEpoch = 0;
         this.voices = new Set(); this.preset = 'soft'; this.volume = 100;
@@ -20,7 +26,8 @@ export class GenerationSound extends GenerationCompletionWatcher {
         }
     }
     start() {
-        super.start();
+        this.watcher?.start();
+        this.started = true;
         this.updateAudioRecovery();
     }
     configure(settings) {
@@ -109,6 +116,10 @@ export class GenerationSound extends GenerationCompletionWatcher {
             if (current()) this.lastCue = played ? (!this.iosAudio && this.volume === 0 ? 'muted' : 'started')
                 : (this.iosAudio?.lastResult || 'unavailable');
             return played;
+        }, error => {
+            if (current()) this.lastCue = 'unavailable';
+            console.warn('[CloudMoon] 提示音播放失败', error);
+            return false;
         });
     }
     complete(session) {
@@ -129,7 +140,7 @@ export class GenerationSound extends GenerationCompletionWatcher {
         session.incompleteCue = this.cue(() => this.getCurrentChatId() === session.chatId);
     }
     getLifecycleDiagnostics() {
-        return { ...super.getLifecycleDiagnostics(), audio: {
+        return { ...this.watcher?.getLifecycleDiagnostics(), audio: {
             enabled: this.soundEnabled, path: this.iosAudio ? 'native-media' : 'web-audio',
             lastCue: this.lastCue, state: this.iosAudio ? this.iosAudio.getStatus() : (this.context?.state || 'uninitialized'),
         } };
@@ -147,7 +158,7 @@ export class GenerationSound extends GenerationCompletionWatcher {
         return (this.preset === 'bell' ? 0.48 : 0.85) * this.volume / 100;
     }
     reset() {
-        super.reset();
+        this.completionEpoch++;
         this.cancelResume?.();
         this.iosAudio?.cancelCompletion();
         if (this.lastCue === 'pending') this.lastCue = 'cancelled';
@@ -196,6 +207,10 @@ export class GenerationSound extends GenerationCompletionWatcher {
         if (context && context.state !== 'closed') void context.close().catch(() => {});
     }
     stop() {
-        super.stop(); this.updateAudioRecovery(); this.releaseAudio();
+        this.started = false;
+        if (this.watcher) this.watcher.stop();
+        else this.reset();
+        this.updateAudioRecovery();
+        this.releaseAudio();
     }
 }
