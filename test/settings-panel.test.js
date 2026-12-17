@@ -44,3 +44,14 @@ test('a collapsed panel waits until opening to read status', async () => {
     await panel.refresh({ opening: true });
     assert.equal(calls, 1);
 });
+
+test('every mini switch has one compatible boolean setting', async () => {
+    const { MINI_SETTINGS } = await import('../ui/mini-settings.js');
+    const { DEFAULT_SETTINGS, normalizeSettings } = await import('../settings.js');
+    const keys = MINI_SETTINGS.map(([key]) => key);
+    assert.equal(new Set(keys).size, keys.length);
+    for (const key of keys) {
+        assert.equal(typeof DEFAULT_SETTINGS[key], 'boolean', key);
+        for (const value of [true, false]) assert.equal(normalizeSettings({ [key]: value })[key], value, key);
+    }
+});

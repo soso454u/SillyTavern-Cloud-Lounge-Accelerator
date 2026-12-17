@@ -1,19 +1,28 @@
-import { CLIENT_VERSION, normalizeChatPageSize, normalizeChatTags, normalizeEmptyReplyRetryCount } from './client-core.js';
+import { CLIENT_VERSION, normalizeChatPageSize, normalizeChatTags, normalizeEmptyReplyRetryCount, normalizeGenerationSoundVolume } from './client-core.js';
+
+// These switches historically accept every value except explicit false.
+// Opt-in and migrated keys below deliberately use different coercion.
+const ENABLED_UNLESS_FALSE = [
+    'interactionOptimization', 'autoConnect', 'separatePresetConnection',
+    'modelListPreview', 'regexCollections', 'transferTools',
+    'characterManagement', 'worldBookManagement', 'presetEntryActions',
+    'presetTokenPreview', 'secretKeyBatch', 'chatHistoryBatch',
+];
 
 const defaults = normalizeSettings();
 Object.freeze(defaults.resourceChatTags);
 export const DEFAULT_SETTINGS = Object.freeze(defaults);
 
-export function normalizeGenerationSoundVolume(value) {
-    return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
-}
+export { normalizeGenerationSoundVolume };
 
 export function normalizeSettings(value) {
     const source = value && typeof value === 'object' ? value : {};
+    const enabled = {};
+    for (const key of ENABLED_UNLESS_FALSE) enabled[key] = source[key] !== false;
     return {
+        ...enabled,
         pageAcceleration: source.pageAcceleration ?? source.enabled !== false,
         chatOptimization: source.chatOptimization ?? source.takeoverEnabled !== false,
-        interactionOptimization: source.interactionOptimization !== false,
         chatRendering: source.chatRendering === true,
         follow: source.follow ?? true,
         emptyReplyRetry: !!source.emptyReplyRetry,
@@ -26,18 +35,7 @@ export function normalizeSettings(value) {
         generationNotification: source.generationNotification === true,
         generationSoundPreset: ['soft', 'bell', 'short', 'chime'].includes(source.generationSoundPreset) ? source.generationSoundPreset : 'soft',
         generationSoundVolume: normalizeGenerationSoundVolume(source.generationSoundVolume),
-        autoConnect: source.autoConnect !== false,
-        separatePresetConnection: source.separatePresetConnection !== false,
-        modelListPreview: source.modelListPreview !== false,
-        regexCollections: source.regexCollections !== false,
-        transferTools: source.transferTools !== false,
         transferWandShortcut: source.transferWandShortcut === true,
-        characterManagement: source.characterManagement !== false,
-        worldBookManagement: source.worldBookManagement !== false,
-        presetEntryActions: source.presetEntryActions !== false,
-        presetTokenPreview: source.presetTokenPreview !== false,
-        secretKeyBatch: source.secretKeyBatch !== false,
-        chatHistoryBatch: source.chatHistoryBatch !== false,
         chatPageSize: normalizeChatPageSize(source.chatPageSize),
         resourceChatTags: normalizeChatTags(source.resourceChatTags),
         settingsVersion: CLIENT_VERSION,

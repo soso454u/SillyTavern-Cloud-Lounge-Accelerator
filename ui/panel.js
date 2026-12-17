@@ -1,3 +1,4 @@
+import { MINI_SETTINGS, mountSoundControls } from './mini-settings.js';
 import { icon } from './resource-elements.js';
 import { openManual } from './manual-entry.js';
 import { createAdvancedPanel } from './advanced-panel.js';
@@ -8,7 +9,7 @@ import { WorldInfoPageSize, WORLD_INFO_PAGE_SIZES, WORLD_INFO_DEFAULT_PAGE_SIZE,
 
 const ROOT_ID = 'cloud-lounge-accelerator-settings';
 
-function createSwitch(key, title, description, checked, onChange) {
+function createSwitch(key, title, description, checked, onChange, symbol = 'settings') {
     const row = document.createElement('label');
     row.className = 'cla-switch';
     const text = document.createElement('span');
@@ -17,7 +18,7 @@ function createSwitch(key, title, description, checked, onChange) {
     const note = document.createElement('small');
     note.textContent = description;
     text.append(name, note);
-    const glyph = icon(({emptyReplyRetry:'refresh',regexCollections:'presets',presetEntryActions:'presets',presetTokenPreview:'storage',secretKeyBatch:'backups',chatHistoryBatch:'chats',autoConnect:'transfer',separatePresetConnection:'settings',modelListPreview:'memory'})[key] ?? 'settings');
+    const glyph = icon(symbol);
     row.prepend(glyph);
     const input = document.createElement('input');
     input.type = 'checkbox';
@@ -439,22 +440,8 @@ export class SettingsPanel {
     mountMiniPage(miniPage) {
         const grid = document.createElement('div'); grid.className = 'cla-mini-grid';
         miniPage.append(grid);
-        for (const [key, title, description] of [
-            ['emptyReplyRetry', '空回自动 Roll', '默认关闭；空回、截断、字数不足或自定义异常尾部自动重试，次数可填写'],
-            ['chatGuard', '聊天安全保护', '默认关闭；本地快照与恢复'],
-            ['regexCollections', '正则分类与多选', '直接在合集里勾选、按住名称划选和拖动归组'],
-            ['presetEntryActions', '预设条目分类与操作', '多层文件夹、长按多选与原始顺序，以及行内新建与复制'],
-            ['presetTokenPreview', '预设实时 token', '编辑条目时即时统计原文 token'],
-            ['secretKeyBatch', '密钥批量删除', '在密钥管理弹窗里多选删除'],
-            ['chatHistoryBatch', '聊天批量操作', '在聊天记录中多选删除，保护当前聊天'],
-            ['autoConnect', '自动连接 API', '进入酒馆或切换密钥后连接一次；手动取消后不自动重试'],
-            ['separatePresetConnection', '预设与 API 连接分离', '使用酒馆原生开关，切换普通预设时保留当前来源、URL 和模型；连接配置仍可主动切换密钥'],
-            ['modelListPreview', '可用模型快速回显', '按端点和密钥分别短暂缓存最近列表；后台仍用原生连接刷新，首次访问需等待接口'],
-            ['exportOptimization', '导出性能优化', '默认关闭；独立导出已保存角色卡，世界书须有当前编辑器完整数据入口'],
-            ['generationNotification', '生成完成系统通知', '切换到其他页面或应用后，角色正文生成结束就发送系统通知，不等待页面渲染。'],
-            ['generationSound', '生成完成提示音', '正文结束、空回复或意外截断会响，手动停止静音。前台可用，日常点击可解锁声音'],
-        ]) {
-            const toggle = createSwitch(key, title, description, this.settings[key], this.onSettingChange);
+        for (const [key, title, description, symbol] of MINI_SETTINGS) {
+            const toggle = createSwitch(key, title, description, this.settings[key], this.onSettingChange, symbol);
             const controls = this.createMiniControls(key);
             if (!controls) { grid.append(toggle); continue; }
             const item = document.createElement('div');
@@ -482,50 +469,19 @@ export class SettingsPanel {
                 await this.resourceOptions.openChatGuard();
             }, 'cla-feature-action'));
         } else if (key === 'generationSound' && this.resourceOptions?.previewGenerationSound) {
-            const select = document.createElement('select');
-            select.className = 'cla-sound-select'; select.setAttribute('aria-label', '提示音类型');
-            for (const [value, label] of [['soft', '柔和双音'], ['bell', '清铃'], ['short', '短提示'], ['chime', '轻快三音']]) {
-                const option = document.createElement('option'); option.value = value; option.textContent = label; select.append(option);
-            }
-            select.value = this.settings.generationSoundPreset ?? 'soft';
-            select.addEventListener('change', async () => {
-                const previous = this.settings.generationSoundPreset ?? 'soft'; select.disabled = true;
-                try { await this.onSettingChange('generationSoundPreset', select.value); }
-                catch (error) { select.value = previous; globalThis.toastr?.error?.(error.message, 'CloudMoon · 云月 · 加速'); }
-                finally { select.disabled = false; }
-            });
-            const preview = createButton('试听', 'fa-solid fa-volume-low', async () => {
-                if (this.settings.generationSound !== true) {
-                    globalThis.toastr?.info?.('请先开启「生成完成提示音」。', 'CloudMoon · 云月 · 加速');
-                    return;
-                }
-                const ready = await this.resourceOptions.previewGenerationSound();
-                if (!ready) globalThis.toastr?.info?.('浏览器暂时未允许声音，请在当前页面再点一次试听；静音或后台限制也可能影响播放。', 'CloudMoon · 云月 · 加速');
-            }, 'cla-feature-action');
-            preview.setAttribute('aria-label', '试听提示音');
-            const volumeLabel = document.createElement('label'); volumeLabel.className = 'cla-sound-volume';
-            const volume = document.createElement('input'); volume.type = 'range';
-            volume.min = '0'; volume.max = '100'; volume.step = '1';
-            volume.value = String(this.settings.generationSoundVolume ?? 100);
-            volume.setAttribute('aria-label', '提示音音量');
-            const value = document.createElement('output');
-            const updateVolume = () => { value.textContent = `${volume.value}%`; volume.setAttribute('aria-valuetext', `${volume.value}%`); };
-            updateVolume(); volume.addEventListener('input', updateVolume);
-            volume.addEventListener('change', async () => {
-                const previous = this.settings.generationSoundVolume ?? 100; volume.disabled = true;
-                try { await this.onSettingChange('generationSoundVolume', Number(volume.value)); }
-                catch (error) { volume.value = String(previous); updateVolume(); globalThis.toastr?.error?.(error.message, 'CloudMoon · 云月 · 加速'); }
-                finally { volume.disabled = false; }
-            });
-            volumeLabel.append(document.createTextNode('音量'), volume, value);
-            controls.append(select, preview, volumeLabel);
+            mountSoundControls(controls, this, createButton);
         } else if (key === 'generationNotification' && this.resourceOptions?.getPush) {
             this.notificationState = controls;
             this.resourceOptions.getPush().then(push => {
                 if (controls !== this.notificationState) return;
                 this.push = push;
                 push.mount(controls, createButton);
-            }).catch(() => { controls.textContent = '通知模块加载失败。'; });
+                push.showPanel(this.notificationVisible);
+            }).catch(error => {
+                if (controls !== this.notificationState) return;
+                controls.textContent = '通知模块加载失败。';
+                console.warn('[CloudMoon] 通知模块加载失败', error);
+            });
         } else if (key === 'exportOptimization' && this.resourceOptions?.openExport) {
             controls.append(createButton('快速导出', 'fa-solid fa-arrow-up-right-from-square', async () => {
                 if (this.settings.exportOptimization !== true) {
@@ -538,23 +494,14 @@ export class SettingsPanel {
         return controls;
     }
 
-    updateNotificationStatus() {
-        this.push?.render?.();
-    }
-
     startNotificationStatus() {
-        this.updateNotificationStatus();
-        if (!this.notificationState || this.notificationStatusListener) return;
-        this.notificationStatusListener = () => { if (!document.hidden) { this.updateNotificationStatus(); void this.push?.refresh(); } };
-        window.addEventListener('focus', this.notificationStatusListener);
-        document.addEventListener('visibilitychange', this.notificationStatusListener);
+        this.notificationVisible = true;
+        this.push?.showPanel(true);
     }
 
     stopNotificationStatus() {
-        if (!this.notificationStatusListener) return;
-        window.removeEventListener('focus', this.notificationStatusListener);
-        document.removeEventListener('visibilitychange', this.notificationStatusListener);
-        this.notificationStatusListener = null;
+        this.notificationVisible = false;
+        this.push?.showPanel(false);
     }
 
     stopChatDisplay() {
@@ -565,7 +512,7 @@ export class SettingsPanel {
     }
 
     refresh({ opening = false } = {}) {
-        if (this.activePage === 'mini-features') this.updateNotificationStatus();
+        if (this.activePage === 'mini-features') this.push?.render?.();
         if (!this.root || this.activePage !== 'main' || (!opening && this.drawerIcon?.classList.contains('down'))) return;
         if (this.refreshPromise) return this.refreshPromise;
         const root = this.root;
@@ -599,7 +546,7 @@ export class SettingsPanel {
         this.performanceDiagnostics?.stop();
         this.stopChatDisplay();
         this.root?.remove();
-        if (this.push) this.push.render = null;
+        this.push?.unmount();
         this.push = this.notificationState = null;
         this.pages = null;
         this.refreshPromise = null;

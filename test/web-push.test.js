@@ -233,3 +233,27 @@ test('same watcher keeps the cue but selects only one notification path per gene
     feedback.stop();
     assert.equal(events.size, 0);
 });
+
+test('device status shares one foreground listener and request, discards a late response after unmount', async () => {
+    const listeners = new Set();
+    const w = { addEventListener(type) { assert.ok(!listeners.has(type)); listeners.add(type); },
+        removeEventListener(type) { listeners.delete(type); } };
+    w.document = w;
+    const device = new WebPushDevice({ w });
+    let resolveStatus, calls = 0, renders = 0;
+    device.api = () => { calls++; return new Promise(resolve => { resolveStatus = resolve; }); };
+    device.render = () => { renders++; };
+    device.listen(true);
+    device.showPanel(true);
+    device.listen(true);
+    const pending = device.refresh();
+    assert.equal(calls, 1);
+    assert.equal(listeners.size, 3);
+    device.listen(false);
+    device.unmount();
+    assert.equal(listeners.size, 0);
+    resolveStatus({ available: true, devices: [] });
+    await pending;
+    assert.equal(device.server, null);
+    assert.equal(renders, 1);
+});

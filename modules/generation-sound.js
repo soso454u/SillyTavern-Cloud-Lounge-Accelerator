@@ -1,3 +1,4 @@
+import { normalizeGenerationSoundVolume } from '../client-core.js';
 import { GenerationCompletionWatcher } from './generation-completion-watcher.js';
 import { IosGenerationAudio } from './ios-generation-audio.js';
 import { isIosFamily } from '../utils/device-profile.js';
@@ -33,8 +34,7 @@ export class GenerationSound {
     configure(settings) {
         this.soundEnabled = settings.generationSound === true;
         this.preset = Object.hasOwn(TONES, settings.generationSoundPreset) ? settings.generationSoundPreset : 'soft';
-        const volume = settings.generationSoundVolume;
-        this.volume = Number.isFinite(volume) ? Math.round(Math.max(0, Math.min(100, volume))) : 100;
+        this.volume = normalizeGenerationSoundVolume(settings.generationSoundVolume);
         this.updateAudioRecovery();
         if (!this.soundEnabled) this.releaseAudio();
     }

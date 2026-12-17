@@ -159,3 +159,7 @@ export function connectionAllowsWarmup(connection) {
     if (connection.saveData === true) return false;
     return !['slow-2g', '2g'].includes(connection.effectiveType);
 }
+
+export function normalizeGenerationSoundVolume(value) {
+    return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
+}

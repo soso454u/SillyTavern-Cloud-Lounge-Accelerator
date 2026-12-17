@@ -20,24 +20,50 @@ export class WebPushDevice {
         this.notification = notification;
         this.w = notification.w;
         this.headers = headers;
+        this.listening = this.panelVisible = false;
         this.foreground = () => { if (!this.w.document.hidden) void this.refresh(); };
     }
     listen(enabled) {
-        const method = enabled ? 'addEventListener' : 'removeEventListener';
+        this.notifications = enabled;
+        this.syncListeners();
+    }
+    showPanel(visible) {
+        if (visible === this.panelVisible) return;
+        this.panelVisible = visible;
+        this.w[visible ? 'addEventListener' : 'removeEventListener']('focus', this.foreground);
+        this.syncListeners();
+        if (visible) { this.render?.(); void this.refresh(); }
+    }
+    unmount() {
+        this.showPanel(false);
+        this.render = null;
+    }
+    syncListeners() {
+        const active = Boolean(this.notifications || this.panelVisible);
+        if (active === this.listening) return;
+        this.listening = active;
+        const method = active ? 'addEventListener' : 'removeEventListener';
         this.w.document[method]('visibilitychange', this.foreground);
         this.w[method]('pageshow', this.foreground);
-        if (enabled) void this.refresh();
+        if (active) void this.refresh();
+        else {
+            this.readController?.abort();
+            this.pending = this.readController = null;
+            this.server = null;
+            this.active = false;
+        }
     }
     unsupported() {
         return this.notification.environment() || (!this.w.navigator?.serviceWorker || !this.w.PushManager
             || !this.w.MessageChannel ? '环境不支持 Web Push。' : '');
     }
-    async api(action, body = {}) {
+    async api(action, body = {}, signal) {
         const response = await this.w.fetch('/api/plugins/cloud-lounge-accelerator/push/' + action, {
             method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: this.headers(), body: JSON.stringify(body),
-            signal: AbortSignal.timeout(45000),
+            signal: signal ?? AbortSignal.timeout(45000),
         });
         const result = await response.json().catch(() => null);
+        signal?.throwIfAborted();
         if (!response.ok || !result?.ok || result.protocol !== 1) {
             throw Error(result?.error || '请安装或更新 CloudMoon 服务端至 2.8.0。');
         }
@@ -64,13 +90,19 @@ export class WebPushDevice {
     }
     refresh() {
         if (this.pending) return this.pending;
-        this.pending = this.read().finally(() => { this.pending = null; });
+        const controller = this.readController = new AbortController();
+        const timer = setTimeout(() => controller.abort(new DOMException('推送状态读取超时', 'TimeoutError')), 45000);
+        this.pending = this.read(controller.signal).finally(() => {
+            clearTimeout(timer);
+            if (this.readController === controller) this.pending = this.readController = null;
+        });
         return this.pending;
     }
-    async read() {
+    async read(signal) {
         this.error = '';
         try {
-            const server = await this.api('status');
+            const server = await this.api('status', {}, signal);
+            signal.throwIfAborted();
             const reg = !this.unsupported() && await this.registration(false);
             const sub = await reg?.pushManager?.getSubscription();
             const id = await deviceId(sub);
@@ -78,16 +110,19 @@ export class WebPushDevice {
             const active = Boolean(entry && server.available && this.notification.status().state === 'granted'
                 && matchesKey(sub, applicationKey(server.publicKey)) && reg.active
                 && await this.notification.supportsClick(reg.active, this.notification.epoch, true));
+            signal.throwIfAborted();
             // Publish a consistent snapshot even when a generation starts during refresh.
             Object.assign(this, { server, id, active });
             if (sub && !this.active) this.error = '本机订阅失效、密钥已轮换或 Worker 过旧，请重新订阅。';
             if (entry?.failure) this.error = '上次推送失败，请测试或重新订阅。';
             if (reg && reg.getNotifications) {
                 for (const note of await reg.getNotifications().catch(() => [])) {
+                    if (signal.aborted) return;
                     if (note.data?.push && note.data.expires <= Date.now()) note.close();
                 }
             }
         } catch (error) {
+            if (signal.aborted && signal.reason?.name !== 'TimeoutError') return;
             this.server = null; this.active = false; this.error = error.message;
         }
         this.render?.();
@@ -133,7 +168,7 @@ export class WebPushDevice {
         permission.setAttribute('role', 'status');
         const authorize = button('授权系统通知', 'fa-solid fa-bell', async () => {
             await this.notification.requestPermission();
-            await this.refresh();
+            if (this.listening) await this.refresh();
         }, 'cla-feature-action');
         controls.append(authorize, button('测试通知', 'fa-solid fa-paper-plane', async () => {
             const result = await this.notification.show({ test: true });
@@ -147,7 +182,7 @@ export class WebPushDevice {
             if (this.busy) return;
             this.busy = true;
             try { await fn(); }
-            finally { this.busy = false; await this.pending; await this.refresh(); }
+            finally { this.busy = false; await this.pending; if (this.listening) await this.refresh(); }
         }, 'cla-feature-action');
         const details = document.createElement('details'), summary = document.createElement('summary');
         summary.textContent = '管理设备';
@@ -176,6 +211,5 @@ export class WebPushDevice {
                 () => this.remove(item.id))));
         };
         this.render();
-        void this.refresh();
     }
 }
