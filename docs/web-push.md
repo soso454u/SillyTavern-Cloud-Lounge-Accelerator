@@ -1,10 +1,10 @@
-# CloudMoon 2.8.0 后台生成通知
+# CloudMoon 2.8.1 后台生成通知
 
 本地通知和提示音可继续独立使用。Web Push 默认关闭，需管理员先部署，再由每台设备主动订阅。Web Push 只能通知服务器已经确认的回复。锁屏或切换应用导致连接中断时，酒馆仍可能停止生成。
 
 ## 支持范围
 
-| 条件 | 2.8.0 的处理 |
+| 条件 | 2.8.1 的处理 |
 | --- | --- |
 | 酒馆 1.19.1，`82b64a45c`，安装下方补丁 | 支持 Chat Completions 的 OpenAI、Custom、OpenRouter，要求标准单选文本响应 |
 | 普通回复、Swipe、重新生成、继续 | 只接受有实际正文、正常 stop 的回复，流式还须有完整的 SSE 结束事件 |
@@ -15,9 +15,33 @@
 
 同一代回复只选用一种系统通知。本机已订阅且请求匹配时，保留提示音，由推送 Worker 显示系统通知，前台也可能看到这一条。未订阅的设备在页面还运行且失焦或隐藏时可用本地通知。已交给推送的回复即使投递失败也不会补发本地通知，以免重复。服务器确认上游完成不代表聊天已保存。
 
-## 管理员部署
+## 一键安装或更新
 
-1. 更新 UI 扩展和 `plugins/cloud-lounge-accelerator` 两份代码到 2.8.0。现有更新和安装脚本不修改酒馆生成源码，也不安装推送依赖。只用原功能的用户可跳过以下步骤。
+只需要普通通知的用户无需执行以下命令。服务器管理员需先确认酒馆 1.19.1 已成功启动过，有 Git、Node.js 20+ 和 npm，已配置 HTTPS、酒馆账户（`enableUserAccounts: true`）、登录密码和原生 CSRF 保护。使用单个酒馆进程，备份并停服后用运行酒馆的系统用户执行。脚本不会改变登录方式或自动重启服务。
+
+进入酒馆根目录。把 `admin@example.org` 换成管理员的联系邮箱或公开的 HTTPS 联系地址，供推送服务商联系使用。不要填写密码、API Key 或含查询参数的地址。
+
+**Linux、macOS、Termux、1Panel / Docker 容器内**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.sh | bash -s -- --web-push admin@example.org
+```
+
+**Windows PowerShell**
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.ps1'))) -WebPush 'admin@example.org'
+```
+
+安装器沿用原来的前后端更新和配置备份流程。仅指定推送选项时，才校验酒馆版本和原生文件摘要、在服务端插件中安装锁定的生产依赖、创建或复用推送密钥，并自动备份和应用补丁。相同补丁不会重复应用。版本不匹配、路由已自行修改或旧密钥损坏时停止，不会强制覆盖。原版路由备份位于 `.cloud-lounge-accelerator/backups/chat-completions.1.19.1.original.js`。
+
+脚本从酒馆根目录的 `config.yaml` 读取 `dataRoot`，默认使用 `./data`，优先使用 `SILLYTAVERN_DATAROOT`。如果启动时传了 `--dataRoot`，请在运行安装器时用该环境变量指定同一绝对路径。自定义配置文件或全局模式请用下方手动步骤。容器重建须保留数据卷，重新安装丢失的插件和补丁。原有环境变量 `CLA_PUSH_SUBJECT` 优先于安装器保存的联系方式。
+
+**重启酒馆后，每台设备只需在小功能里打开「生成完成系统通知」，点击「启用本机后台推送」并允许系统通知。** iPhone 请从主屏幕 Web App 进入。
+
+## 手动部署（已一键安装可跳过）
+
+1. 更新 UI 扩展和 `plugins/cloud-lounge-accelerator` 两份代码到 2.8.1。
 2. 确认 Node.js 20+、HTTPS、酒馆 `enableServerPlugins: true`、`enableUserAccounts: true` 和原生 CSRF 保护。请在酒馆账户管理中妥善设置登录密码。使用单个酒馆服务进程。先备份配置和数据，停止服务。
 3. 在酒馆根目录执行以下命令。把 `$PWD/data` 换成当前服务实际使用的私有 DATA_ROOT 绝对路径。用运行酒馆的系统用户执行，不要指向 public、扩展目录或 Git 仓库。部署脚本只需在服务端插件目录安装生产依赖。
 
@@ -42,7 +66,7 @@ git apply --check "$PATCH" && git apply "$PATCH"
 
 ### 数据和密钥
 
-- `DATA_ROOT/_cloudmoon-push/` 权限 0700，内含 `vapid.json` 和 `subscriptions.json`，文件权限 0600。目录和文件不能是符号链接。请使用支持权限、硬链接和原子重命名的私有文件系统。密钥和订阅以私有文件保存，备份须加密并限制访问。不要把它们提交或粘贴进诊断信息。
+- `DATA_ROOT/_cloudmoon-push/` 权限 0700，内含 `vapid.json`、`subscriptions.json` 和一键安装的 `contact.json`，文件权限 0600。Windows 通过 NTFS 访问控制保护新目录，已有目录权限过宽时停止。目录和文件不能是符号链接。请使用支持权限、硬链接和原子重命名的私有文件系统。密钥和订阅以私有文件保存，备份须加密并限制访问。不要把它们提交或粘贴进诊断信息。
 - 升级、迁移和重建时保留整个目录。丢失密钥先从备份恢复。确需轮换时，先注销设备，停服，把旧密钥移到安全的离线备份位置，再运行初始化命令并重启。旧公钥对应的设备不会收到新推送，每台设备要重新点启用。
 - 订阅按登录账户绑定，最多 16 台。接口仅返回设备摘要、绑定时间、失败状态和 VAPID 公钥。请勿在反代或调试工具记录订阅请求体。不要让多个实例并发写同一份文件。
 
@@ -58,14 +82,20 @@ iPhone／iPad 需要 iOS／iPadOS 16.4 或更新版本。用 Safari 打开 HTTPS
 
 ### 回退
 
-停服，在酒馆根目录执行。升级酒馆前也应先回退，并核对新版本是否有对应补丁。检查失败时保留现场，避免覆盖其他修改。
+需要彻底停收时先在设备管理中注销。停止酒馆，在酒馆根目录执行下方命令。它会校验并移除匹配的补丁，保留密钥、订阅和联系方式。升级酒馆前也应先回退。
+
+```sh
+node plugins/cloud-lounge-accelerator/scripts/setup-web-push.mjs --undo
+```
+
+使用旧版手动部署时也可以按下方方式回退。检查失败时保留现场，避免覆盖其他修改。
 
 ```sh
 PATCH=plugins/cloud-lounge-accelerator/patches/sillytavern/1.19.1-web-push.patch
 git apply -R --check "$PATCH" && git apply -R "$PATCH"
 ```
 
-移除 `CLA_PUSH_SUBJECT` 后重启即可仅用本地通知。如需回退插件，两端一起恢复到原版 2.7.2。保留私有目录以便恢复，无需清除酒馆数据。
+移除补丁后重启即可仅用本地通知，单独删除环境变量不会清除已保存的联系方式。如需回退插件，两端一起恢复到原版 2.7.2。保留私有目录以便恢复，无需清除酒馆数据。
 
 ## 确认机制与验证边界
 

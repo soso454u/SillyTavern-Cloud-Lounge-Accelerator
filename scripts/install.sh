@@ -10,6 +10,7 @@ ENABLE_LAZY_CHARACTERS=0
 ENABLE_KEEP_ALIVE=0
 ENABLE_FAST_START=0
 ENABLE_CHAT_COMPRESSION=1
+PUSH_CONTACT=""
 
 usage() {
     cat <<'EOF'
@@ -21,6 +22,7 @@ CloudMoon · 云月 · 加速一键安装/更新器
 
 选项：
   --root PATH          指定 SillyTavern 根目录
+  --web-push CONTACT   可选，传管理员邮箱或 HTTPS 联系地址，安装依赖、生成密钥并给酒馆 1.19.1 打补丁
   --keep-alive         开启 HTTP/HTTPS Keep-Alive；网络异常时请关闭
   --lazy-characters    开启角色卡懒加载；旧扩展和模糊搜索可能受影响
   --fast-start         同时开启上面两项（普通安装默认不开启）
@@ -46,6 +48,11 @@ while (($# > 0)); do
         --root)
             (($# >= 2)) || die '--root 后缺少路径'
             ROOT_ARGUMENT="$2"
+            shift 2
+            ;;
+        --web-push)
+            [[ -n "${2:-}" && "$2" != -* ]] || die '--web-push 后请填写管理员联系邮箱或 HTTPS 联系地址'
+            PUSH_CONTACT="$2"
             shift 2
             ;;
         --lazy-characters)
@@ -174,6 +181,14 @@ if ((ENABLE_LAZY_CHARACTERS == 1)); then
 fi
 install_or_update_repository "$SERVER_PLUGIN_DIRECTORY" '服务端插件'
 install_or_update_repository "$UI_EXTENSION_DIRECTORY" '全局 UI 扩展'
+if [[ -n "$PUSH_CONTACT" ]]; then
+    require_command npm
+    info '正在校验酒馆 1.19.1 和账户配置，准备安装后台推送'
+    push_setup="$SERVER_PLUGIN_DIRECTORY/scripts/setup-web-push.mjs"
+    node "$push_setup" --check "$PUSH_CONTACT"
+    npm ci --prefix "$SERVER_PLUGIN_DIRECTORY" --omit=dev --ignore-scripts --no-audit --no-fund
+    node "$push_setup" --install "$PUSH_CONTACT"
+fi
 update_config "$SILLYTAVERN_DIRECTORY/config.yaml"
 
 [[ -f "$SERVER_PLUGIN_DIRECTORY/server/index.js" ]] || die '服务端插件验证失败'
