@@ -11,6 +11,8 @@ export class GenerationNotification {
         this.tag = `cloudmoon-generation-${Math.random().toString(36).slice(2)}`;
         this.epoch = 0; this.enabled = false;
         this.cancellations = new Set();
+        this.sequence = 0;
+        this.persistentWorkers = new Map();
     }
     environment() {
         const w = this.w, nav = w.navigator;
@@ -120,14 +122,19 @@ export class GenerationNotification {
         if (!(this.current(epoch, test) && isValid())) return { ok: false, detail: '生成完成通知仅在页面处于后台或窗口失焦时发送。' };
         const url = new URL(this.w.location.href);
         // No role name, message text, query parameters or fragment in payload.
-        const options = { body: BODY, tag: `${this.tag}-${epoch}`, silent: true,
+        const options = { body: BODY, tag: `${this.tag}-${epoch}-${++this.sequence}`, silent: true,
             data: { cloudmoon: true, url: url.origin + url.pathname } };
         try {
             if (!this.mobile) {
                 try {
                     this.closeDesktop();
-                    return await this.showDesktop(options, () => this.current(epoch, test) && isValid());
+                    const result = await this.showDesktop(options, () => this.current(epoch, test) && isValid());
+                    // A timeout is ambiguous. Only a confirmed error permits another display attempt.
+                    if (!result.displayFailed || !this.w.navigator?.serviceWorker) return result;
                 } catch { /* Some browsers require persistent SW notifications. */ }
+                if (!this.current(epoch, test) || !isValid() || this.status().state !== 'granted') {
+                    return { ok: false, detail: '通知已取消。' };
+                }
             }
             if (!this.registrationPromise) {
                 const pending = this.registration(epoch).finally(() => {
@@ -138,9 +145,9 @@ export class GenerationNotification {
             const registration = await this.registrationPromise;
             if (!(this.current(epoch, test) && isValid())) return { ok: false, detail: '通知已取消。' };
             if (!registration || typeof registration.showNotification !== 'function') throw new Error('当前环境无法启用系统通知 Worker，请检查浏览器支持、CSP 和站点设置。');
-            this.lastRegistration = registration;
             await registration.showNotification(TITLE, options);
-            if (!(this.current(epoch, test) && isValid())) { await this.closePersistent(registration, options.tag); return { ok: false, detail: '通知已取消。' }; }
+            if (!(this.current(epoch, test) && isValid())) { await this.closePersistent(registration, { tag: options.tag }); return { ok: false, detail: '通知已取消。' }; }
+            this.persistentWorkers.set(registration.scope, registration);
             this.error = ''; return { ok: true };
         } catch (error) {
             if (epoch !== this.epoch) return { ok: false, detail: '通知已取消。' };
@@ -168,7 +175,7 @@ export class GenerationNotification {
             };
             notification.onerror = () => {
                 this.error = '系统通知未显示，请检查浏览器和系统通知设置。';
-                finish({ ok: false, detail: this.error }); this.closeDesktop();
+                finish({ ok: false, displayFailed: true, detail: this.error }); this.closeDesktop();
             };
             timer = this.w.setTimeout(() => {
                 this.error = '浏览器未确认通知显示，请检查系统通知设置。';
@@ -183,17 +190,20 @@ export class GenerationNotification {
         const notification = this.desktop; this.desktop = null;
         if (notification) { notification.onclick = notification.onclose = notification.onshow = notification.onerror = null; notification.close(); }
     }
-    async closePersistent(registration, tag) {
-        try { for (const item of await registration.getNotifications({ tag })) item.close(); }
-        catch { /* Worker may already be gone. Never touch another tab's tag. */ }
+    async closePersistent(registration, { tag, prefix }) {
+        try {
+            for (const item of await registration.getNotifications(tag ? { tag } : {})) {
+                if (tag ? item.tag === tag : item.tag?.startsWith(prefix)) item.close();
+            }
+        } catch { /* Worker may already be gone. Never touch another tab's tag. */ }
     }
     stop() {
-        const tag = `${this.tag}-${this.epoch}`;
+        const prefix = `${this.tag}-${this.epoch}-`;
         this.enabled = false; this.epoch++;
         for (const cancel of [...this.cancellations]) cancel();
         this.registrationPromise = null; this.registrationCache = null;
         this.closeDesktop();
-        if (this.lastRegistration) void this.closePersistent(this.lastRegistration, tag);
-        this.lastRegistration = null;
+        for (const worker of this.persistentWorkers.values()) void this.closePersistent(worker, { prefix });
+        this.persistentWorkers.clear();
     }
 }
