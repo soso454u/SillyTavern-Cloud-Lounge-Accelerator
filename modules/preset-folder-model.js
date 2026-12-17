@@ -3,17 +3,29 @@ import { findPresetSections, isPresetBoundary, removeCrossed } from './preset-se
 export const PRESET_GROUPS_KEY = 'cloud_lounge_accelerator_preset_groups';
 export const PRESET_GROUPS_SCHEMA = 5;
 
+function hasBody(entry) {
+    return typeof entry.content === 'string' && /\S/u.test(entry.content);
+}
+
 // One active preset only. Keep primitive layout inputs, never a prompts/order
 // array or editor context. Names/order/metadata are compared by value so native
 // in-place edits and replacement arrays both invalidate the layout.
 export class PresetLayoutCache {
     get(entries, meta, scope) {
-        const names = entries.map(({ identifier, name, content, marker }) => ({ identifier, name,
-            hasContent: typeof content === 'string' && !!content.trim(), marker: marker === true }));
-        const key = JSON.stringify([scope, names, meta.manual, meta.names, meta.hidden, meta.automaticSubgroups, meta.autoContinue === true]);
-        if (key === this.key) return this.layout;
+        // Only metadata needs a structural key. On hits compare primitive
+        // fields in place, without building or serializing the entire list.
+        const key = JSON.stringify([scope, meta.manual, meta.names, meta.hidden, meta.automaticSubgroups, meta.autoContinue === true]);
+        if (key === this.key && entries.length === this.rows.length && entries.every((entry, i) => {
+            const row = this.rows[i];
+            return row.identifier === entry.identifier && row.name === entry.name
+                && row.marker === (entry.marker === true) && row.hasContent === hasBody(entry);
+        })) return this.layout;
+        const rows = entries.map(entry => ({ identifier: entry.identifier, name: entry.name,
+            hasContent: hasBody(entry), marker: entry.marker === true }));
+        const layout = folderLayout(rows, meta.manual, meta.names, meta.hidden, meta);
         this.key = key;
-        this.layout = folderLayout(names, meta.manual, meta.names, meta.hidden, meta);
+        this.rows = rows;
+        this.layout = layout;
         const index = nodes => {
             const ids = [], subs = [];
             for (const node of nodes) {
@@ -29,7 +41,7 @@ export class PresetLayoutCache {
         index(this.layout);
         return this.layout;
     }
-    clear() { this.key = this.layout = null; }
+    clear() { this.key = this.rows = this.layout = null; }
 }
 
 // manual: [{ start: identifier, end: identifier, name }]. Manual groups are
@@ -108,7 +120,7 @@ export function folderLayout(entries, manual = [], names = {}, hidden = [], { au
     for (const node of roots) {
         if (node.children) { previous = node; standalone = null; continue; }
         const entry = node.entry;
-        const hasContent = entry.hasContent ?? (typeof entry.content === 'string' && !!entry.content.trim());
+        const hasContent = entry.hasContent ?? hasBody(entry);
         const ordinary = hasContent && !entry.marker && !node.marker && !isPresetBoundary(entry.name);
         if (ordinary) {
             node.unassigned = true;

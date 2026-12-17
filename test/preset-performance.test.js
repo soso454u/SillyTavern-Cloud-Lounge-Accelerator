@@ -150,3 +150,23 @@ test('native positions are deferred only during safe setup and restored before n
     assert.throws(() => withPresetHandleBatch(list, () => { throw Error('setup'); }, jquery, { deferPositions: true }));
     assert.equal(prototype.refreshPositions, native);
 });
+
+test('layout hits reuse the primitive row snapshot without serializing the row list', t => {
+    const rows = Array.from({ length: 1200 }, (_, i) => ({ identifier: 'row-' + i, name: 'fixture-' + i, content: 'private body' }));
+    const cache = new PresetLayoutCache();
+    const layout = cache.get(rows, {}, 'fixture');
+    const previous = cache.rows;
+    const stringify = JSON.stringify;
+    let serialized = 0;
+    t.mock.method(JSON, 'stringify', (...args) => {
+        const result = stringify(...args);
+        serialized += result.length;
+        return result;
+    });
+    const hit = cache.get(rows, {}, 'fixture');
+    assert.equal(hit, layout);
+    assert.equal(cache.rows, previous);
+    assert.ok(serialized < 100, 'only the small metadata key is serialized');
+    cache.clear();
+    assert.equal(cache.rows, null);
+});
