@@ -256,7 +256,7 @@ async function changeChatOptimization(enabled, current) {
 
 async function changeInteractionOptimization(enabled, current) {
     if (enabled && appReady) await current.interactionOptimizer.start();
-    else current.interactionOptimizer.stop();
+    else await current.interactionOptimizer.stop();
 }
 
 async function changeChatPageSize(value, current) {

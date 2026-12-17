@@ -33,21 +33,26 @@ export class InteractionOptimizer {
         void this.loadDiagnostics().then(diagnostics => {
             if (this.started && generation === this.generation) diagnostics.start();
         }).catch(error => console.debug('[CloudMoon · 云月 · 加速] 交互诊断加载失败', error));
-        const presetDragGuardActive = this.presetDragGuard.start();
-        const topDrawersActive = this.topDrawers.start();
+        const start = async key => {
+            try {
+                if (key === 'inputReveal') {
+                    if (!isIosWebKitTouch()) return false;
+                    const { InputRevealGuard } = await import('./interaction-diagnostics.js');
+                    if (!this.started || generation !== this.generation) return false;
+                    this.inputReveal = new InputRevealGuard({ restoreLayout: restoreNativeInputLayout });
+                }
+                return await this[key].start();
+            } catch (error) {
+                if (this.started && generation === this.generation) await this.stopFeature(key);
+                if (error?.name !== 'AbortError') console.warn('[CloudMoon] 交互功能启动失败', key, error);
+                return false;
+            }
+        };
+        const presetDrag = start('presetDragGuard');
+        const topDrawers = start('topDrawers');
         restoreNativeInputLayout();
-        const [promptToggleActive, recoveryGuardActive, mobileGuardActive, inputRevealActive] = await Promise.all([
-            this.promptToggle.start(),
-            this.recoveryGuard.start(),
-            this.mobileGuard.start(),
-            (async () => {
-                if (!isIosWebKitTouch()) return false;
-                const { InputRevealGuard } = await import('./interaction-diagnostics.js');
-                if (!this.started || generation !== this.generation) return false;
-                this.inputReveal = new InputRevealGuard({ restoreLayout: restoreNativeInputLayout });
-                return this.inputReveal.start();
-            })(),
-        ]);
+        const [presetDragGuardActive, topDrawersActive, promptToggleActive, recoveryGuardActive, mobileGuardActive, inputRevealActive] =
+            await Promise.all([presetDrag, topDrawers, start('promptToggle'), start('recoveryGuard'), start('mobileGuard'), start('inputReveal')]);
         if (!this.started || generation !== this.generation) return;
         this.features = { topDrawersActive, promptToggleActive, presetDragGuardActive, recoveryGuardActive, mobileGuardActive, inputRevealActive };
         this.emitStatus();
@@ -87,25 +92,20 @@ export class InteractionOptimizer {
         this.onStatus?.('interaction', status || '原生');
     }
 
-    stopFeatures() {
-        this.diagnostics?.stop();
-        this.promptToggle.stop();
-        this.presetDragGuard.stop();
-        this.topDrawers.stop();
-        this.recoveryGuard.stop();
-        this.mobileGuard.stop();
-        this.inputReveal?.stop();
-        this.inputReveal = null;
-        restoreNativeInputLayout();
+    async stopFeature(key) {
+        try { await this[key]?.stop(); }
+        catch (error) { console.warn('[CloudMoon] 交互功能清理失败', key, error); }
     }
 
     stop() {
         if (!this.started) return;
         this.started = false;
-        this.stopFeatures();
-        this.features = null;
-        this.lastRecovery = null;
+        const pending = ['diagnostics', 'promptToggle', 'presetDragGuard', 'topDrawers', 'recoveryGuard', 'mobileGuard', 'inputReveal']
+            .map(key => this.stopFeature(key));
+        this.inputReveal = this.features = this.lastRecovery = null;
         this.recoveryCount = 0;
+        restoreNativeInputLayout();
+        return Promise.all(pending);
     }
 
     loadDiagnostics() {
