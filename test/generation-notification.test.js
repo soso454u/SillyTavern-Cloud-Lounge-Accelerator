@@ -71,6 +71,7 @@ test('mobile keeps foreign root worker and uses a narrow extension scope; regist
     assert.equal((await f.notification.show()).ok, true);
     assert.equal((await f.notification.show()).ok, true);
     assert.equal(registrations, 1); assert.equal(enumerations, 1);
+    assert.notEqual(f.shown[0].options.tag, f.shown[1].options.tag, 'separate replies must not silently replace one another');
 });
 
 test('CloudMoon cache worker is preferred only after capability acknowledgement; ownership is exact', async t => {
@@ -202,7 +203,7 @@ test('disable during showNotification closes the late notification using its old
     const oldEpoch = f.notification.epoch, pending = f.notification.show();
     await started; f.notification.stop(); f.notification.setEnabled(true); release();
     assert.equal((await pending).ok, false); assert.equal(closed, 1);
-    assert.equal(items[0].tag, `${f.notification.tag}-${oldEpoch}`);
+    assert.ok(items[0].tag.startsWith(`${f.notification.tag}-${oldEpoch}-`));
 });
 
 test('one watcher keeps local delivery available after a sound error and cancels stale sessions', t => {
@@ -229,4 +230,54 @@ test('one watcher keeps local delivery available after a sound error and cancels
     assert.equal(valid(), false);
     feedback.stop();
     assert.equal(events.size, 0);
+});
+
+test('desktop onerror falls back once, while success, timeout and return to foreground never resend', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const f = fixture(t);
+    const sent = [];
+    f.w.navigator.serviceWorker = {};
+    f.notification.registration = async () => ({
+        async showNotification(_title, options) { sent.push(options.tag); },
+        async getNotifications() { return []; },
+    });
+    f.notification.setEnabled(true);
+    await f.notification.requestPermission();
+    const first = f.notification.show();
+    f.shown[0].onerror();
+    assert.equal((await first).ok, true);
+    assert.deepEqual(sent, [f.shown[0].options.tag]);
+    assert.equal(f.notification.status().detail, '');
+    assert.equal((await f.notification.show()).ok, true);
+    const timed = f.notification.show();
+    t.mock.timers.tick(5000);
+    assert.equal((await timed).ok, false);
+    const stale = f.notification.show();
+    f.shown.at(-1).onerror();
+    f.w.document.hidden = false;
+    assert.equal((await stale).ok, false);
+    assert.equal(sent.length, 1);
+});
+
+test('disabling closes only this tab’s local notifications from the previous lifecycle', async t => {
+    const f = fixture(t, true);
+    const items = [], closed = [];
+    const registration = {
+        async showNotification(_title, { tag }) { items.push({ tag, close: () => closed.push(tag) }); },
+        async getNotifications({ tag } = {}) { return items.filter(item => !tag || item.tag === tag); },
+    };
+    f.w.navigator.serviceWorker = {};
+    f.notification.registration = async () => registration;
+    f.notification.setEnabled(true);
+    await f.notification.requestPermission();
+    await f.notification.show();
+    await f.notification.show();
+    const own = items.map(item => item.tag);
+    for (const tag of ['cloudmoon-push-other', 'cloudmoon-generation-elsewhere-1-1']) {
+        items.push({ tag, close: () => closed.push(tag) });
+    }
+    f.notification.stop();
+    f.notification.setEnabled(true);
+    await f.notification.show();
+    assert.deepEqual(closed, own);
 });
