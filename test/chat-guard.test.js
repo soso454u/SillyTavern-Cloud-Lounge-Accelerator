@@ -254,3 +254,32 @@ test('retention pressure stays in the panel without generating warnings or stora
     assert.equal(guard.getStatus().storageError, 'QuotaExceededError');
     assert.equal(notices.length, 1);
 });
+
+test('disable during native account lookup cannot install save hooks or reopen storage', async t => {
+    const { guard, store, handlers } = fixture(t);
+    let release;
+    guard.getAccountHandle = () => new Promise(resolve => { release = resolve; });
+    const starting = guard.start();
+    await guard.stop();
+    release('fixture-user');
+    assert.equal(await starting, false);
+    assert.equal(store.db, false);
+    assert.equal(handlers.size, 0);
+    assert.equal(guard.account ?? null, null);
+});
+
+test('stop drains captured work even when no draft is dirty', async t => {
+    const { guard, store } = fixture(t);
+    await guard.start();
+    await guard.queue;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let openDuringWrite;
+    guard.enqueue(async () => { await gate; openDuringWrite = store.db; });
+    const stopping = guard.stop();
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+    await stopping;
+    assert.equal(openDuringWrite, true);
+    assert.equal(store.db, false);
+});

@@ -27,19 +27,30 @@ export class ChatGuard {
     }
 
     async start() {
-        if (this.stopPromise) await this.stopPromise;
+        if (this.stopPromise) {
+            const generation = this.generation;
+            await this.stopPromise;
+            if (generation !== this.generation) return false;
+        }
         if (this.started) return true;
         if (!this.eventSource?.on || !this.getAccountHandle || !this.store) return false;
         const generation = ++this.generation;
         try {
             this.getContext();
             const handle = await this.getAccountHandle();
-            if (typeof handle !== 'string' || !handle) throw new Error('无法确认当前酒馆账户');
-            this.account = await sha256Text(handle);
-            await this.prepareStorage();
-            const created = await this.store.open();
-            if (created && this.status.bytes > 0) this.onStorageUnavailable('浏览器本地备份已被清空或重新创建');
             if (generation !== this.generation) return false;
+            if (typeof handle !== 'string' || !handle) throw new Error('无法确认当前酒馆账户');
+            const account = await sha256Text(handle);
+            if (generation !== this.generation) return false;
+            await this.prepareStorage(generation);
+            if (generation !== this.generation) return false;
+            const created = await this.store.open();
+            if (generation !== this.generation) {
+                if (!this.started && !this.stopPromise) this.store.close();
+                return false;
+            }
+            this.account = account;
+            if (created && this.status.bytes > 0) this.onStorageUnavailable('浏览器本地备份已被清空或重新创建');
             if (!this.observer.start(this.host)) throw new Error('ChatGuard 兼容性错误：保存上下文接口不可用');
             this.started = true;
             const bind = (key, callback) => {
@@ -59,19 +70,20 @@ export class ChatGuard {
             this.w.addEventListener?.('beforeunload', this.onBeforeUnload);
             this.w.document?.addEventListener?.('visibilitychange', this.onVisibilityChange);
             this.captureLoad('start');
-            void this.refreshUsage().catch(error => this.onStorageUnavailable(error.message));
+            void this.refreshUsage().catch(error => { if (generation === this.generation) this.onStorageUnavailable(error.message); });
             return true;
         } catch (error) {
+            if (generation !== this.generation) return false;
             this.status = { ...this.status, state: 'error', label: '聊天保护不可用', storageError: error.message };
             this.emitStatus(); this.toastr?.error?.(error.message, 'CloudMoon · ChatGuard');
-            this.stop(); return false;
+            await this.stop(); return false;
         }
     }
 
     enqueue(task) {
-        const generation = this.generation;
+        // Captured writes must drain before closing, including protection
+        // updates for a chat which is no longer the active draft.
         this.queue = this.queue.then(async () => {
-            if (generation !== this.generation) return undefined;
             try { return await task(); }
             catch (error) {
                 this.status = { ...this.status, storageError: error.message };
@@ -200,8 +212,8 @@ export class ChatGuard {
 
     async flush(draft, reason, immediate = false) {
         if (!draft?.dirty) return draft.snapshot;
-        if (draft.loading) { this.scheduleFlush(draft, reason, draft.full, draft.protect); return draft.snapshot; }
-        if (!immediate && this.scheduler?.schedule) await this.scheduler.schedule(() => undefined, { priority: 1 });
+        if (draft.loading && this.started && !immediate) { this.scheduleFlush(draft, reason, draft.full, draft.protect); return draft.snapshot; }
+        if (this.started && !immediate && this.scheduler?.schedule) await this.scheduler.schedule(() => undefined, { priority: 1 });
         const checkpoint = draft.full || !draft.parent || draft.sinceCheckpoint >= SNAPSHOT_LIMITS.checkpointInterval;
         const revision = draft.revision;
         const snapshot = { ...draft.snapshot, header: cloneChatValue(draft.snapshot.header),
@@ -290,7 +302,9 @@ export class ChatGuard {
     timestamp() { this.lastTimestamp = Math.max(Date.now(), (this.lastTimestamp ?? 0) + 1); return this.lastTimestamp; }
 
     async refreshUsage() {
+        const generation = this.generation;
         const bytes = await this.store.usage();
+        if (generation !== this.generation) return;
         if (this.status.bytes > 0 && bytes === 0) this.onStorageUnavailable('浏览器本地备份已被清空或不可读取');
         this.status = { ...this.status, bytes }; this.emitStatus();
     }
@@ -341,13 +355,15 @@ export class ChatGuard {
         return await snapshotHash(previous) === incomingHash;
     }
 
-    async prepareStorage() {
+    async prepareStorage(generation = this.generation) {
         const storage = this.w.navigator?.storage;
         let persistent = false;
         if (storage?.persisted && storage?.persist) {
             persistent = await storage.persisted().catch(() => false);
+            if (generation !== this.generation) return;
             if (!persistent) persistent = await storage.persist().catch(() => false);
         }
+        if (generation !== this.generation) return;
         this.status.persistence = persistent ? 'granted' : 'best-effort';
         if (!persistent) this.toastr?.warning?.('浏览器未保证永久保留本地备份，重要聊天请定期导出 JSONL。', 'CloudMoon · ChatGuard');
     }
@@ -366,22 +382,25 @@ export class ChatGuard {
     }
 
     stop() {
+        this.generation++;
         if (this.stopPromise) return this.stopPromise;
         if (!this.started && !this.observer.started) { this.store.close(); return Promise.resolve(); }
-        this.started = false; this.generation++;
+        this.started = false;
         this.w.removeEventListener?.('pagehide', this.onPageHide);
         this.w.removeEventListener?.('beforeunload', this.onBeforeUnload);
         this.w.document?.removeEventListener?.('visibilitychange', this.onVisibilityChange);
         for (const [event, callback] of this.bindings) this.eventSource.removeListener(event, callback);
         this.bindings = []; this.observer.stop();
         for (const draft of this.drafts.values()) this.w.clearTimeout(draft.timer);
-        const pending = this.drafts.size ? Promise.all([...this.drafts.values()].map(draft => {
-            if (!draft.dirty) return null;
-            draft.full = true; draft.protect = true;
-            return this.enqueue(() => this.flush(draft, 'stop', true));
-        })) : Promise.resolve();
+        for (const draft of this.drafts.values()) {
+            if (!draft.dirty) continue;
+            this.enqueue(() => {
+                draft.full = true; draft.protect = true;
+                return this.flush(draft, 'stop', true);
+            });
+        }
         // Stop must not delete data. Closing happens after already captured work.
-        this.stopPromise = pending.finally(() => { this.drafts.clear(); this.store.close(); })
+        this.stopPromise = this.queue.finally(() => { this.drafts.clear(); this.store.close(); })
             .finally(() => { this.stopPromise = null; });
         this.listeners.clear(); this.account = null; this.activeKey = null;
         return this.stopPromise;
