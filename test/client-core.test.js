@@ -127,7 +127,7 @@ test('strictly scopes startup request observation and reuse', () => {
     assert.equal(classifyStartupRequest({ pathname: '/scripts/extensions/regex/editor.html', method: 'GET' }), 'reuse');
     assert.equal(classifyStartupRequest({ pathname: '/api/chats/get', method: 'POST' }), 'native');
     assert.equal(classifyStartupRequest({ pathname: '/api/chats/group/get', method: 'POST' }), 'native');
-    assert.equal(classifyStartupRequest({ pathname: '/api/chats/recent', method: 'POST' }), 'stale-recent');
+    assert.equal(classifyStartupRequest({ pathname: '/api/chats/recent', method: 'POST' }), 'reuse');
     assert.equal(classifyStartupRequest({ pathname: '/api/chats/save', method: 'POST' }), 'invalidate');
     assert.equal(classifyStartupRequest({ pathname: '/api/chats/group/delete', method: 'POST' }), 'invalidate');
     assert.equal(classifyStartupRequest({ pathname: '/api/groups/edit', method: 'POST' }), 'invalidate');

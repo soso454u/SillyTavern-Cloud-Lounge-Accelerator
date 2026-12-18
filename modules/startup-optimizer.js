@@ -1,73 +1,15 @@
-import { classifyStartupRequest } from '../client-core.js';
+import { avatarHints, classifyStartupRequest } from '../client-core.js';
 import { StartupDiagnostics } from './startup-diagnostics.js';
 
-const FETCH_TTL_MS = 20000;
-
-function cloneResponse(response) {
+function sourceGroup(path) {
+    if (!path.endsWith('/save') && path !== '/api/settings/get') return '';
     try {
-        return response.clone();
-    } catch {
-        return response;
-    }
-}
-
-async function snapshotRecent(response, signal) {
-    if (!response.body || signal.aborted) return null;
-    let reader;
-    try { reader = response.clone().body.getReader(); } catch { return null; }
-    const bytes = new Uint8Array(512 * 1024);
-    const cancel = () => { void reader.cancel().catch(() => {}); };
-    let expired = false;
-    const timer = setTimeout(() => { expired = true; cancel(); }, 1500);
-    signal.addEventListener('abort', cancel, { once: true });
-    let length = 0;
-    try {
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) return signal.aborted || expired ? null : {
-                bytes: bytes.slice(0, length), status: response.status, statusText: response.statusText, headers: response.headers,
-            };
-            if (length + value.length > bytes.length) return null;
-            bytes.set(value, length);
-            length += value.length;
-        }
-    } catch { return null; }
-    finally {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', cancel);
-        cancel();
-        reader.releaseLock();
-    }
-}
-
-function serializeHeaders(headers) {
-    try {
-        return [...new Headers(headers || {}).entries()]
-            .sort(([left], [right]) => left.localeCompare(right))
-            .map(([name, value]) => `${name}:${value}`)
-            .join('|');
-    } catch {
-        return '';
-    }
-}
-
-function captureSensitiveInitiator(pathname) {
-    if (pathname !== '/api/settings/get' && pathname !== '/api/quick-replies/save') return '';
-    try {
-        return String(new Error().stack || '')
-            .split('\n')
-            .slice(2, 6)
-            .map(line => line
-                .replace(/https?:\/\/[^/]+/g, '')
-                .replace(/[?#][^\s)]*/g, '')
-                .replace(/\s+/g, ' ')
-                .trim())
-            .filter(Boolean)
-            .join(' <- ')
-            .slice(0, 240);
-    } catch {
-        return '';
-    }
+        const stack = String(new Error().stack || '');
+        if (stack.includes('/extensions/third-party/') && /third-party\/(?![^/]+\/dist\/)/.test(stack)) return 'third-party';
+        if (stack.includes('/extensions/quick-reply/')) return 'quick-reply';
+        if (stack.includes('/script.js:')) return 'native-script';
+    } catch { /* Optional stack information. */ }
+    return 'unknown';
 }
 
 function describeRequest(input, init) {
@@ -78,29 +20,16 @@ function describeRequest(input, init) {
 }
 
 function describeReusableRequest(descriptor, init) {
-    if (descriptor.isRequest || init?.signal) return null;
+    if (descriptor.isRequest || init?.signal || init?.cache === 'no-store' || init?.cache === 'reload'
+        || descriptor.url.origin !== new URL(location.href).origin || descriptor.url.username || descriptor.url.password
+        || init?.integrity || init?.redirect || init?.referrer || init?.referrerPolicy || init?.keepalive) return null;
     const body = init?.body;
-    if (body != null && typeof body !== 'string' && !(body instanceof URLSearchParams)) return null;
-    return {
-        ...descriptor,
-        body: body == null ? '' : String(body),
-        headers: init?.headers,
-        credentials: init?.credentials || '',
-        cache: init?.cache || '',
-        mode: init?.mode || '',
-    };
-}
-
-function fingerprint(descriptor) {
-    return [
-        descriptor.method,
-        descriptor.url.href,
-        descriptor.body,
-        serializeHeaders(descriptor.headers),
-        descriptor.credentials,
-        descriptor.cache,
-        descriptor.mode,
-    ].join('\n');
+    if (body != null && (typeof body !== 'string' || body.length > 8192)) return null;
+    try {
+        const headers = [...new Headers(init?.headers)];
+        if (headers.some(([key]) => key === 'authorization' || key === 'range')) return null;
+        return JSON.stringify([descriptor.method, descriptor.url.href, body, headers, init?.credentials, init?.cache, init?.mode]);
+    } catch { return null; }
 }
 
 export class StartupOptimizer {
@@ -120,10 +49,6 @@ export class StartupOptimizer {
         this.nativeFetch = null;
         this.fetchWrapper = null;
         this.entries = new Map();
-        this.recentSnapshots = new Map();
-        this.recentPending = new Map();
-        this.recentGeneration = 0;
-        this.timers = new Set();
         this.handlers = [];
         this.started = false;
         this.startupFeatures = true;
@@ -134,13 +59,15 @@ export class StartupOptimizer {
         this.startupFeatures = Boolean(startupFeatures);
         if (!this.started && observeStartup && !this.diagnostics.completed) {
             this.diagnostics.start();
+            // The host clones these templates before APP_READY. Set hints before it assigns src.
+            if (this.startupFeatures) this.templates = avatarHints.hintTemplates(globalThis.document);
             this.bind(this.eventTypes?.APP_READY, () => {
                 this.clearReusableRequests();
                 this.clearHandlers();
             });
         }
         this.started = true;
-        if (wasEnabled && !this.startupFeatures) this.clearRequests();
+        if (wasEnabled && !this.startupFeatures) this.clearReusableRequests();
         if (this.startupFeatures || (this.diagnostics.started && !this.diagnostics.completed)) {
             this.installFetchCoordinator();
         } else {
@@ -200,106 +127,47 @@ export class StartupOptimizer {
             } catch {
                 return nativeFetch(input, init);
             }
-            const initiator = diagnosticsActive() ? captureSensitiveInitiator(descriptor.url.pathname) : '';
+            const initiator = diagnosticsActive() ? sourceGroup(descriptor.url.pathname) : '';
             if (!this.startupFeatures) return nativeFetch(input, init, initiator);
             const policy = classifyStartupRequest({ pathname: descriptor.url.pathname, method: descriptor.method });
             if (policy === 'invalidate') {
-                return nativeFetch(input, init, initiator).then(response => {
-                    if (response.ok && this.fetchWrapper === fetchWrapper && this.startupFeatures) {
-                        this.clearReusableRequests();
-                        this.recentGeneration += 1;
-                        this.recentSnapshots.clear();
-                        this.recentRefreshController?.abort();
-                        this.recentRefreshController = null;
-                        this.recentPending.clear();
-                    }
-                    return response;
-                });
+                this.clearReusableRequests();
+                return nativeFetch(input, init, initiator).finally(() => this.clearReusableRequests());
             }
-            if (policy !== 'reuse' && policy !== 'stale-recent') return nativeFetch(input, init, initiator);
-            const reusable = describeReusableRequest(descriptor, init);
-            if (!reusable) return nativeFetch(input, init, initiator);
-            if (policy === 'stale-recent') return this.fetchRecentChats(nativeFetch, input, init, reusable);
-            return this.fetchReusable(nativeFetch, input, init, initiator, reusable);
+            if (policy !== 'reuse') return nativeFetch(input, init, initiator);
+            const key = describeReusableRequest(descriptor, init);
+            if (!key) return nativeFetch(input, init, initiator);
+            return this.fetchReusable(nativeFetch, input, init, initiator, key);
         };
         this.fetchWrapper = fetchWrapper;
         window.fetch = fetchWrapper;
     }
 
-    async fetchReusable(nativeFetch, input, init, initiator, descriptor) {
-        const key = fingerprint(descriptor);
-        const now = performance.now();
-        const existing = this.entries.get(key);
-        if (existing?.expiresAt > now) return cloneResponse(await existing.promise);
+    // Join only until headers arrive. Do not retain a body, or use a previous
+    // response when a later read fails. Only a concurrent consumer needs a tee.
+    async fetchReusable(nativeFetch, input, init, initiator, key) {
+        const pending = this.entries.get(key);
+        if (pending) {
+            const response = await pending;
+            try { return response.clone(); }
+            catch { return nativeFetch(input, init, initiator); }
+        }
         if (this.entries.size >= 8) return nativeFetch(input, init, initiator);
         const promise = nativeFetch(input, init, initiator);
-        this.entries.set(key, { promise, expiresAt: now + FETCH_TTL_MS });
-        const forget = () => {
-            if (this.entries.get(key)?.promise === promise) this.entries.delete(key);
-            clearTimeout(timer);
-            this.timers.delete(timer);
-        };
-        const timer = setTimeout(forget, FETCH_TTL_MS + 100);
-        this.timers.add(timer);
-        try {
-            const response = await promise;
-            if (!response.ok) forget();
-            return cloneResponse(response);
-        } catch (error) {
-            forget();
-            throw error;
-        }
-    }
-
-    async fetchRecentChats(nativeFetch, input, init, descriptor) {
-        const key = fingerprint(descriptor);
-        const cached = this.recentSnapshots.get(key);
-        let pending = this.recentPending.get(key);
-        const first = !pending;
-        if (first && this.recentPending.size < 3) {
-            const generation = this.recentGeneration;
-            this.recentRefreshController ??= new AbortController();
-            const signal = this.recentRefreshController.signal;
-            pending = nativeFetch(input, { ...init, signal }).then(async response => {
-                const snapshot = generation === this.recentGeneration && response.ok ? await snapshotRecent(response, signal) : null;
-                if (snapshot && this.started && generation === this.recentGeneration) {
-                    this.recentSnapshots.delete(key);
-                    this.recentSnapshots.set(key, snapshot);
-                    if (this.recentSnapshots.size > 4) this.recentSnapshots.delete(this.recentSnapshots.keys().next().value);
-                }
-                if (cached || snapshot) void response.body?.cancel().catch(() => {});
-                return { response, snapshot };
-            }).catch(error => {
-                if (!cached) throw error;
-            }).finally(() => {
-                if (this.recentPending.get(key) === pending) this.recentPending.delete(key);
-            });
-            this.recentPending.set(key, pending);
-        }
-        if (cached) return new Response(cached.bytes, cached);
-        if (!pending) return nativeFetch(input, init);
-        const { response, snapshot } = await pending;
-        return snapshot ? new Response(snapshot.bytes, snapshot) : first ? response : nativeFetch(input, init);
+        this.entries.set(key, promise);
+        try { return await promise; }
+        finally { if (this.entries.get(key) === promise) this.entries.delete(key); }
     }
 
     clearHandlers() {
+        for (const image of this.templates || []) avatarHints.restore(image);
+        this.templates = null;
         for (const [name, handler] of this.handlers) this.eventSource.removeListener(name, handler);
         this.handlers = [];
     }
 
     clearReusableRequests() {
-        for (const timer of this.timers) clearTimeout(timer);
-        this.timers.clear();
         this.entries.clear();
-    }
-
-    clearRequests() {
-        this.recentRefreshController?.abort();
-        this.recentRefreshController = null;
-        this.clearReusableRequests();
-        this.recentGeneration += 1;
-        this.recentSnapshots.clear();
-        this.recentPending.clear();
     }
 
     restoreFetchCoordinator() {
@@ -314,12 +182,12 @@ export class StartupOptimizer {
         this.diagnostics.stop();
         this.restoreFetchCoordinator();
         this.clearHandlers();
-        this.clearRequests();
+        this.clearReusableRequests();
         this.startupFeatures = true;
     }
 
     getLifecycleDiagnostics() {
-        return { reusable: this.entries.size, recent: this.recentSnapshots.size, pending: this.recentPending.size };
+        return { reusable: this.entries.size, recent: 0, pending: this.entries.size };
     }
 
     getDiagnosticSummary() {

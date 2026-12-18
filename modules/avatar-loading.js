@@ -1,29 +1,7 @@
-const CHARACTER = '.character_select > .avatar > img';
-const PERSONA = '.avatar-container > .avatar > img';
+import { avatarHints } from '../client-core.js';
+const { CHARACTER, PERSONA, applyHints, restore, hintTemplates } = avatarHints;
+
 const RECENT = '.recentChatList > .recentChat > .avatar > img';
-const MARKER = 'data-cla-avatar-hints';
-const HINTS = { loading: 'lazy', decoding: 'async' };
-const attributes = Object.entries(HINTS);
-
-function applyHints(image, recent) {
-    if (image.hasAttribute(MARKER)) return;
-    const added = [];
-    for (const [name, value] of attributes) {
-        if (recent && name === 'loading') continue;
-        if (image.hasAttribute(name) || !(name in image)) continue;
-        image.setAttribute(name, value);
-        added.push(name);
-    }
-    if (added.length) image.setAttribute(MARKER, added.join(' '));
-}
-
-function restore(image) {
-    if (!image.hasAttribute(MARKER)) return;
-    for (const name of image.getAttribute(MARKER).split(' ')) {
-        if (image.getAttribute(name) === HINTS[name]) image.removeAttribute(name);
-    }
-    image.removeAttribute(MARKER);
-}
 
 function visit(root, selector, callback) {
     if (root.nodeType !== 1) return;
@@ -45,8 +23,7 @@ export class AvatarLoading {
 
     start() {
         if (this.observer || !globalThis.MutationObserver) return;
-        this.templates = document.querySelectorAll('#character_template ' + CHARACTER + ', #user_avatar_template ' + PERSONA);
-        for (const image of this.templates) applyHints(image, false);
+        this.templates = hintTemplates(document);
         this.roots = new Map();
         this.waiting = new Set();
         this.lowered = new WeakSet();
