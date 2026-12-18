@@ -1,3 +1,5 @@
+export { settingsFootprint } from './settings-footprint.js';
+
 const NODE_LIMIT = 10000;
 const FRAME_LIMIT = 8;
 const DATA_LIMIT = 10000;

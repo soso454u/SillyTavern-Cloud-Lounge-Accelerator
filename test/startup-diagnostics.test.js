@@ -323,3 +323,55 @@ test('finishing diagnostics replaces a queued partial write with the final snaps
     assert.equal(writes.length, 1);
     assert.ok(Number.isFinite(writes[0].markers.APP_READY));
 });
+
+test('captures completed same-origin transfers before activation and at ready without retaining URLs', () => {
+    const origin = 'https://host.test';
+    const entry = (path, startTime, responseEnd) => ({ name: origin + path, startTime, responseEnd,
+        requestStart: startTime + 2, responseStart: startTime + 12, transferSize: 40, encodedBodySize: 30, decodedBodySize: 100 });
+    const early = [entry('/api/settings/get?key=secret', 1, 50), entry('/api/extensions/discover', 60, 90),
+        entry('/scripts/extensions/third-party/secret/manifest.json', 91, 140), entry('/scripts/extensions/a/manifest.json', 92, 123)];
+    let disconnected = 0;
+    class Observer {
+        static supportedEntryTypes = ['resource'];
+        observe() {}
+        takeRecords() { return [entry('/api/characters/all', 170, 220), entry('/api/characters/all', 230, 250),
+            { ...entry('/api/settings/save', 260, 290), serverTiming: [{ name: 'app', duration: 5, description: 'secret' }] },
+            { ...entry('/api/settings/get', 1, 45), name: 'https://other.test/api/settings/get' }]; }
+        disconnect() { disconnected++; }
+    }
+    const diag = new StartupDiagnostics({ performanceRef: { now: () => 300, getEntriesByType: type => type === 'resource' ? early : [] },
+        locationRef: { origin }, PerformanceObserverRef: Observer, storage: memoryStorage() });
+    diag.start();
+    diag.noteRequest({ input: '/api/settings/save', initiator: 'native-script' });
+    diag.finish();
+    const { transfers, durations, requestStats } = diag.getReport();
+    assert.equal(disconnected, 1);
+    assert.equal(transfers['/api/settings/get'].count, 1);
+    assert.equal(transfers['/api/settings/save'].slowest.serverReportedMs, 5);
+    assert.equal(requestStats['/api/settings/save'].sources['native-script'], 1);
+    assert.deepEqual(transfers['/api/characters/all'].slowest, { totalMs: 50, waitMs: 10, downloadMs: 38, serverReportedMs: null });
+    assert.equal(transfers['/api/characters/all'].decodedBodySize, 200);
+    assert.equal(transfers['/api/characters/all'].repeatedEndpoint, true);
+    assert.equal(durations.settingsEndToDiscoveryMs, 10);
+    assert.equal(durations.manifestWindowMs, 49);
+    assert.equal(durations.manifestEndToExtensionsLoadedMs, null);
+    assert.doesNotMatch(JSON.stringify(diag.getReport()), /secret|other.test/);
+});
+
+test('optional preset measurements stay numeric, bounded, getter-free and tolerate missing managers', async () => {
+    const { settingsFootprint } = await import('../modules/settings-footprint.js');
+    let reads = 0;
+    const extensions = { apiKey: 'secret', fixture: { get name() { reads++; }, text: 'secret'.repeat(20000) } };
+    const script = { settings: { extension_settings: extensions, small: 1 } };
+    const host = { getContext: () => ({ getPresetManager: id => id === 'openai' && ({
+        getPresetList: () => ({ presets: [{ name: 'secret' }, { prompts: ['字'.repeat(50000)] }] }),
+    }) }) };
+    const result = await settingsFootprint(script, extensions, host);
+    assert.equal(reads, 0);
+    assert.equal(result.presets.openai.largest[0].index, 1);
+    assert.ok(result.presets.openai.estimatedBytes >= 150000);
+    assert.equal(result.extensions.count, 1);
+    assert.equal(result.settingsWithoutExtensions.count, 1);
+    assert.doesNotMatch(JSON.stringify(result), /fixture|secret|apiKey/);
+    assert.equal((await settingsFootprint(null, null, {})).presets.openai, null);
+});
