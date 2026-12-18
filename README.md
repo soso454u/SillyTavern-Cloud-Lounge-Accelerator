@@ -129,7 +129,7 @@ cd ~/SillyTavern
 
 更多用法见插件面板「说明书」。遇到显示异常可先点「常用 → 修复插件」。页面缓存不改变 AI 本身的生成速度，删除文件或移动条目前请核对目标。
 
-[完整使用教程](docs/完整使用教程.md) · [历史长版 README](https://github.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/blob/a07db18c15984723ed85a644a1da0b77ebbd0591/README.md) · [导出兼容说明](docs/导出优化兼容说明.md) · [更新记录](CHANGELOG.md)
+[完整使用教程](docs/完整使用教程.md) · [云端启动诊断](docs/云端启动诊断-2.8.6.md) · [历史长版 README](https://github.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/blob/a07db18c15984723ed85a644a1da0b77ebbd0591/README.md) · [导出兼容说明](docs/导出优化兼容说明.md) · [更新记录](CHANGELOG.md)
 
 作者：Selene海莉 · Discord @beauty_co
 
