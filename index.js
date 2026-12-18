@@ -171,9 +171,7 @@ async function startEnabledModules({ skipCache = false, forceCache = false } = {
         if (!isCurrent()) return;
         await current.miniFeatures.apply(settings, { scheduleStart: afterFrame });
         if (!isCurrent()) return;
-        await startCache(forceCache);
-        if (!isCurrent()) return;
-        await afterFrame(ensurePanel);
+        await Promise.all([afterFrame(ensurePanel), startCache(forceCache)]);
     })();
     current.readyStart = pending;
     try {
@@ -203,7 +201,7 @@ async function stopOptimizationModules({ stopCache = false } = {}) {
     runtime.cacheRefresh = null;
     const current = runtime;
     const keys = ['miniFeatures', 'startupOptimizer', 'regexRefresh', 'streamingRender',
-        'performanceDiagnostics', 'chatOptimizer', 'interactionOptimizer'];
+        'performanceDiagnostics', 'performanceConfig', 'chatOptimizer', 'interactionOptimizer'];
     if (stopCache) keys.push('cacheController');
     await Promise.all([
         optional('scheduler', () => current.scheduler.cancelAll('优化模块正在重启')),

@@ -9,7 +9,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const sources = new Map(await Promise.all([
     'modules/chat-code-scanner.js', 'modules/chat-entry-layout.js', 'modules/worker-ownership.js',
     'index.js', 'client-core.js', 'settings.js', 'ui/panel.js', 'ui/mini-settings.js', 'ui/advanced-panel.js',
-    'ui/performance-panel.js', 'modules/performance-config.js', 'modules/startup-optimizer.js',
+    'ui/performance-panel.js', 'modules/performance-config.js', 'modules/status-read.js', 'modules/startup-optimizer.js',
     'utils/device-profile.js', 'modules/deferred-runtime.js', 'modules/startup-diagnostics.js', 'modules/interaction-diagnostics.js', 'modules/diagnostic-source.js',
     'modules/native-input.js', 'modules/interaction-recovery-guard.js', 'modules/mini-features.js', 'ui/resource-elements.js',
 ].map(async path => [`/${path}`, await readFile(new URL(`../${path}`, import.meta.url), 'utf8')])));
