@@ -6,6 +6,9 @@ const SIGNATURE_FILES = Object.freeze([
     'public/style.css',
     'public/lib.js',
     'public/scripts/extensions.js',
+    'public/scripts/templates/welcomePanel.html',
+    'public/scripts/extensions/tts/index.js',
+    'public/scripts/extensions/stable-diffusion/index.js',
     'public/scripts/openai.js',
     'public/scripts/preset-manager.js',
 ]);

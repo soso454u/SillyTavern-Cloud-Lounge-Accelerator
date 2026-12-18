@@ -1,5 +1,5 @@
 import { settingsFootprint } from '../modules/settings-footprint.js';
-import { extensionTiming } from '../modules/extension-timing.js';
+import { extensionTiming, readyTiming, pageStats } from '../modules/extension-timing.js';
 
 const titles = { settings: '酒馆设置', extensions: '扩展配置', openai: 'OpenAI', textgenerationwebui: '文本补全',
     novel: 'NovelAI', kobold: 'Kobold', context: '上下文', instruct: '指令', sysprompt: '系统提示词', reasoning: '推理' };
@@ -25,7 +25,7 @@ function section(parent, title, items, label, open = false, hint = '') {
         if (cursor < items.length) {
             const button = add(details, 'button', '显示更多');
             button.type = 'button';
-            button.className = 'menu_button';
+            button.className = 'menu_button cla-startup-more';
             button.onclick = () => { button.remove(); more(); };
         }
     }
@@ -37,18 +37,39 @@ function showTiming(target, diagnostics) {
     const timing = extensionTiming(diagnostics, { local: true });
     const settings = diagnostics?.report?.transfers?.['/api/settings/get'];
     if (settings?.decodedBodySize) add(target, 'div', '设置响应解压后合计 ' + bytes(settings.decodedBodySize));
+    const ready = readyTiming(diagnostics?.report);
+    if (ready) {
+        const sources = { assistant: '常驻助手补全', welcome: '欢迎页', restore: '自动恢复',
+            'third-party': '第三方调用', 'native-script': '酒馆脚本' };
+        section(target, 'APP_READY 事件 · ' + time(ready.durationMs) + '，未覆盖 ' + time(ready.uncoveredMs),
+            ready.rows, row => {
+                const hints = Object.keys(row.sources || {}).map(key => sources[key]).filter(Boolean);
+                return time(row.start) + ' → ' + time(row.end) + ' · ' + row.path.split('/').slice(-2).join('/')
+                    + (hints.length ? '（' + hints.join('、') + '）' : '')
+                    + (row.waitMs == null ? '' : ' · 等待首字节 ' + time(row.waitMs))
+                    + (row.downloadMs == null ? '' : ' · 下载 ' + time(row.downloadMs));
+            }, true, '仅列出事件内可单独定位的请求。时间从页面启动算起，调用栈只提供线索。重叠请求未必阻塞事件。');
+    }
     if (timing?.rows.length) {
-        const { rows, windowMs, uncoveredMs } = timing;
-        const summary = windowMs == null ? '' : ' · ' + time(windowMs) + '，未覆盖 ' + time(uncoveredMs);
+        const { rows, windowMs, uncoveredMs, localeOutsideEntriesMs } = timing;
+        const summary = windowMs == null ? '' : ' · ' + time(windowMs) + '，入口外 ' + time(uncoveredMs)
+            + '，扣除已识别语言文件后 ' + time(uncoveredMs - localeOutsideEntriesMs);
         section(target, '扩展入口耗时' + summary, rows.sort((a, b) => b.spanMs - a.spanMs), row =>
-            '#' + row.index + ' ' + row.name + ' · ' + time(row.spanMs) + (row.failed ? '（失败）' : row.loadObserved
-                ? '（入口传输区间 ' + time(row.entryTransferMs) + '）' : '（仅部分计时）'), true,
-        '按入口请求到加载事件的时间排列，包含依赖等待。编号按开始顺序排列。');
+            '#' + row.index + ' ' + row.name + ' · ' + time(row.spanMs)
+            + (row.failed ? '（失败）' : row.loadObserved ? '' : '（仅部分计时）')
+            + ' · 脚本 ' + time(row.scriptMs) + ' · 样式 ' + time(row.styleMs)
+            + (row.dependencyMs ? ' · 同目录子脚本 ' + time(row.dependencyMs) : '')
+            + (row.localeMs ? ' · 入口前语言文件 ' + time(row.localeMs) : '')
+            + (row.repeatedPaths ? ' · 重复路径 ' + row.repeatedPaths + ' 个' : ''), true,
+        '按入口请求到加载事件排序。脚本和样式可并行，子脚本是依赖线索。重复路径可能含不同版本参数。');
         if (timing.beforeFirstMs > 0) add(target, 'small', '清单结束到首个可见入口 · ' + time(timing.beforeFirstMs));
         const gaps = rows.filter(row => row.gapAfterMs > 0).sort((a, b) => b.gapAfterMs - a.gapAfterMs);
         if (gaps.length) section(target, '入口之间的等待', gaps, row =>
-            '#' + row.index + ' ' + row.name + ' 之后 · ' + time(row.gapAfterMs), false,
-        '可能包含激活函数、语言文件或其他工作，不能据此认定责任插件。');
+            '#' + row.index + ' ' + row.name + ' 之后 · ' + time(row.gapAfterMs)
+            + (row.gapLocaleMs ? ' · 语言文件 ' + time(row.gapLocaleMs) : '')
+            + ' · 其余 ' + time(row.gapAfterMs - row.gapLocaleMs)
+            + (row.activationDeclared == null ? '（清单不可用）' : row.activationDeclared ? '（声明了激活函数）' : '（未声明激活函数）'), false,
+        '激活函数没有独立计时。部分版本等待激活最多约 5 秒，间隔还可能包含其他工作。');
     } else add(target, 'small', '本次没有可用的扩展入口计时，浏览器或宿主可能未提供。');
     const saves = diagnostics?.saves || [];
     if (saves.length) section(target, '启动时保存设置 · ' + saves.length + ' 次', saves, ([start, end]) => {
@@ -61,9 +82,14 @@ function showTiming(target, diagnostics) {
     }, false, '仅展示时间匹配的第三方调用栈线索。异步保存和其他请求可能重叠。');
 }
 
-export async function showStartupDetails(target, diagnostics, script, extensions) {
+export async function showStartupDetails(target, diagnostics, script, extensions, cacheController) {
     target.replaceChildren();
     add(target, 'small', '名称只在本页显示，复制诊断时不包含名称。');
+    const { hits, misses } = pageStats(cacheController) || {};
+    const total = hits + misses;
+    add(target, 'small', total > 0
+        ? `本页云月静态缓存命中 ${hits}/${total}（${(100 * hits / total).toFixed(1)}%），仅统计当前 Worker 为本页处理的请求。`
+        : '暂无本页云月缓存样本。浏览器原生缓存不计入命中率。');
     showTiming(target, diagnostics);
     const status = add(target, 'div', '正在分批统计设置和预设…');
     const categories = [];

@@ -224,3 +224,17 @@ test('entry limits hold on every write and cache clears invalidate in-flight mea
     assert.equal(await writing, false);
     assert.equal((await fixture.getStats()).entries, 0);
 });
+
+test('worker counts real hits by page and revalidates explicit reloads without counting warmup', async () => {
+    const worker = workerFixture();
+    const request = staticRequest('scripts/extensions/tts/index.js');
+    assert.equal(await worker.warmUrls([request.url]), 1);
+    assert.equal((await worker.getStats('one')).page, null);
+    await worker.cacheFirst(request, 'one');
+    for (const cache of ['reload', 'no-cache']) {
+        assert.equal(await (await worker.cacheFirst(new Request(request, { cache }), 'two')).writing, true);
+    }
+    assert.deepEqual({ ...(await worker.getStats('one')).page }, { hits: 1, misses: 0 });
+    assert.deepEqual({ ...(await worker.getStats('two')).page }, { hits: 0, misses: 2 });
+    assert.equal(worker.counts.requests, 3);
+});

@@ -370,3 +370,16 @@ test('a slow settings body suppresses automatic warmup even without Network Info
     c.scheduleWarmup('test');
     assert.equal(c.idleHandle, null);
 });
+
+test('warmup recovers observed built-in scripts after buffer saturation, respecting query strings and exclusions', t => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://fixture.test/') });
+    t.after(() => { if (old) Object.defineProperty(globalThis, 'location', old); else delete globalThis.location; });
+    const startup = { assets: new Map([
+        ['/scripts/extensions/tts/index.js', { type: 'script' }],
+        ['/scripts/extensions/third-party/private/index.js', { type: 'script' }],
+        ['/scripts/extensions/a/version.js', { type: 'script', query: true }],
+    ]), report: { transfers: { '/scripts/templates/welcomePanel.html': { count: 1 } } } };
+    const urls = new CacheController({ startup }).collectWarmUrls();
+    assert.deepEqual(urls, ['https://fixture.test/scripts/extensions/tts/index.js', 'https://fixture.test/scripts/templates/welcomePanel.html']);
+});

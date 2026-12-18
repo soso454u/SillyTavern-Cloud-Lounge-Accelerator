@@ -4,6 +4,7 @@ function row(label, key) {
     const element = document.createElement('div');
     element.className = 'cla-advanced-row';
     const name = document.createElement('span');
+    name.className = 'cla-advanced-label';
     name.textContent = label;
     const value = document.createElement('span');
     value.dataset.claAdvanced = key;

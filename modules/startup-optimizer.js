@@ -2,11 +2,14 @@ import { avatarHints, classifyStartupRequest } from '../client-core.js';
 import { StartupDiagnostics } from './startup-diagnostics.js';
 
 function sourceGroup(path, diagnostics) {
-    if (!path.endsWith('/save')) return '';
+    if (!path.endsWith('/save') && path !== '/api/chats/recent' && path !== '/api/characters/get') return '';
     try {
         const stack = String(new Error().stack || '');
         const caller = stack.split('\n').find(line => line.includes('/extensions/third-party/') && !line.includes(import.meta.url));
         if (path === '/api/settings/save') diagnostics.saveCallers.push([diagnostics.elapsed(), caller?.match(/third-party\/([^/?#]+)/)?.[1]]);
+        if (stack.includes('unshallowPermanentAssistant')) return 'assistant';
+        if (stack.includes('getRecentChats')) return 'welcome';
+        if (stack.includes('RA_autoloadchat')) return 'restore';
         if (caller) return 'third-party';
         if (stack.includes('/extensions/quick-reply/')) return 'quick-reply';
         if (stack.includes('/script.js:')) return 'native-script';

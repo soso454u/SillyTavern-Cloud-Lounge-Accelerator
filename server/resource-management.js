@@ -10,6 +10,7 @@ import {
     isOrphanedCharacterChat, isWithin, listFiles, openRoot, resolveEntry, rootToken, stamp, visibleName,
 } from './resource-files.js';
 
+import { movePresets, presetList, selectPresets } from './preset-archive.js';
 import { allowUserConfirmation, nativeAction } from './resource-rules.js';
 import { contentType, directoryPath, openContent, readCard, validateArchive } from './resource-content.js';
 import { preserveEmbeddedWorld } from './resource-embedded-world.js';
@@ -173,9 +174,9 @@ export function createResourceRoutes(router, {
         return { plan, entries };
     };
 
-    function readPlan(scope, id) {
+    function readPlan(scope, id, presetAction = null) {
         const plan = plans.get(id);
-        if (!plan || plan.owner !== scope.owner || plan.expires <= Date.now() || plan.token !== rootToken(scope.roots)) {
+        if (!plan || (plan.presetAction ?? null) !== presetAction || plan.owner !== scope.owner || plan.expires <= Date.now() || plan.token !== rootToken(scope.roots)) {
             throw new ResourceError(409, '清理预览已使用或过期，请重新预览');
         }
         return plan;
@@ -201,6 +202,9 @@ export function createResourceRoutes(router, {
                 if (method === 'post' && (!request.is?.('application/json') || request.get?.('X-CLA-Resource') !== '1')) {
                     throw new ResourceError(403, '资源管理请求无效');
                 }
+                if (name.startsWith('/presets') && request.session?.handle && request.session.handle !== request.user?.profile?.handle) {
+                    throw new ResourceError(403, '会话与账号不匹配');
+                }
                 const scope = await scopes(request, { dataRoot: dataRoot(), installRoot, externalRoots, singleUserAdmin });
                 const result = await handler(scope, method === 'get' ? request.query ?? {} : request.body ?? {}, controller.signal, response);
                 if (!controller.signal.aborted && !response.headersSent) response.json({ ok: true, ...result });
@@ -217,7 +221,34 @@ export function createResourceRoutes(router, {
         });
     }
 
+    route('get', '/presets', (scope, query, signal) => readBounded(async () => {
+        const { entries } = await presetList(scope.roots[0], query.action, signal);
+        return { entries };
+    }));
+    route('post', '/presets/preview', (scope, body, signal) => readBounded(async () => {
+        const list = await presetList(scope.roots[0], body.action, signal);
+        const entries = selectPresets(list, body.entries, body.current);
+        signal.throwIfAborted();
+        const result = savePlan(scope, entries, 'presets', scope.roots);
+        plans.get(result.plan).presetAction = body.action;
+        return result;
+    }));
+    route('post', '/presets/confirm', async (scope, body, signal) => {
+        if (body.confirm !== true || !['archive', 'restore'].includes(body.action)) throw new ResourceError(400, '请确认本次预设操作');
+        const plan = readPlan(scope, body.plan, body.action);
+        if (writers.size) throw new ResourceError(429, '已有文件操作正在执行');
+        plans.delete(body.plan);
+        writers.add(scope.owner);
+        try {
+            const root = scope.roots[0];
+            const list = await presetList(root, body.action, signal);
+            const entries = selectPresets(list, plan.entries, body.current);
+            return await movePresets(root, list, entries, signal);
+        } finally { writers.delete(scope.owner); }
+    });
+
     route('get', '/access', async scope => ({ roots: publicRoots(scope.roots), admin: scope.admin, relations: await supportsRelations(), worldDeleteChoices: true,
+        presetArchive: Boolean(directoryPath(scope.roots[0], 'openAI_Settings')),
         collections: Object.fromEntries(['characters', 'worlds'].map(key => [key, directoryPath(scope.roots[0], key)])) }));
     for (const [name, handler] of [
         ['content', (root, input, signal) => contentPreview(root, input.path, input.stamp, input, signal)],

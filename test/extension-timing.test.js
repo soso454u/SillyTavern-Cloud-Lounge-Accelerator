@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { StartupDiagnostics } from '../modules/startup-diagnostics.js';
-import { extensionTiming } from '../modules/extension-timing.js';
+import { extensionTiming, readyTiming } from '../modules/extension-timing.js';
 
 test('join parallel styles and modules without charging the next interval to a hook or retaining local names', () => {
     const origin = 'https://fixture.test';
@@ -17,6 +17,10 @@ test('join parallel styles and modules without charging the next interval to a h
     diag.start();
     diag.recordTransfers(paths.map((path, i) => ({ name: origin + path + '?secret', startTime: [110,111,220,245][i],
         responseEnd: [120,150,260,290][i], initiatorType: i === 1 ? 'link' : 'script' })));
+    diag.recordTransfers([
+        { name: origin + '/scripts/extensions/other/lang.json', startTime: 170, responseEnd: 200, initiatorType: 'fetch' },
+        { name: origin + paths[2], startTime: 295, responseEnd: 298, initiatorType: 'script' },
+    ]);
     diag.report.transfers.extensionManifests = { endMs: 100 };
     for (const [i, target] of tags.entries()) {
         now = [160, 151, 300][i];
@@ -26,7 +30,16 @@ test('join parallel styles and modules without charging the next interval to a h
     diag.mark('EXTENSION_SETTINGS_LOADED_DISPATCH_START');
     diag.finish();
     assert.equal(handlers.size, 0);
-    const result = extensionTiming(diag, { documentRef, origin, local: true });
+    const host = { getContext: () => ({ getExtensionManifest: () => ({ i18n: { zh: 'lang.json' }, hooks: { activate: 'init' } }) }) };
+    const result = extensionTiming(diag, { documentRef, origin, local: true, host });
+    assert.equal(result.rows[0].scriptMs, 10);
+    assert.equal(result.rows[0].styleMs, 39);
+    assert.equal(result.rows[0].activationDeclared, true);
+    assert.equal(result.rows[0].gapLocaleMs, 30);
+    assert.equal(result.rows[1].localeMs, 30);
+    assert.equal(result.rows[1].dependencyMs, 45);
+    assert.equal(result.rows[1].repeatedPaths, 1);
+    assert.equal(result.localeOutsideEntriesMs, 30);
     assert.equal(result.rows[0].name, 'third-party/Private Name');
     assert.equal(result.rows[0].spanMs, 50);
     assert.equal(result.rows[0].entryTransferMs, 40);
@@ -41,7 +54,7 @@ test('missing load events, old hosts, overlapping entries and absent resource ti
     const tags = ['a', 'b'].map(name => ({ src: '/scripts/extensions/' + name + '/entry.js' }));
     const doc = { querySelectorAll: () => tags };
     const diag = { report: { markers: { SETTINGS_LOADED: 100 }, transfers: { extensionManifests: { endMs: 10 } } },
-        assets: new Map([[tags[0].src, [20, 80]], [tags[1].src, [40, 55]]]) };
+        assets: new Map([[tags[0].src, { start: 20, end: 80 }], [tags[1].src, { start: 40, end: 55 }]]) };
     const result = extensionTiming(diag, { origin, documentRef: doc });
     assert.equal(result.coveredMs, 60);
     assert.equal(result.rows[0].loadObserved, false);
@@ -49,4 +62,20 @@ test('missing load events, old hosts, overlapping entries and absent resource ti
     assert.equal(result.rows[0].gapAfterMs, 20);
     assert.equal(result.rows[1].gapAfterMs, 0);
     assert.equal(extensionTiming({}), null);
+});
+
+test('ready intervals separate template and native waits without double counting overlapping saves', () => {
+    assert.equal(readyTiming({}), null);
+    const timing = readyTiming({ markers: { APP_READY_DISPATCH_START: 77980, APP_READY_DISPATCH_END: 113618 },
+        transfers: {
+            '/api/chats/recent': { count: 1, startMs: 77987, endMs: 83354 },
+            '/scripts/templates/welcomePanel.html': { count: 1, startMs: 84000, endMs: 91000 },
+            '/api/settings/save': { count: 1, startMs: 85000, endMs: 87000 },
+            '/api/characters/get': { count: 1, startMs: 93026, endMs: 113547, slowest: { waitMs: 15464 } },
+            '/api/chats/get': { count: 2, startMs: 84000, endMs: 112000 },
+        } });
+    assert.equal(timing.durationMs, 35638);
+    assert.equal(timing.rows.length, 4);
+    assert.equal(timing.rows.at(-1).waitMs, 15464);
+    assert.equal(timing.uncoveredMs, 2750);
 });

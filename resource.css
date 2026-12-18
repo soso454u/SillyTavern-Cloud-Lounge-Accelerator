@@ -418,3 +418,14 @@ dialog.popup.cla-resource-popup > .popup-body { min-height: 0; height: 100%; max
     .cla-resource-dialog .cla-resource-filter-menu > div { top: auto; inset-inline: 0.35rem; width: auto; }
     .cla-resource-dialog .cla-resource-search-results { width: min(11rem, 46vw); min-width: 0; }
 }
+
+.cla-resource-dialog .cla-archive-list label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(4em, 32%);
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--cla-resource-border);
+    overflow-wrap: anywhere;
+}
+.cla-resource-dialog .cla-archive-list small { color: var(--cla-resource-muted); text-align: end; }

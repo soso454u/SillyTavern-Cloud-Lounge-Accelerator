@@ -39,7 +39,8 @@ export function mountOverview(panel) {
         renderOverview(panel, output);
         panel.report('服务器资源已更新');
     }));
-    panel.main.append(toolbar(scan, stop, system), output);
+    const presets = button('OpenAI 预设归档', () => panel.choose('presets'));
+    panel.main.append(toolbar(scan, stop, system, presets), output);
     renderOverview(panel, output);
 }
 

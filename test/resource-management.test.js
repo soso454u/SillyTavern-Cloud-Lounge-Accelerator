@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, writeFile, rm, symlink, link, stat, truncate } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, symlink, link, stat, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -278,4 +278,102 @@ test('image preview streams only current-user raster images with verified conten
     await put(directories.userImages,'large.png',oversized);
     const large = (await list('user/images')).rows.find(row=>row.name==='large.png');
     assert.equal((await preview({input:large})).code,413);
+});
+
+async function presetFixture(t) {
+    const f = await fixture(t);
+    const active = f.directories.openAI_Settings = path.join(f.user, 'OpenAI Settings');
+    const archive = path.join(active, 'CloudMoon Archive');
+    await mkdir(active);
+    const raw = '{ "extensions": {"fixture": "PRIVATE"}, "number": 1.200 }\r\n';
+    const settings = activeName => f.put(f.user, 'settings.json', JSON.stringify({
+        oai_settings: { preset_settings_openai: activeName },
+        extension_settings: { connectionManager: { profiles: [{ preset: 'Linked' }] } },
+    }));
+    await settings('Current');
+    for (const name of ['Current', 'Linked', 'A', '云月 B']) await f.put(active, name + '.json', raw);
+    const list = async (action = 'archive') => (await f.call('get', '/presets', { input: { action } })).entries;
+    const preview = (entries, action = 'archive') => f.call('post', '/presets/preview', { input: { entries, action, current: 'Current' } });
+    const confirm = (plan, action = 'archive', options = {}) => f.call('post', '/presets/confirm',
+        { input: { action, plan, current: 'Current', confirm: true }, ...options });
+    return { ...f, active, archive, raw, settings, list, preview, confirm };
+}
+
+test('OpenAI archive requires a scoped single-use confirmation and restores untouched original bytes', async t => {
+    const { active, archive, raw, bob, call, list, preview, confirm } = await presetFixture(t);
+    const files = await list();
+    assert.doesNotMatch(JSON.stringify(files), /PRIVATE/);
+    assert.equal(files.filter(item => item.reason).length, 2);
+    for (const file of files.filter(item => item.reason)) assert.equal((await preview([file])).code, 409);
+    assert.equal((await preview([{ ...files[0], name: '../outside' }])).code, 409);
+    const { plan } = await preview(files.filter(item => !item.reason));
+    assert.ok(plan);
+    assert.equal((await call('post', '/presets/confirm', { input: { plan, action: 'archive' } })).code, 400);
+    assert.equal((await confirm(plan, 'restore')).code, 409);
+    assert.equal((await confirm(plan, 'archive', { as: bob })).code, 409);
+    assert.equal((await confirm(plan, 'archive', { session: 'bob' })).code, 403);
+    assert.equal((await confirm(plan, 'archive', { trusted: false })).code, 403);
+    assert.equal((await call('post', '/delete', { input: { plan, entries: ['x'] } })).code, 409);
+    await assert.rejects(stat(archive), { code: 'ENOENT' });
+    assert.equal((await confirm(plan)).moved, 2);
+    assert.equal((await confirm(plan)).code, 409);
+    assert.equal((await list()).length, 2);
+    const archived = await list('restore');
+    assert.equal(archived.length, 2);
+    for (const file of archived) assert.equal(await readFile(path.join(archive, file.name + '.json'), 'utf8'), raw);
+    const restore = await preview(archived, 'restore');
+    assert.equal((await confirm(restore.plan, 'restore')).moved, 2);
+    for (const file of archived) assert.equal(await readFile(path.join(active, file.name + '.json'), 'utf8'), raw);
+    assert.equal((await list('restore')).length, 0);
+});
+
+test('archive rejects changed selections, stale files, destination collisions and linked directories', async t => {
+    const { active, archive, raw, bob, call, put, settings, list, preview, confirm } = await presetFixture(t);
+    const [file] = (await list()).filter(item => item.name === 'A');
+    const { plan } = await preview([file]);
+    await settings('A');
+    assert.equal((await confirm(plan)).code, 409);
+    await settings('Current');
+    const changed = await preview([file]);
+    await put(active, 'A.json', 'changed');
+    assert.equal((await confirm(changed.plan)).code, 409);
+    const next = (await list()).find(item => item.name === '云月 B');
+    const clash = await preview([next]);
+    await mkdir(archive);
+    await put(archive, '云月 B.json', 'do not overwrite');
+    assert.equal((await confirm(clash.plan)).code, 409);
+    assert.equal(await readFile(path.join(active, '云月 B.json'), 'utf8'), raw);
+    assert.equal(await readFile(path.join(archive, '云月 B.json'), 'utf8'), 'do not overwrite');
+    if (process.platform !== 'win32') {
+        await symlink(bob.directories.root, path.join(archive, 'link.json'));
+        assert.equal((await call('get', '/presets', { input: { action: 'restore' } })).code, 403);
+    }
+});
+
+test('a crash after exclusive link can be reversed with explicit confirmation, never by listing', async t => {
+    const { active, archive, list, preview, confirm, raw } = await presetFixture(t);
+    await mkdir(archive);
+    const original = path.join(active, 'A.json');
+    await link(original, path.join(archive, 'A.json'));
+    const linked = await list('restore');
+    assert.equal(linked[0].interrupted, true);
+    assert.equal((await stat(original)).nlink, 2);
+    const { plan } = await preview(linked, 'restore');
+    assert.equal((await confirm(plan, 'restore')).moved, 1);
+    assert.equal((await stat(original)).nlink, 1);
+    assert.equal(await readFile(original, 'utf8'), raw);
+});
+
+test('live guards cover character and group bindings, profile changes and incomplete hosts', async () => {
+    const { presetGuards } = await import('../ui/preset-archive.js');
+    assert.throws(() => presetGuards({}));
+    const ctx = { characters: [{ name: 'Card' }], groups: [{ name: 'Group' }],
+        extensionSettings: { connectionManager: { profiles: [{ preset: 'Profile' }] } },
+        chatCompletionSettings: { preset_settings_openai: 'Current' },
+        getPresetManager: () => ({ getSelectedPresetName: () => 'Current' }) };
+    const host = { getContext: () => ctx };
+    for (const name of ['Card', 'group', 'Profile', 'Current']) assert.ok(presetGuards(host).reason(name));
+    assert.equal(presetGuards(host).reason('unused'), undefined);
+    ctx.chatCompletionSettings.preset_settings_openai = 'Other';
+    assert.throws(() => presetGuards(host));
 });

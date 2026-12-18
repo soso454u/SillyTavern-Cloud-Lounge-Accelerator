@@ -63,6 +63,8 @@ export function isIOSStandalone() {
 }
 
 export class CacheController {
+    #generation = 0;
+
     constructor({
         onStatus = null,
         startup = null,
@@ -79,7 +81,6 @@ export class CacheController {
         this.state = 'unknown';
         this.stats = null;
         this.idleHandle = null;
-        this.generation = 0;
         this.pendingMessages = new Set();
         this.readController = typeof AbortController === 'function' ? new AbortController() : null;
     }
@@ -165,9 +166,9 @@ export class CacheController {
     }
 
     async message(type, payload = {}, timeout = 20000) {
-        const generation = this.generation;
+        const generation = this.#generation;
         const registration = await this.findRegistration();
-        if (generation !== this.generation) throw new DOMException('页面缓存操作已取消', 'AbortError');
+        if (generation !== this.#generation) throw new DOMException('页面缓存操作已取消', 'AbortError');
         if (!registration || !this.isOurs(registration)) throw new Error('页面缓存尚未启用');
         const worker = this.workerFor(registration);
         if (!worker) throw new Error('页面缓存尚未激活');
@@ -197,18 +198,28 @@ export class CacheController {
     }
 
     collectWarmUrls() {
-        const groups = [new Set(), new Set(), new Set()];
+        const welcome = '/scripts/templates/welcomePanel.html';
+        const groups = [new Set(), new Set(), new Set(), new Set()];
         const origin = new URL(location.href).origin;
+        const include = url => {
+            if (url.origin !== origin || !isSafeStaticPath(url.pathname)) return;
+            const critical = url.pathname === welcome
+                || url.pathname.startsWith('/scripts/extensions/') && /\.(?:m?js|css)$/i.test(url.pathname);
+            const priority = STATIC_EXACT_PATHS.includes(url.pathname) ? 0 : critical ? 1
+                : /\.(?:js|mjs|css|woff2?)$/i.test(url.pathname) ? 2 : 3;
+            const group = groups[priority];
+            if (group.size < MAX_STATIC_CACHE_ENTRIES) group.add(url.href);
+        };
         for (const entry of performance.getEntriesByType?.('resource') || []) {
-            try {
-                const url = new URL(entry.name, location.href);
-                if (url.origin !== origin || !isSafeStaticPath(url.pathname)) continue;
-                const priority = STATIC_EXACT_PATHS.includes(url.pathname) ? 0
-                    : /\.(?:js|mjs|css|woff2?)$/i.test(url.pathname) ? 1 : 2;
-                const group = groups[priority];
-                if (group.size < MAX_STATIC_CACHE_ENTRIES) group.add(url.href);
-            } catch { /* Ignore malformed performance entries. */ }
+            try { include(new URL(entry.name, location.href)); }
+            catch { /* Ignore malformed performance entries. */ }
         }
+        // On long startups the shared Resource Timing buffer fills before the
+        // built-in extensions. Only recover exact, query-free script/style paths.
+        for (const [path, asset] of this.startup?.assets || []) {
+            if (!asset.query && ['script', 'link'].includes(asset.type)) include(new URL(path, origin));
+        }
+        if (this.startup?.report?.transfers?.[welcome]) include(new URL(welcome, origin));
         return groups.flatMap(group => [...group]).slice(0, MAX_STATIC_CACHE_ENTRIES);
     }
 
@@ -231,46 +242,46 @@ export class CacheController {
     }
 
     async startAfterLogin({ force = false, warmup = true } = {}) {
-        const generation = ++this.generation;
+        const generation = ++this.#generation;
         if (this.workerChange) await this.workerChange;
-        if (generation !== this.generation) return null;
+        if (generation !== this.#generation) return null;
         const health = await this.probe({ force });
-        if (generation !== this.generation) return null;
+        if (generation !== this.#generation) return null;
         if (!health) {
             this.onStatus?.('cache', this.state === 'unsupported' ? '需要 HTTPS' : '仅 UI 模式');
             return null;
         }
         if (this.state === 'version-mismatch') {
-            await this.changeWorker(() => generation === this.generation && this.retireIncompatibleWorker());
-            if (generation !== this.generation) return null;
+            await this.changeWorker(() => generation === this.#generation && this.retireIncompatibleWorker());
+            if (generation !== this.#generation) return null;
             this.onStatus?.('cache', '已停用（服务端需更新）');
             return null;
         }
         if (this.detectIOSStandalone() && health.basicAuthMode === true) {
-            await this.changeWorker(() => generation === this.generation && this.retireIncompatibleWorker());
-            if (generation !== this.generation) return null;
+            await this.changeWorker(() => generation === this.#generation && this.retireIncompatibleWorker());
+            if (generation !== this.#generation) return null;
             this.state = 'ios-basic-auth';
             this.onStatus?.('cache', '已停用（iOS 主屏幕 + Basic Auth）');
             return null;
         }
         const nativeCache = await this.probeNativeHttpCache();
-        if (generation !== this.generation) return null;
+        if (generation !== this.#generation) return null;
         if (nativeCache) {
-            await this.changeWorker(() => generation === this.generation && this.retireIncompatibleWorker());
-            if (generation !== this.generation) return null;
+            await this.changeWorker(() => generation === this.#generation && this.retireIncompatibleWorker());
+            if (generation !== this.#generation) return null;
             this.state = 'native-http-cache';
             this.onStatus?.('cache', '原生缓存');
             return null;
         }
-        const registration = await this.changeWorker(() => generation === this.generation ? this.register() : null);
-        if (generation !== this.generation) return null;
+        const registration = await this.changeWorker(() => generation === this.#generation ? this.register() : null);
+        if (generation !== this.#generation) return null;
         const signature = this.readVersionSignature();
         try {
             await this.message('VERSION_SIGNATURE', { signature });
         } catch (error) {
-            if (generation === this.generation) throw error;
+            if (generation === this.#generation) throw error;
         }
-        if (generation !== this.generation) return null;
+        if (generation !== this.#generation) return null;
         if (health.basicAuthMode) this.cancelWarmup();
         else if (warmup) this.scheduleWarmup(signature, force);
         this.onStatus?.('cache', '正常');
@@ -284,16 +295,16 @@ export class CacheController {
         const download = this.startup?.report?.transfers?.['/api/settings/get']?.slowest?.downloadMs;
         if (!force && (download >= 10000 || localStorage.getItem(WARM_KEY) === signature)) return;
         if (document.hidden || !connectionAllowsWarmup(navigator.connection)) return;
-        const generation = this.generation;
+        const generation = this.#generation;
         this.idleHandle = requestIdle(async () => {
             this.idleHandle = null;
             // The page or connection can change while the idle job waits.
-            if (generation !== this.generation || document.hidden || !connectionAllowsWarmup(navigator.connection)) return;
+            if (generation !== this.#generation || document.hidden || !connectionAllowsWarmup(navigator.connection)) return;
             try {
                 await this.message('WARM', { urls: this.collectWarmUrls() }, 30000);
-                if (generation === this.generation) localStorage.setItem(WARM_KEY, signature);
+                if (generation === this.#generation) localStorage.setItem(WARM_KEY, signature);
             } catch (error) {
-                if (generation === this.generation) console.debug('[CloudMoon · 云月 · 加速] 自动预热未完成', error);
+                if (generation === this.#generation) console.debug('[CloudMoon · 云月 · 加速] 自动预热未完成', error);
             }
         }, 2500);
     }
@@ -330,10 +341,10 @@ export class CacheController {
     }
 
     async stop({ clear = true } = {}) {
-        this.generation += 1;
+        this.#generation += 1;
         this.readController?.abort();
         this.readController = typeof AbortController === 'function' ? new AbortController() : null;
-        this.pendingHealth = this.health = null;
+        this.pendingHealth = this.health = this.stats = null;
         this.cancelWarmup();
         for (const cancel of this.pendingMessages) cancel();
         return this.changeWorker(async () => {
@@ -347,15 +358,15 @@ export class CacheController {
     async repair() {
         this.cancelWarmup();
         const stopping = this.stop({ clear: true });
-        const ticket = this.generation;
+        const ticket = this.#generation;
         await stopping;
-        if (ticket !== this.generation) throw new DOMException('修复已取消', 'AbortError');
+        if (ticket !== this.#generation) throw new DOMException('修复已取消', 'AbortError');
         localStorage.removeItem(WARM_KEY);
         const registration = await this.startAfterLogin({ force: true, warmup: false });
         if (!registration) return { warmed: 0, skipped: true, state: this.state };
-        const generation = this.generation;
+        const generation = this.#generation;
         const result = await this.message('WARM', { urls: this.collectWarmUrls() }, 30000);
-        if (generation === this.generation) {
+        if (generation === this.#generation) {
             localStorage.setItem(WARM_KEY, this.readVersionSignature());
             await this.refreshStats();
         }

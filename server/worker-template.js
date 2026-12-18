@@ -2,7 +2,7 @@ import { handleNotificationClick } from '../modules/notification-click.js';
 import { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, MAX_STATIC_CACHE_ENTRIES, isSafeStaticPath } from '../utils/static-cache-policy.js';
 export { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, isSafeStaticPath };
 
-export const ACCELERATOR_VERSION = '2.8.7';
+export const ACCELERATOR_VERSION = '2.8.8';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
 
@@ -36,6 +36,16 @@ const PRIVATE_PATH_PREFIXES = ${JSON.stringify(PRIVATE_PATH_PREFIXES)};
 let runtimeHits = 0;
 let runtimeMisses = 0;
 let runtimeWrites = 0;
+// Bounded per-client counters, reset when the worker restarts. No URL log.
+const pages = new Map();
+function notePage(clientId, hit) {
+    if (!clientId) return;
+    if (!pages.has(clientId)) {
+        if (pages.size >= 24) pages.delete(pages.keys().next().value);
+        pages.set(clientId, { hits: 0, misses: 0 });
+    }
+    pages.get(clientId)[hit ? 'hits' : 'misses']++;
+}
 let runtimeCachePromise = null;
 let mutations = Promise.resolve();
 let activeStores = 0;
@@ -186,12 +196,14 @@ async function storeResponse(state, request, response, { warm = false } = {}) {
     }
 }
 
-async function cacheFirst(request) {
+async function cacheFirst(request, clientId) {
     let state;
     try {
         state = await openRuntimeCache();
-        const cached = !state.invalidated && await state.cache.match(request);
+        const refresh = request.cache === 'reload' || request.cache === 'no-cache';
+        const cached = !refresh && !state.invalidated && await state.cache.match(request);
         if (cached && !state.invalidated) {
+            notePage(clientId, true);
             runtimeHits += 1;
             noteHit(state, request.url);
             return { response: cached };
@@ -201,6 +213,7 @@ async function cacheFirst(request) {
         // Storage can be disabled or unavailable as a worker starts.
         state = null;
     }
+    notePage(clientId, false);
     runtimeMisses += 1;
     const response = await fetch(new Request(request, { cache: 'no-cache', credentials: 'same-origin' }));
     return { response, writing: state ? storeResponse(state, request, response) : undefined };
@@ -258,7 +271,7 @@ async function warmUrls(urls) {
                 const request = new Request(new URL(rawUrl, self.location.origin), { credentials: 'same-origin' });
                 const cached = await state.cache.match(request);
                 if (cached) { cancelBody(cached); continue; }
-                const response = await fetch(new Request(request, { cache: 'force-cache', credentials: 'same-origin' }));
+                const response = await fetch(request);
                 if ([401, 403, 429].includes(response.status)) {
                     queue.length = 0;
                     cancelBody(response);
@@ -285,7 +298,7 @@ async function acceptVersionSignature(signature) {
     return previous !== signature;
 }
 
-async function getStats() {
+async function getStats(clientId) {
     const state = await openRuntimeCache();
     return mutateCache(async () => {
         if (!state.invalidated) await loadIndex(state);
@@ -294,6 +307,7 @@ async function getStats() {
             entries: state.invalidated ? 0 : state.entries.size,
             bytes: state.invalidated ? 0 : state.bytes,
             maxBytes: MAX_CACHE_BYTES,
+            page: pages.get(clientId) ?? null,
             hits: runtimeHits,
             misses: runtimeMisses,
             writes: runtimeWrites,
@@ -323,7 +337,7 @@ self.addEventListener('fetch', event => {
         return;
     }
     if (!isEligibleRequest(event.request)) return;
-    const pending = cacheFirst(event.request);
+    const pending = cacheFirst(event.request, event.clientId);
     event.respondWith(pending.then(({ response }) => response));
     event.waitUntil(pending.then(({ writing }) => writing, () => {}));
 });
@@ -334,7 +348,7 @@ self.addEventListener('message', event => {
     const run = promise => event.waitUntil(promise.then(payload => reply({ ok: true, ...payload })).catch(error => reply({ ok: false, error: String(error) })));
     if (data.type === 'CLOUDMOON_NOTIFICATION_CAPABILITY') reply({ cloudmoonNotifications: true });
     else if (data.type === 'WARM') run(warmUrls(data.urls).then(warmed => ({ warmed })));
-    else if (data.type === 'STATS') run(getStats());
+    else if (data.type === 'STATS') run(getStats(event.source?.id));
     else if (data.type === 'CLEAR') run(clearResourceCaches().then(cleared => ({ cleared })));
     else if (data.type === 'VERSION_SIGNATURE') run(acceptVersionSignature(data.signature).then(changed => ({ changed })));
 });

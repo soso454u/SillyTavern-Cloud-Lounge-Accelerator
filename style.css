@@ -859,19 +859,27 @@
 
 .cla-advanced-body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.42rem;
     padding-top: 0.65rem;
 }
 
 .cla-advanced-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0.6rem;
     font-size: 0.92em;
 }
 
-.cla-advanced-row span:last-child {
+.cla-panel .cla-advanced-row > .cla-advanced-label {
+    white-space: nowrap;
+}
+
+.cla-panel .cla-advanced-row > [data-cla-advanced] {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
     opacity: 0.72;
     text-align: right;
 }
@@ -1808,3 +1816,11 @@ html body #completion_prompt_manager #completion_prompt_manager_list.cla-preset-
 .cla-panel .cla-startup-details summary { font-weight: 600; padding: 0.45em 0; }
 .cla-panel .cla-startup-details small { display: block; opacity: 0.8; }
 .cla-panel .cla-startup-details details > div { padding: 0.25em 0; }
+.cla-panel .cla-startup-details .cla-startup-more.menu_button {
+    display: inline-flex;
+    flex: none;
+    width: max-content;
+    min-width: max-content;
+    white-space: nowrap;
+    writing-mode: horizontal-tb;
+}

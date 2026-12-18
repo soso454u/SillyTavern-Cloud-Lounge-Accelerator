@@ -416,6 +416,7 @@ try {
         assert.equal(requests.some(url => url.includes('/dist/memory-diagnostics-')), false);
         await page.evaluate(async () => {
             const {extension_settings} = await import('/scripts/extensions.js');
+            for (let i = 0; i < 15; i++) extension_settings['Fixture' + i] = {};
             extension_settings.PrivateConfig = { data: 'PRIVATE-DATA'.repeat(1000) };
             window.originalContext = SillyTavern.getContext;
             SillyTavern.getContext = () => ({ ...window.originalContext(), getPresetManager: id => id === 'openai' ? {
@@ -433,6 +434,21 @@ try {
         assert.match(text, /当前选择 PrivatePreset/);
         assert.doesNotMatch(text, /PRIVATE-TEXT|PRIVATE-DATA/);
         assert.equal(await local.locator('img').count(), 0);
+        const more = local.getByRole('button', { name: '显示更多' }).first();
+        await more.waitFor();
+        const theme = await page.addStyleTag({ content: `
+            .menu_button { width: min-content; display: flex; }
+            .cla-panel .cla-advanced { width: 252px; max-width: 100%; }
+        ` });
+        const wrapped = await page.locator('.cla-startup-more, .cla-advanced-row > span:first-child').evaluateAll(nodes =>
+            nodes.filter(node => {
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                return new Set([...range.getClientRects()].map(rect => rect.top)).size > 1;
+            }).map(node => node.textContent));
+        assert.deepEqual(wrapped, []);
+        await more.click();
+        await theme.evaluate(node => node.remove());
         await page.evaluate(() => {
             navigator.clipboard.write = async ([item]) => { window.copiedDiagnostics = await (await item.getType('text/plain')).text(); };
         });

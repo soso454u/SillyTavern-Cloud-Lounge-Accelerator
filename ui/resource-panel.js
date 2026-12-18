@@ -2,6 +2,7 @@ import styles from '../resource.css';
 import { ResourceClient } from '../modules/resource-client.js';
 import { mountResourceDiagnostics } from './resource-diagnostics.js';
 import { button, element, icon, iconButton, toolbar } from './resource-elements.js';
+import { mountPresetArchive } from './preset-archive.js';
 import { mountOverview } from './resource-overview.js';
 import { browseCollection, loadFiles, mountFiles } from './resource-files.js';
 import { rememberScroll } from './resource-scroll.js';
@@ -215,6 +216,7 @@ export class ResourcePanel {
             mountOverview(this);
             this.main.scrollTop = this.overviewScroll ?? 0;
         }
+        else if (id === 'presets') mountPresetArchive(this);
         else if (id === 'files') mountFiles(this);
         else if (id === 'cache') mountCache(this);
         else this.tabCleanup = mountResourceDiagnostics(this.main, { ...this.options, resourceClient: this.client }, message => this.report(message), () => this.setCompact(true));

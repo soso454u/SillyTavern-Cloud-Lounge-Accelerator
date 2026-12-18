@@ -238,3 +238,22 @@ test('broken diagnostic readers cannot turn a native success into failure or mas
     await assert.rejects(globalThis.window.fetch('/api/settings/save', { method: 'POST' }), error => error === failure);
     assert.equal(calls, 2);
 });
+
+test('startup caller categories distinguish recent chats, assistant completion and automatic restoration', async t => {
+    const { window, location } = globalThis;
+    globalThis.location = new URL('https://example.test/');
+    globalThis.window = { fetch: async () => new Response('synthetic') };
+    const optimizer = new StartupOptimizer({});
+    t.after(() => { optimizer.stop(); Object.assign(globalThis, { window, location }); });
+    optimizer.start();
+    function getRecentChats() { return globalThis.window.fetch('/api/chats/recent', { method: 'POST' }); }
+    function unshallowPermanentAssistant() { return globalThis.window.fetch('/api/characters/get', { method: 'POST' }); }
+    function RA_autoloadchat() { return globalThis.window.fetch('/api/characters/get', { method: 'POST' }); }
+    await getRecentChats();
+    await unshallowPermanentAssistant();
+    await RA_autoloadchat();
+    const stats = optimizer.getDiagnosticReport().requestStats;
+    assert.deepEqual(stats['/api/chats/recent'].sources, { welcome: 1 });
+    assert.deepEqual(stats['/api/characters/get'].sources, { assistant: 1, restore: 1 });
+    assert.doesNotMatch(JSON.stringify(stats), /unshallowPermanentAssistant|RA_autoloadchat|synthetic/);
+});

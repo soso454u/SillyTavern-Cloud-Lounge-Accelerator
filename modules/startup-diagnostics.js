@@ -20,6 +20,7 @@ const KNOWN_ENDPOINTS = new Set([
     '/api/characters/all',
     '/api/backgrounds/all',
     '/api/chats/recent',
+    '/scripts/templates/welcomePanel.html',
     '/api/chats/get',
     '/api/chats/group/get',
     '/api/chats/save',
@@ -111,6 +112,14 @@ function readStored(storage) {
 }
 
 export class StartupDiagnostics {
+    #overlayObserver;
+    #longTaskObserver;
+    #resourceObserver;
+    #persistTimer;
+    #originalEmit;
+    #emitWrapper;
+    #PerformanceObserver;
+
     constructor({
         eventSource,
         eventTypes,
@@ -134,22 +143,18 @@ export class StartupDiagnostics {
         try { this.storage = storage === undefined ? globalThis.localStorage : storage; }
         catch { this.storage = null; }
         this.performance = performanceRef;
-        this.PerformanceObserver = PerformanceObserverRef;
+        this.#PerformanceObserver = PerformanceObserverRef;
         this.MutationObserver = MutationObserverRef;
         this.getComputedStyle = getComputedStyleRef;
         this.now = now;
         this.setTimer = setTimer;
         this.clearTimer = clearTimer;
         this.handlers = [];
-        this.overlayObserver = null;
-        this.longTaskObserver = null;
-        this.persistTimer = null;
+        this.#persistTimer = null;
         this.overlay = null;
         this.completed = false;
         this.started = false;
         this.report = null;
-        this.originalEmit = null;
-        this.emitWrapper = null;
     }
 
     elapsed() {
@@ -187,11 +192,11 @@ export class StartupDiagnostics {
         this.bind(this.eventTypes?.SETTINGS_LOADED, () => this.mark('SETTINGS_LOADED'));
         this.bind(this.eventTypes?.APP_INITIALIZED, () => this.mark('APP_INITIALIZED'));
         this.watchStartupPhases();
-        this.report.coverage.startupEventDispatch = this.emitWrapper ? 'observed' : 'unsupported';
+        this.report.coverage.startupEventDispatch = this.#emitWrapper ? 'observed' : 'unsupported';
         this.report.coverage.individualExtensionActivation = 'not-observed';
         this.bind(this.eventTypes?.APP_READY, () => {
             this.mark('APP_READY');
-            if (!this.emitWrapper) this.finish();
+            if (!this.#emitWrapper) this.finish();
         });
         this.watchStartupOverlay();
         this.watchLongTasks();
@@ -222,8 +227,8 @@ export class StartupDiagnostics {
                 // Diagnostics must not interrupt native initialization.
             }
         };
-        this.originalEmit = original;
-        this.emitWrapper = function (event, ...args) {
+        this.#originalEmit = original;
+        this.#emitWrapper = function (event, ...args) {
             const phase = phases.get(event);
             if (!phase || !diagnostics.started || diagnostics.completed) return original.call(this, event, ...args);
             record(phase, 'START');
@@ -241,13 +246,13 @@ export class StartupDiagnostics {
             }
             return result;
         };
-        this.eventSource.emit = this.emitWrapper;
+        this.eventSource.emit = this.#emitWrapper;
     }
 
     restoreEmit() {
-        if (this.emitWrapper && this.eventSource.emit === this.emitWrapper) this.eventSource.emit = this.originalEmit;
-        this.emitWrapper = null;
-        this.originalEmit = null;
+        if (this.#emitWrapper && this.eventSource.emit === this.#emitWrapper) this.eventSource.emit = this.#originalEmit;
+        this.#emitWrapper = null;
+        this.#originalEmit = null;
     }
 
     mark(name) {
@@ -262,8 +267,8 @@ export class StartupDiagnostics {
             || this.document?.querySelector?.('.splash-screen')
             || null;
         if (!this.overlay || !this.document?.body || typeof this.MutationObserver !== 'function') return;
-        this.overlayObserver = new this.MutationObserver(() => this.checkOverlay());
-        this.overlayObserver.observe(this.document.body, { childList: true });
+        this.#overlayObserver = new this.MutationObserver(() => this.checkOverlay());
+        this.#overlayObserver.observe(this.document.body, { childList: true });
     }
 
     checkOverlay() {
@@ -279,8 +284,8 @@ export class StartupDiagnostics {
         }
         if (!hidden) return;
         this.mark('STARTUP_OVERLAY_HIDDEN');
-        this.overlayObserver?.disconnect?.();
-        this.overlayObserver = null;
+        this.#overlayObserver?.disconnect?.();
+        this.#overlayObserver = null;
         this.overlay = null;
     }
 
@@ -300,13 +305,13 @@ export class StartupDiagnostics {
         try {
             // Do not clear or enlarge the host's shared resource buffer. Observe
             // new completions and snapshot earlier entries in the same task.
-            this.resourceObserver = new this.PerformanceObserver(list => this.recordTransfers(list.getEntries()));
-            this.resourceObserver.observe({ entryTypes: ['resource'] });
+            this.#resourceObserver = new this.#PerformanceObserver(list => this.recordTransfers(list.getEntries()));
+            this.#resourceObserver.observe({ entryTypes: ['resource'] });
             this.recordTransfers(this.performance.getEntriesByType('resource'));
             this.report.coverage.completedResources = 'buffer-and-observer';
         } catch {
-            this.resourceObserver?.disconnect?.();
-            this.resourceObserver = null;
+            this.#resourceObserver?.disconnect?.();
+            this.#resourceObserver = null;
         }
     }
 
@@ -318,8 +323,19 @@ export class StartupDiagnostics {
             try { url = new URL(entry.name); } catch { continue; }
             if (url.origin !== this.location?.origin) continue;
             const path = url.pathname;
-            if (path.startsWith('/scripts/extensions/') && ['script', 'link'].includes(entry.initiatorType)
-                && !this.assets.has(path)) this.assets.set(path, [rounded(entry.startTime), rounded(entry.responseEnd)]);
+            if (path.startsWith('/scripts/extensions/') && !path.endsWith('/manifest.json')
+                && ['script', 'link', 'fetch'].includes(entry.initiatorType)) {
+                // Keep the first transfer per path locally. Never retain query strings.
+                const prior = this.assets.get(path);
+                if (prior) prior.count++;
+                // A fetch preload must not be mistaken for a later entry tag.
+                if ((!prior && this.assets.size < 1200) || (prior?.type === 'fetch' && entry.initiatorType !== 'fetch')) {
+                    this.assets.set(path, {
+                        start: rounded(entry.startTime), end: rounded(entry.responseEnd),
+                        type: entry.initiatorType, count: prior?.count ?? 1, query: !!url.search,
+                    });
+                }
+            }
             if (path === '/api/settings/save') this.saves.push([rounded(entry.startTime), rounded(entry.responseEnd)]);
             const key = KNOWN_ENDPOINTS.has(path) ? path :
                 path.startsWith('/scripts/extensions/') && path.endsWith('/manifest.json') ? 'extensionManifests' : null;
@@ -346,12 +362,12 @@ export class StartupDiagnostics {
     }
 
     watchLongTasks() {
-        if (typeof this.PerformanceObserver !== 'function') return;
-        const supported = this.PerformanceObserver.supportedEntryTypes;
+        if (typeof this.#PerformanceObserver !== 'function') return;
+        const supported = this.#PerformanceObserver.supportedEntryTypes;
         if (Array.isArray(supported) && !supported.includes('longtask')) return;
         this.report.longTaskSupport = 'observing';
         try {
-            this.longTaskObserver = new this.PerformanceObserver(list => {
+            this.#longTaskObserver = new this.#PerformanceObserver(list => {
                 for (const entry of list.getEntries?.() || []) {
                     const durationMs = rounded(entry.duration);
                     this.report.longTaskCount += 1;
@@ -365,13 +381,13 @@ export class StartupDiagnostics {
                 this.schedulePersist();
             });
             try {
-                this.longTaskObserver.observe({ type: 'longtask', buffered: true });
+                this.#longTaskObserver.observe({ type: 'longtask', buffered: true });
             } catch {
-                this.longTaskObserver.observe({ entryTypes: ['longtask'] });
+                this.#longTaskObserver.observe({ entryTypes: ['longtask'] });
             }
             this.report.longTaskSupport = 'observed';
         } catch {
-            this.longTaskObserver = null;
+            this.#longTaskObserver = null;
             this.report.longTaskSupport = 'failed';
         }
     }
@@ -410,8 +426,8 @@ export class StartupDiagnostics {
             resourceDurationMs: 0,
             encodings: {},
         };
-        if (!['native-script','third-party','quick-reply','unknown'].includes(initiator)) initiator = '';
-        if (initiator && endpoint.endsWith('/save')) {
+        if (!['native-script','third-party','quick-reply','welcome','assistant','restore','unknown'].includes(initiator)) initiator = '';
+        if (initiator) {
             const counts = stats.sources ??= {};
             counts[initiator] = (counts[initiator] || 0) + 1;
         }
@@ -461,16 +477,18 @@ export class StartupDiagnostics {
     }
 
     schedulePersist() {
-        if (this.persistTimer !== null) return;
-        this.persistTimer = this.setTimer(() => {
-            this.persistTimer = null;
+        if (this.#persistTimer !== null) return;
+        // Coalesce partial localStorage snapshots on slow starts. finish()
+        // still flushes the last state immediately.
+        this.#persistTimer = this.setTimer(() => {
+            this.#persistTimer = null;
             this.persist();
-        }, 300);
+        }, 2000);
     }
 
     persist() {
-        if (this.persistTimer !== null) this.clearTimer(this.persistTimer);
-        this.persistTimer = null;
+        if (this.#persistTimer !== null) this.clearTimer(this.#persistTimer);
+        this.#persistTimer = null;
         if (!this.report) return;
         try {
             this.storage?.setItem?.(STORAGE_KEY, JSON.stringify(this.report));
@@ -487,7 +505,7 @@ export class StartupDiagnostics {
         // fetch() resolves at headers. Only now inspect completed transfers;
         // the latest entry at headers may belong to an earlier settings read.
         try {
-            if (this.resourceObserver) this.recordTransfers(this.resourceObserver.takeRecords?.());
+            if (this.#resourceObserver) this.recordTransfers(this.#resourceObserver.takeRecords?.());
             else if (this.performance?.getEntriesByType) {
                 this.recordTransfers(this.performance.getEntriesByType('resource'));
                 this.report.coverage.completedResources = 'buffer-only';
@@ -566,12 +584,12 @@ export class StartupDiagnostics {
         for (const event of ['load', 'error']) this.document?.removeEventListener?.(event, this.onAsset, true);
         for (const [name, handler] of this.handlers) this.eventSource?.removeListener?.(name, handler);
         this.handlers = [];
-        this.overlayObserver?.disconnect?.();
-        this.overlayObserver = this.overlay = null;
-        this.resourceObserver?.disconnect?.();
-        this.resourceObserver = null;
-        this.longTaskObserver?.disconnect?.();
-        this.longTaskObserver = null;
+        this.#overlayObserver?.disconnect?.();
+        this.#overlayObserver = this.overlay = null;
+        this.#resourceObserver?.disconnect?.();
+        this.#resourceObserver = null;
+        this.#longTaskObserver?.disconnect?.();
+        this.#longTaskObserver = null;
         this.persist();
     }
 }
