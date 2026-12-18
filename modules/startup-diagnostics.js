@@ -117,7 +117,7 @@ export class StartupDiagnostics {
         onComplete,
         documentRef = globalThis.document,
         locationRef = globalThis.location,
-        storage = globalThis.localStorage,
+        storage,
         performanceRef = globalThis.performance,
         PerformanceObserverRef = globalThis.PerformanceObserver,
         MutationObserverRef = globalThis.MutationObserver,
@@ -131,7 +131,8 @@ export class StartupDiagnostics {
         this.onComplete = onComplete;
         this.document = documentRef;
         this.location = locationRef;
-        this.storage = storage;
+        try { this.storage = storage === undefined ? globalThis.localStorage : storage; }
+        catch { this.storage = null; }
         this.performance = performanceRef;
         this.PerformanceObserver = PerformanceObserverRef;
         this.MutationObserver = MutationObserverRef;
@@ -419,7 +420,8 @@ export class StartupDiagnostics {
             stats.resourceDurationMs += timingDelta(resourceTiming, 'startTime', 'responseEnd') || 0;
         }
         if (contentEncoding) {
-            const encoding = String(contentEncoding).toLowerCase().slice(0, 24);
+            const encoding = /^(gzip|br|zstd|deflate|identity)$/i.test(contentEncoding) ? contentEncoding.toLowerCase() : 'other';
+            contentEncoding = encoding;
             stats.encodings[encoding] = (stats.encodings[encoding] || 0) + 1;
         }
         this.report.requestStats[endpoint] = stats;
@@ -432,8 +434,8 @@ export class StartupDiagnostics {
                 failed: Boolean(failed),
             };
             if (bytes > 0) request.responseBytes = bytes;
-            if (contentEncoding) request.contentEncoding = String(contentEncoding).toLowerCase().slice(0, 24);
-            if (initiator) request.initiator = String(initiator).slice(0, 240);
+            if (contentEncoding) request.contentEncoding = contentEncoding;
+            if (initiator) request.initiator = initiator;
             if (resourceTiming) {
                 request.timing = {
                     networkWaitMs: timingDelta(resourceTiming, 'requestStart', 'responseStart'),

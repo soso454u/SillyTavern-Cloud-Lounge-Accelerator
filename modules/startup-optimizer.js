@@ -2,10 +2,10 @@ import { avatarHints, classifyStartupRequest } from '../client-core.js';
 import { StartupDiagnostics } from './startup-diagnostics.js';
 
 function sourceGroup(path) {
-    if (!path.endsWith('/save') && path !== '/api/settings/get') return '';
+    if (!path.endsWith('/save')) return '';
     try {
         const stack = String(new Error().stack || '');
-        if (stack.includes('/extensions/third-party/') && /third-party\/(?![^/]+\/dist\/)/.test(stack)) return 'third-party';
+        if (stack.split('\n').some(line => line.includes('/extensions/third-party/') && !line.includes(import.meta.url))) return 'third-party';
         if (stack.includes('/extensions/quick-reply/')) return 'quick-reply';
         if (stack.includes('/script.js:')) return 'native-script';
     } catch { /* Optional stack information. */ }
@@ -77,7 +77,7 @@ export class StartupOptimizer {
     }
 
     bind(name, handler) {
-        if (!name) return;
+        if (!name || !this.eventSource?.on) return;
         this.eventSource.on(name, handler);
         this.handlers.push([name, handler]);
     }
@@ -91,29 +91,21 @@ export class StartupOptimizer {
             diagnosticsActive() ? measureFetch(input, init, initiator) : originalFetch(input, init);
         const measureFetch = async (input, init, initiator) => {
             const startedAt = performance.now();
-            const method = init?.method || (typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET');
+            let response;
             try {
-                const response = await originalFetch(input, init);
-                const durationMs = performance.now() - startedAt;
-                this.diagnostics.noteRequest({
-                    input,
-                    method,
-                    durationMs,
-                    status: response.status,
-                    responseBytes: Number(response.headers?.get?.('content-length') || 0),
-                    contentEncoding: response.headers?.get?.('content-encoding') || '',
-                    initiator,
-                });
-                return response;
-            } catch (error) {
-                this.diagnostics.noteRequest({
-                    input,
-                    method,
-                    durationMs: performance.now() - startedAt,
-                    failed: true,
-                    initiator,
-                });
-                throw error;
+                return response = await originalFetch(input, init);
+            } finally {
+                try {
+                    this.diagnostics.noteRequest({
+                        input, initiator,
+                        method: init?.method || input?.method,
+                        durationMs: performance.now() - startedAt,
+                        status: response?.status,
+                        failed: !response,
+                        responseBytes: response?.headers?.get?.('content-length'),
+                        contentEncoding: response?.headers?.get?.('content-encoding'),
+                    });
+                } catch { /* Diagnostics must not replace a native result or failure. */ }
             }
         };
         this.nativeFetch = previousFetch;
@@ -162,7 +154,7 @@ export class StartupOptimizer {
     clearHandlers() {
         for (const image of this.templates || []) avatarHints.restore(image);
         this.templates = null;
-        for (const [name, handler] of this.handlers) this.eventSource.removeListener(name, handler);
+        for (const [name, handler] of this.handlers) this.eventSource.removeListener?.(name, handler);
         this.handlers = [];
     }
 

@@ -82,13 +82,17 @@ const server = createServer((request, response) => {
         const send = () => response.end(sources.get(request.url));
         if (request.url === '/modules/deferred-runtime.js' && deferredDelay) setTimeout(send, deferredDelay);
         else send();
+    } else if (request.url === '/api/settings/get' || request.url === '/api/characters/all') {
+        response.writeHead(200, { 'Content-Type': 'application/json', 'Server-Timing': 'app;dur=3' });
+        response.write('[');
+        setTimeout(() => response.end(']'), 40);
     } else if (request.url === '/api/plugins/cloud-lounge-accelerator/performance') {
         performanceReads += 1;
         response.setHeader('Content-Type', 'application/json');
         response.end(JSON.stringify({ ok: true, settings: { lazyCharacters: true, keepAlive: false, chatCompression: true } }));
     } else {
         response.setHeader('Content-Type', 'text/html');
-        response.end('<!doctype html><html><body><div id="extensions_settings2"></div></body></html>');
+        response.end('<!doctype html><html><body><div id="extensions_settings2"></div><div id="character_template"><div class="character_select"><div class="avatar"><img></div></div></div></body></html>');
     }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -106,10 +110,16 @@ try {
     page.on('pageerror', error => pageErrors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.evaluate(async () => {
+        await (await fetch('/api/settings/get', { method: 'POST' })).json();
         window.accelerator = await import('/index.js');
         accelerator.onActivate();
         window.initialPanel = document.querySelector('#cloud-lounge-accelerator-settings');
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await page.locator('#character_template img').getAttribute('loading'), 'lazy');
+    await page.evaluate(async () => {
+        await (await fetch('/api/characters/all', { method: 'POST' })).json();
+        await new Promise(resolve => requestAnimationFrame(resolve));
     });
     assert.equal(performanceReads, 0, 'activation must not request cloud settings before APP_READY');
     assert.equal(moduleRequests.includes('/modules/deferred-runtime.js'), false, 'optional dependency graph must not load before readiness');
@@ -121,6 +131,12 @@ try {
     });
     const panelSelector = '#cloud-lounge-accelerator-settings';
     await page.locator(panelSelector).waitFor().catch(error=>{throw new Error(pageErrors.join('\n')||error.message)});
+    const transfers = await page.evaluate(() => JSON.parse(localStorage.getItem('cla-startup-diagnostic-v1')).transfers);
+    for (const path of ['/api/settings/get', '/api/characters/all']) {
+        assert.equal(transfers[path].count, 1);
+        assert.equal(transfers[path].decodedBodySize, 2);
+        assert.ok(transfers[path].slowest.downloadMs >= 20);
+    }
     assert.equal(performanceReads, 0, 'closed settings drawer must leave cloud settings unread');
     await page.locator(`${panelSelector} .inline-drawer-toggle`).click();
     await page.waitForFunction(() => document.querySelector('[data-cla-performance="lazyCharacters"]')?.disabled === false);
@@ -134,6 +150,7 @@ try {
     assert.equal(await panel.evaluate(el => el.isConnected), true, 'reactivation must reuse the mounted panel');
     assert.equal(performanceReads, 1);
     await page.evaluate(() => accelerator.onDisable());
+    assert.equal(await page.locator('#character_template img').getAttribute('loading'), null);
     assert.equal(await page.locator('#cloud-lounge-accelerator-settings').count(), 0);
 
     // A delayed optional script must neither delay the native event nor revive
@@ -144,6 +161,7 @@ try {
     await cancelledPage.goto(`http://127.0.0.1:${server.address().port}`);
     const optionalRequest = cancelledPage.waitForRequest(request => request.url().endsWith('/modules/deferred-runtime.js'));
     await cancelledPage.evaluate(async () => {
+        await (await fetch('/api/settings/get', { method: 'POST' })).json();
         window.accelerator = await import('/index.js');
         accelerator.onActivate();
         const { eventSource } = await import('/script.js');

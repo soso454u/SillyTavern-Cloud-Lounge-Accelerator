@@ -221,3 +221,20 @@ test('coalesces only equivalent same-origin reads and respects cancellation, cre
         read({}, '/api/characters/import'), read()]), ['1','1','2','3','4','5','6','7','8']);
     assert.equal(optimizer.entries.size, 0);
 });
+
+test('broken diagnostic readers cannot turn a native success into failure or mask a failed save', async t => {
+    const { window, location } = globalThis;
+    const failure = new Error('offline');
+    const success = new Response('ok');
+    let calls = 0;
+    globalThis.location = new URL('https://example.test/');
+    globalThis.window = { fetch: async () => { if (calls++) throw failure; return success; } };
+    const optimizer = new StartupOptimizer({ diagnostics: {
+        started: true, completed: false, noteRequest() { throw new Error('unsupported'); },
+    } });
+    t.after(() => { optimizer.restoreFetchCoordinator(); Object.assign(globalThis, { window, location }); });
+    optimizer.installFetchCoordinator();
+    assert.equal(await globalThis.window.fetch('/api/characters/all', { method: 'POST' }), success);
+    await assert.rejects(globalThis.window.fetch('/api/settings/save', { method: 'POST' }), error => error === failure);
+    assert.equal(calls, 2);
+});

@@ -93,17 +93,18 @@ export class CacheController {
         }
         if (this.pendingHealth) return this.pendingHealth;
         if (!force && this.health) return this.health;
-        const pending = this.readHealth(this.generation).finally(() => {
+        // A newer start can share this read. Only stop or replacement invalidates it.
+        const pending = this.readHealth(() => this.pendingHealth === pending).finally(() => {
             if (this.pendingHealth === pending) this.pendingHealth = null;
         });
         return this.pendingHealth = pending;
     }
 
-    async readHealth(generation) {
+    async readHealth(isCurrent) {
         this.health = null;
         try {
             const { response, payload } = await readStatus(this.fetchImpl, `${API_BASE}/health`, { signal: this.readController?.signal });
-            if (generation !== this.generation) return null;
+            if (!isCurrent()) return null;
             if (!response.ok) {
                 this.backendMissing = response.status === 404;
                 this.state = response.status === 404 ? 'missing' : 'error';
@@ -115,7 +116,7 @@ export class CacheController {
             this.state = serverVersionMatchesClient(payload.version) ? 'available' : 'version-mismatch';
             return payload;
         } catch {
-            if (generation !== this.generation) return null;
+            if (!isCurrent()) return null;
             this.backendMissing = false;
             this.state = 'error';
             return null;
@@ -243,7 +244,7 @@ export class CacheController {
             this.onStatus?.('cache', '已停用（服务端需更新）');
             return null;
         }
-        if (this.detectIOSStandalone() && this.health?.basicAuthMode === true) {
+        if (this.detectIOSStandalone() && health.basicAuthMode === true) {
             await this.changeWorker(() => generation === this.generation && this.retireIncompatibleWorker());
             if (generation !== this.generation) return null;
             this.state = 'ios-basic-auth';
