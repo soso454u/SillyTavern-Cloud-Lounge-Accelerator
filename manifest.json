@@ -6,9 +6,9 @@
   "requires": [],
   "optional": [],
   "js": "dist/index.js",
-  "css": "dist/style.css?v=2.8.6",
+  "css": "dist/style.css?v=2.8.7",
   "author": "soso454u",
-  "version": "2.8.6",
+  "version": "2.8.7",
   "auto_update": true,
   "hooks": {
     "activate": "onActivate",
