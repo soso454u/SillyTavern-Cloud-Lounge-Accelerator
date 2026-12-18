@@ -157,3 +157,5 @@ export function collectMemoryDiagnostics({
         characterCount: Array.isArray(characters) ? characters.length : null,
     };
 }
+
+export { extensionTiming } from './extension-timing.js';

@@ -208,7 +208,7 @@ export function createDeferredRuntime({
             return copyDiagnosticText(Promise.all([
                 import('./memory-diagnostics.js'),
                 this.interactionOptimizer.loadDiagnostics(),
-            ]).then(async ([{ collectMemoryDiagnostics, settingsFootprint }]) => {
+            ]).then(async ([{ collectMemoryDiagnostics, settingsFootprint, extensionTiming }]) => {
                 const report = {
                     schema: 2,
                     pluginVersion: settings.settingsVersion,
@@ -223,6 +223,7 @@ export function createDeferredRuntime({
                         generating: Boolean(isGenerating()),
                     },
                     startup: this.startupOptimizer.getDiagnosticReport(),
+                    extensionTiming: extensionTiming(this.startupOptimizer.diagnostics),
                     settingsFootprint: await settingsFootprint(scriptApi, extensionSettings),
                     interaction: this.interactionOptimizer.getDiagnosticReport(),
                     previousPageInteraction: this.interactionOptimizer.getPreviousDiagnosticReport(),
