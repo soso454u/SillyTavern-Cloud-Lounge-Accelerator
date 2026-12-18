@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { readRuntimeInfo, resolveBasicAuthMode } from '../server/runtime-info.js';
+import { createRuntimeReader, readRuntimeInfo, resolveBasicAuthMode } from '../server/runtime-info.js';
 
 test('reads Basic Auth and respects environment and command-line overrides', () => {
     const content = 'basicAuthMode: false\n';
@@ -34,4 +34,22 @@ test('builds an app signature from core SillyTavern files without exposing crede
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
+});
+
+test('health shares pending work only and notices changes to extension bootstrap code', async t => {
+    const rootPath = await mkdtemp(join(tmpdir(), 'cloudmoon-runtime-'));
+    t.after(() => rm(rootPath, { recursive: true, force: true }));
+    const configPath = join(rootPath, 'config.yaml');
+    let reads = 0;
+    const load = createRuntimeReader({ configPath, version: 'test', rootPath }, options => {
+        reads++;
+        return readRuntimeInfo(options);
+    });
+    const [a, b] = await Promise.all([load(), load()]);
+    assert.equal(a, b);
+    assert.equal(reads, 1);
+    await mkdir(join(rootPath, 'public/scripts'), { recursive: true });
+    await writeFile(join(rootPath, 'public/scripts/extensions.js'), 'new');
+    assert.notEqual((await load()).appSignature, a.appSignature);
+    assert.equal(reads, 2);
 });

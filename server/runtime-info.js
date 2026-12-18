@@ -5,6 +5,9 @@ const SIGNATURE_FILES = Object.freeze([
     'public/script.js',
     'public/style.css',
     'public/lib.js',
+    'public/scripts/extensions.js',
+    'public/scripts/openai.js',
+    'public/scripts/preset-manager.js',
 ]);
 
 function parseBoolean(value) {
@@ -34,26 +37,27 @@ export function resolveBasicAuthMode(content, { argv = process.argv, env = proce
     return value;
 }
 
+// Share only concurrent public metadata reads. Do not cache a user's request,
+// credentials, config text or a completed signature across deployments.
+export function createRuntimeReader(options, load = readRuntimeInfo) {
+    let pending;
+    return () => pending ??= load(options).finally(() => { pending = null; });
+}
+
 export async function readRuntimeInfo({ configPath, version, rootPath = process.cwd() }) {
-    let basicAuthMode = null;
-    try {
-        const content = await readFile(configPath, 'utf8');
-        basicAuthMode = resolveBasicAuthMode(content);
-    } catch {
-        // Runtime information is advisory and must never break the health route.
-    }
+    const auth = readFile(configPath, 'utf8').then(content => resolveBasicAuthMode(content), () => null);
 
     const fileSignatures = await Promise.all(SIGNATURE_FILES.map(async file => {
         try {
-            const metadata = await stat(join(rootPath, file));
-            return `${file}:${metadata.size}:${Math.trunc(metadata.mtimeMs)}`;
+            const metadata = await stat(join(rootPath, file), { bigint: true });
+            return `${file}:${metadata.size}:${metadata.mtimeNs}:${metadata.ctimeNs}`;
         } catch {
             return `${file}:missing`;
         }
     }));
 
     return {
-        basicAuthMode,
+        basicAuthMode: await auth,
         appSignature: `${version}:${fileSignatures.join('|')}`,
     };
 }

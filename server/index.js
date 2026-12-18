@@ -1,11 +1,12 @@
 import { ACCELERATOR_VERSION, createServiceWorkerSource } from './worker-template.js';
-import { readPerformanceSettings, resolveConfigPath, writePerformanceSetting } from './performance-config.js';
-import { readRuntimeInfo } from './runtime-info.js';
+import { lazyCapability, readPerformanceSettings, resolveConfigPath, writePerformanceSetting } from './performance-config.js';
+import { createRuntimeReader } from './runtime-info.js';
 import { constants } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 
 const workerSource = createServiceWorkerSource();
 const configPath = resolveConfigPath();
+const runtimeInfo = createRuntimeReader({ configPath, version: ACCELERATOR_VERSION });
 let configWriteQueue = Promise.resolve();
 let disposeResources;
 let resources;
@@ -23,6 +24,7 @@ async function readPerformanceResponse() {
     return {
         ok: true,
         settings: readPerformanceSettings(content),
+        capabilities: { lazyCharacters: await lazyCapability(content) },
         writable,
         restartRequired: false,
     };
@@ -50,7 +52,7 @@ export async function init(router) {
 
     router.get('/health', async (request, response) => {
         noStore(response);
-        const runtime = await readRuntimeInfo({ configPath, version: ACCELERATOR_VERSION });
+        const runtime = await runtimeInfo();
         const authorization = request.headers?.authorization || request.get?.('authorization') || '';
         response.json({
             ok: true,

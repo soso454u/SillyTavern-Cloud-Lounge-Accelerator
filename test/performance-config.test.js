@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { readPerformanceSettings, updatePerformanceSetting, writePerformanceSetting } from '../server/performance-config.js';
+import { lazyCapability, readPerformanceSettings, updatePerformanceSetting, writePerformanceSetting } from '../server/performance-config.js';
 
 const SAMPLE = `listen: true
 enableKeepAlive: false # network compatibility
@@ -96,4 +96,16 @@ test('uses the shared bounded backup policy and skips no-op writes', async () =>
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
+});
+
+test('lazy loading respects environment overrides, nested names and nonstandard indentation', async () => {
+    const config = 'performance:\n    custom:\n        lazyLoadCharacters: true\n';
+    assert.equal(readPerformanceSettings(config).lazyCharacters, null);
+    const updated = updatePerformanceSetting(config, 'lazyCharacters', false);
+    assert.match(updated, /^    lazyLoadCharacters: false$/m);
+    assert.match(updated, /^        lazyLoadCharacters: true$/m);
+    assert.equal((await lazyCapability(config, '/nonexistent', {})).writable, false);
+    assert.deepEqual(await lazyCapability(SAMPLE, '/nonexistent', { SILLYTAVERN_PERFORMANCE_LAZYLOADCHARACTERS: 'true' }),
+        { writable: false, reason: 'environment', value: true });
+    assert.throws(() => updatePerformanceSetting('performance: {}', 'lazyCharacters', true));
 });
