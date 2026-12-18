@@ -21,7 +21,10 @@ export class WebPushDevice {
         this.w = notification.w;
         this.headers = headers;
         this.listening = this.panelVisible = false;
-        this.foreground = () => { if (!this.w.document.hidden) void this.refresh(); };
+        this.foreground = event => {
+            if (event.type === 'pageshow' && !event.persisted) return;
+            if (this.notifications && !this.w.document.hidden && this.server?.available) void this.refresh();
+        };
     }
     listen(enabled) {
         this.notifications = enabled;
@@ -30,9 +33,11 @@ export class WebPushDevice {
     showPanel(visible) {
         if (visible === this.panelVisible) return;
         this.panelVisible = visible;
-        this.w[visible ? 'addEventListener' : 'removeEventListener']('focus', this.foreground);
         this.syncListeners();
-        if (visible) { this.render?.(); void this.refresh(); }
+        if (visible) {
+            this.render?.();
+            if (this.notifications) void this.refresh();
+        }
     }
     unmount() {
         this.showPanel(false);
@@ -137,11 +142,14 @@ export class WebPushDevice {
         data.cloudmoonGeneration = session.pushRequest;
         session.push = this.active && this.notification.status().state === 'granted';
     }
-    async enable() {
-        const note = this.notification, epoch = note.epoch;
-        if (!note.enabled) throw Error('请先打开生成完成系统通知。');
+    async enable(enableNotifications) {
+        const note = this.notification;
+        const wasEnabled = note.enabled;
         if (this.unsupported()) throw Error(this.unsupported());
         if ((await note.requestPermission()).state !== 'granted') throw Error('请先允许系统通知。');
+        if (!wasEnabled) await enableNotifications?.();
+        if (!note.enabled) throw Error('推送启用已取消。');
+        const epoch = note.epoch;
         const reg = await this.registration(true);
         const server = await this.api('status');
         if (!server.available) throw Error(server.error);
@@ -162,7 +170,7 @@ export class WebPushDevice {
             if (sub && await deviceId(sub) === this.id && !await sub.unsubscribe()) throw Error('服务端已注销，请检查浏览器订阅。');
         }
     }
-    mount(controls, button) {
+    mount(controls, button, enableNotifications) {
         const permission = document.createElement('small');
         permission.className = 'cla-notification-status';
         permission.setAttribute('role', 'status');
@@ -187,9 +195,9 @@ export class WebPushDevice {
         const details = document.createElement('details'), summary = document.createElement('summary');
         summary.textContent = '管理设备';
         details.append(summary, devices, action('注销全部设备', () => {
-            if (this.w.confirm('注销当前酒馆账户的全部推送设备？')) return this.remove('', true);
+            if (this.w.confirm(this.server?.shared ? '注销这间酒馆的所有共享推送设备？' : '注销当前酒馆账户的全部推送设备？')) return this.remove('', true);
         }));
-        controls.append(state, action('启用本机后台推送', () => this.enable()), action('测试后台推送', async () => {
+        controls.append(state, action('启用本机后台推送', () => this.enable(enableNotifications)), action('测试后台推送', async () => {
             if (!this.notification.enabled || !this.active) throw Error('请先开启系统通知并订阅本机。');
             await this.api('test', { id: this.id });
             this.w.toastr?.info?.('推送服务已接受测试，请查看系统通知。');
@@ -204,7 +212,7 @@ export class WebPushDevice {
             authorize.dataset.claDisabled = String(authorize.disabled);
             const server = this.server;
             const support = server?.available ? '服务端可用' : server || this.error ? '服务端未配置或不可用' : '正在检查服务端';
-            state.textContent = [support, this.active ? '本机已订阅' : '本机未订阅', this.unsupported(), server?.error, this.error,
+            state.textContent = [support, server?.shared && '单人共享 · 进入酒馆的人可管理全部订阅，所有已订阅设备都会收到提醒。', this.active ? '本机已订阅' : '本机未订阅', this.unsupported(), server?.error, this.error,
                 'iPhone／iPad 需 16.4+，通过 HTTPS 添加到主屏幕后，在 Web App 内授权并成功订阅。'].filter(Boolean).join(' · ');
             devices.replaceChildren(...(server?.devices ?? []).map(item => action(
                 '注销 ' + (item.id === this.id ? '本机' : item.id.slice(0, 6)) + ' · ' + new Date(item.created).toLocaleDateString(),

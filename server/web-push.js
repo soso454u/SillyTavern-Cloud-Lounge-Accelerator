@@ -8,8 +8,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const providers = new Set(['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com']);
 const lifetime = 120000;
 
-function account(request) {
+function account(request, bridge) {
     const profile = request.user?.profile;
+    // Only the host bridge can select single-user mode. DEFAULT_USER.created changes on restart.
+    if (bridge?.accounts === false) {
+        return profile?.enabled === true && profile.handle === 'default-user' ? hash('cloudmoon:single-user:v1') : null;
+    }
     if (profile?.enabled !== true || !profile.handle || profile.handle !== request.session?.handle
         || !Number.isFinite(profile.created)) return null;
     return hash(JSON.stringify([profile.handle, profile.created]));
@@ -73,18 +77,18 @@ export async function startPush(router, { root = globalThis.DATA_ROOT,
     }
     const devices = owner => store?.devices.filter(device => device.owner === owner && device.key === store.publicKey) ?? [];
     function capability(request) {
-        const error = bridge?.accounts === false || !account(request) ? '需要启用酒馆多账户并登录。'
-            : !request.session.csrfToken ? '需要启用酒馆 CSRF 保护。' : !store ? reason
+        const error = !account(request, bridge) ? '当前酒馆会话不可用或缺少推送补丁。'
+            : !request.session?.csrfToken ? '需要启用酒馆 CSRF 保护。' : !store ? reason
             : !bridge ? '缺少酒馆 1.19.1 生成确认补丁。' : '';
-        return { protocol: 1, available: !error, error };
+        return { protocol: 1, available: !error, shared: bridge?.accounts === false, error };
     }
     const tests = new Map();
     const payload = (generationId, test = false) => ({ type: 'cloudmoon-v1', generationId, test, expires: Date.now() + lifetime });
     const observe = (request, response, signal, upstream, json) => {
-        const owner = account(request);
+        const owner = account(request, bridge);
         const { id, at } = request.body.cloudmoonGeneration ?? {};
         const now = Date.now();
-        if (bridge.accounts === false || !owner || !validCsrf(request) || !devices(owner).length || typeof id !== 'string' || !UUID.test(id)
+        if (!owner || !validCsrf(request) || !devices(owner).length || typeof id !== 'string' || !UUID.test(id)
             || !Number.isSafeInteger(at) || at < now - 3600000 || at > now + 60000) return;
         const targets = devices(owner);
         observeCompletion(request, response, signal, upstream, json, async () => {
@@ -107,8 +111,11 @@ export async function startPush(router, { root = globalThis.DATA_ROOT,
         router.post('/push/' + action, async (request, response) => {
             response.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
             const reject = (status, error) => response.status(status).json({ ok: false, error });
-            const owner = account(request);
-            if (bridge?.accounts === false || !owner) return reject(401, '需要启用酒馆多账户并登录。');
+            const owner = account(request, bridge);
+            if (action === 'status' && (!owner || !store)) {
+                return response.json({ ok: true, ...capability(request), devices: [], now: Date.now() });
+            }
+            if (!owner) return reject(403, '当前酒馆会话不能管理推送。');
             if (!validCsrf(request)) return reject(403, '请刷新酒馆以更新 CSRF 令牌。');
             const status = capability(request);
             const body = request.body ?? {};

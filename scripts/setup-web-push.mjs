@@ -69,9 +69,7 @@ async function dataDirectory(root) {
         const yaml = createRequire(join(root, 'package.json'))('yaml');
         config = yaml.parse(await readFile(join(root, 'config.yaml'), 'utf8'));
     } catch { throw Error('无法解析 config.yaml，请先完成酒馆本体依赖安装并检查配置。'); }
-    if (String(process.env.SILLYTAVERN_ENABLEUSERACCOUNTS ?? config?.enableUserAccounts) !== 'true') {
-        throw Error('请先启用酒馆账户 enableUserAccounts 并设置登录密码。安装器不会改变登录方式。');
-    }
+    if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('请检查酒馆 config.yaml。');
     const dir = await realpath(resolve(root, process.env.SILLYTAVERN_DATAROOT ?? config.dataRoot ?? './data'));
     if (dir === root || dir.toLowerCase().split(/[\\/]/).some(part => ['public', 'plugins', 'extensions'].includes(part))) {
         throw Error('请将酒馆数据目录放在私有位置。');
@@ -91,7 +89,7 @@ export async function setup(root, action) {
     }
     await apply?.();
     console.log(undo ? '生成路由已恢复原版，保留密钥和订阅。请重启酒馆。' :
-        '后台推送已配置。重启酒馆并登录后，在「小功能 → 生成完成系统通知」启用本机后台推送。');
+        '后台推送已配置。重启酒馆后，在「小功能 → 生成完成系统通知」启用本机后台推送。');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

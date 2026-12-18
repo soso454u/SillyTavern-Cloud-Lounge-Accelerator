@@ -208,7 +208,7 @@ fi
 install_or_update_repository "$SERVER_PLUGIN_DIRECTORY" '服务端插件'
 install_or_update_repository "$UI_EXTENSION_DIRECTORY" '全局 UI 扩展'
 if [[ "$WEB_PUSH_MODE" != skip ]]; then
-    info '正在校验酒馆 1.19.1 和账户配置，匹配时自动安装后台推送并备份原生生成路由'
+    info '正在校验酒馆 1.19.1 和数据目录，匹配时自动安装后台推送并备份原生生成路由'
     if setup_web_push </dev/null; then
         push_status='后台推送已配置。重启后，在「小功能 → 生成完成系统通知」启用本机后台推送。'
     elif [[ "$WEB_PUSH_MODE" == required ]]; then
