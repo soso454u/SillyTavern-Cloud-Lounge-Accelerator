@@ -7,6 +7,14 @@ const KNOWN_ENDPOINTS = new Set([
     '/csrf-token',
     '/version',
     '/api/settings/get',
+    '/api/settings/save',
+    '/api/characters/get',
+    '/api/groups/all',
+    '/api/worldinfo/list',
+    '/api/sprites/get',
+    '/api/stats/get',
+    '/api/quick-replies/list',
+    '/api/tokenizers/best-match',
     '/api/extensions/discover',
     '/api/avatars/get',
     '/api/characters/all',
@@ -25,8 +33,18 @@ function rounded(value) {
 }
 
 function timingNumber(value) {
+    if (value == null) return null;
     const number = Number(value);
     return Number.isFinite(number) && number >= 0 ? Math.round(number) : null;
+}
+
+const SIZE_FIELDS = ['transferSize', 'encodedBodySize', 'decodedBodySize'];
+function transferFields(entry) {
+    const fields = {};
+    for (const key of ['startTime', 'fetchStart', 'requestStart', 'responseStart', 'responseEnd', ...SIZE_FIELDS]) {
+        fields[key] = timingNumber(entry[key]);
+    }
+    return fields;
 }
 
 function readNavigationTiming(performanceRef) {
@@ -35,16 +53,9 @@ function readNavigationTiming(performanceRef) {
         if (!entry) return null;
         return {
             type: String(entry.type || '').slice(0, 24) || undefined,
-            startTime: timingNumber(entry.startTime),
-            fetchStart: timingNumber(entry.fetchStart),
-            requestStart: timingNumber(entry.requestStart),
-            responseStart: timingNumber(entry.responseStart),
-            responseEnd: timingNumber(entry.responseEnd),
+            ...transferFields(entry),
             domContentLoadedEventEnd: timingNumber(entry.domContentLoadedEventEnd),
             loadEventEnd: timingNumber(entry.loadEventEnd),
-            transferSize: timingNumber(entry.transferSize),
-            encodedBodySize: timingNumber(entry.encodedBodySize),
-            decodedBodySize: timingNumber(entry.decodedBodySize),
         };
     } catch {
         return null;
@@ -56,36 +67,17 @@ function readResourceTimings(performanceRef, input, locationRef) {
         const rawUrl = typeof input === 'string' ? input : input?.url;
         const url = new URL(rawUrl, locationRef?.origin || 'https://localhost');
         const entries = performanceRef?.getEntriesByName?.(url.href) || [];
-        return [...entries].filter(entry => entry.entryType !== 'navigation' && entry.responseEnd > 0).map(entry => ({
-            startTime: timingNumber(entry.startTime),
-            fetchStart: timingNumber(entry.fetchStart),
-            requestStart: timingNumber(entry.requestStart),
-            responseStart: timingNumber(entry.responseStart),
-            responseEnd: timingNumber(entry.responseEnd),
-            transferSize: timingNumber(entry.transferSize),
-            encodedBodySize: timingNumber(entry.encodedBodySize),
-            decodedBodySize: timingNumber(entry.decodedBodySize),
-        }));
+        return [...entries].filter(entry => entry.entryType !== 'navigation' && entry.responseEnd > 0).map(transferFields);
     } catch {
         return [];
     }
 }
 
 function timingDelta(timing, from, to) {
-    const start = Number(timing?.[from]);
-    const end = Number(timing?.[to]);
-    return Number.isFinite(start) && Number.isFinite(end) && end >= start
-        ? rounded(end - start)
-        : null;
+    const start = timing?.[from], end = timing?.[to];
+    return Number.isFinite(start) && Number.isFinite(end) && end >= start ? rounded(end - start) : null;
 }
-
-function markerDelta(markers, from, to) {
-    const start = Number(markers?.[from]);
-    const end = Number(markers?.[to]);
-    return Number.isFinite(start) && Number.isFinite(end) && end >= start
-        ? rounded(end - start)
-        : null;
-}
+const markerDelta = timingDelta;
 
 function settingsRequestLowerBound(report) {
     // Early completed resources and requests seen by our fetch wrapper belong
@@ -103,7 +95,7 @@ export function safeStartupEndpoint(input, locationRef = globalThis.location) {
         ).pathname;
         if (KNOWN_ENDPOINTS.has(pathname)) return pathname;
         const root = pathname.split('/').filter(Boolean)[0];
-        return root ? `/${root}/…` : '/';
+        return !root ? '/' : ['api','scripts','characters','thumbnail','user','backgrounds'].includes(root) ? `/${root}/…` : 'other';
     } catch {
         return 'unknown';
     }
@@ -125,7 +117,7 @@ export class StartupDiagnostics {
         onComplete,
         documentRef = globalThis.document,
         locationRef = globalThis.location,
-        storage = globalThis.localStorage,
+        storage,
         performanceRef = globalThis.performance,
         PerformanceObserverRef = globalThis.PerformanceObserver,
         MutationObserverRef = globalThis.MutationObserver,
@@ -139,7 +131,8 @@ export class StartupDiagnostics {
         this.onComplete = onComplete;
         this.document = documentRef;
         this.location = locationRef;
-        this.storage = storage;
+        try { this.storage = storage === undefined ? globalThis.localStorage : storage; }
+        catch { this.storage = null; }
         this.performance = performanceRef;
         this.PerformanceObserver = PerformanceObserverRef;
         this.MutationObserver = MutationObserverRef;
@@ -202,6 +195,7 @@ export class StartupDiagnostics {
         });
         this.watchStartupOverlay();
         this.watchLongTasks();
+        this.watchTransfers();
     }
 
     bind(name, handler) {
@@ -290,6 +284,55 @@ export class StartupDiagnostics {
         this.overlay = null;
     }
 
+    watchTransfers() {
+        this.report.transfers = {};
+        this.report.coverage.completedResources = 'unavailable';
+        if (typeof this.performance?.getEntriesByType !== 'function') return;
+        try {
+            // Do not clear or enlarge the host's shared resource buffer. Observe
+            // new completions and snapshot earlier entries in the same task.
+            this.resourceObserver = new this.PerformanceObserver(list => this.recordTransfers(list.getEntries()));
+            this.resourceObserver.observe({ entryTypes: ['resource'] });
+            this.recordTransfers(this.performance.getEntriesByType('resource'));
+            this.report.coverage.completedResources = 'buffer-and-observer';
+        } catch {
+            this.resourceObserver?.disconnect?.();
+            this.resourceObserver = null;
+        }
+    }
+
+    recordTransfers(entries) {
+        if (!this.started || this.completed) return;
+        for (const entry of entries || []) {
+            if (!entry.name || !(entry.responseEnd > 0)) continue;
+            let url;
+            try { url = new URL(entry.name); } catch { continue; }
+            if (url.origin !== this.location?.origin) continue;
+            const path = url.pathname;
+            const key = KNOWN_ENDPOINTS.has(path) ? path :
+                path.startsWith('/scripts/extensions/') && path.endsWith('/manifest.json') ? 'extensionManifests' : null;
+            if (!key) continue;
+            const stats = this.report.transfers[key] ??= { count: 0, startMs: rounded(entry.startTime), endMs: 0 };
+            stats.count++;
+            stats.startMs = Math.min(stats.startMs, rounded(entry.startTime));
+            stats.endMs = Math.max(stats.endMs, rounded(entry.responseEnd));
+            for (const name of SIZE_FIELDS) {
+                const bytes = timingNumber(entry[name]);
+                stats[name] = bytes === null || stats[name] === null ? null : (stats[name] || 0) + bytes;
+            }
+            const totalMs = timingDelta(entry, 'startTime', 'responseEnd');
+            if (!stats.slowest || totalMs > stats.slowest.totalMs) {
+                stats.slowest = {
+                    totalMs,
+                    waitMs: entry.requestStart > 0 ? timingDelta(entry, 'requestStart', 'responseStart') : null,
+                    downloadMs: entry.responseStart > 0 ? timingDelta(entry, 'responseStart', 'responseEnd') : null,
+                    serverReportedMs: timingNumber(entry.serverTiming?.find?.(m => /^(app|server|total)$/i.test(m.name))?.duration),
+                };
+            }
+            if (stats.count > 1 && key !== 'extensionManifests') stats.repeatedEndpoint = true;
+        }
+    }
+
     watchLongTasks() {
         if (typeof this.PerformanceObserver !== 'function') return;
         const supported = this.PerformanceObserver.supportedEntryTypes;
@@ -355,6 +398,11 @@ export class StartupDiagnostics {
             resourceDurationMs: 0,
             encodings: {},
         };
+        if (!['native-script','third-party','quick-reply','unknown'].includes(initiator)) initiator = '';
+        if (initiator && endpoint.endsWith('/save')) {
+            const counts = stats.sources ??= {};
+            counts[initiator] = (counts[initiator] || 0) + 1;
+        }
         stats.count += 1;
         stats.totalDurationMs += duration;
         stats.maxDurationMs = Math.max(stats.maxDurationMs, duration);
@@ -372,7 +420,8 @@ export class StartupDiagnostics {
             stats.resourceDurationMs += timingDelta(resourceTiming, 'startTime', 'responseEnd') || 0;
         }
         if (contentEncoding) {
-            const encoding = String(contentEncoding).toLowerCase().slice(0, 24);
+            const encoding = /^(gzip|br|zstd|deflate|identity)$/i.test(contentEncoding) ? contentEncoding.toLowerCase() : 'other';
+            contentEncoding = encoding;
             stats.encodings[encoding] = (stats.encodings[encoding] || 0) + 1;
         }
         this.report.requestStats[endpoint] = stats;
@@ -385,8 +434,8 @@ export class StartupDiagnostics {
                 failed: Boolean(failed),
             };
             if (bytes > 0) request.responseBytes = bytes;
-            if (contentEncoding) request.contentEncoding = String(contentEncoding).toLowerCase().slice(0, 24);
-            if (initiator) request.initiator = String(initiator).slice(0, 240);
+            if (contentEncoding) request.contentEncoding = contentEncoding;
+            if (initiator) request.initiator = initiator;
             if (resourceTiming) {
                 request.timing = {
                     networkWaitMs: timingDelta(resourceTiming, 'requestStart', 'responseStart'),
@@ -430,9 +479,28 @@ export class StartupDiagnostics {
         const readyMs = this.report.markers.APP_READY || 0;
         // fetch() resolves at headers. Only now inspect completed transfers;
         // the latest entry at headers may belong to an earlier settings read.
+        try {
+            if (this.resourceObserver) this.recordTransfers(this.resourceObserver.takeRecords?.());
+            else if (this.performance?.getEntriesByType) {
+                this.recordTransfers(this.performance.getEntriesByType('resource'));
+                this.report.coverage.completedResources = 'buffer-only';
+            }
+        } catch { /* Browser timing is optional. */ }
         const settingsResources = readResourceTimings(this.performance, '/api/settings/get', this.location);
         this.report.settingsResources = settingsResources.slice(-4);
+        const t = this.report.transfers;
+        const settings = t['/api/settings/get'];
+        const spans = {
+            settingsEnd: settings?.endMs ?? settingsResources.at(-1)?.responseEnd,
+            discovery: t['/api/extensions/discover']?.startMs,
+            manifestStart: t.extensionManifests?.startMs,
+            manifestEnd: t.extensionManifests?.endMs,
+            extensionsLoaded: this.report.markers.EXTENSION_SETTINGS_LOADED_DISPATCH_START,
+        };
         this.report.durations = {
+            settingsEndToDiscoveryMs: timingDelta(spans, 'settingsEnd', 'discovery'),
+            manifestWindowMs: timingDelta(spans, 'manifestStart', 'manifestEnd'),
+            manifestEndToExtensionsLoadedMs: timingDelta(spans, 'manifestEnd', 'extensionsLoaded'),
             pluginToSettingsMs: markerDelta(this.report.markers, 'PLUGIN_ACTIVATED', 'SETTINGS_LOADED'),
             settingsToInitializedMs: markerDelta(this.report.markers, 'SETTINGS_LOADED', 'APP_INITIALIZED'),
             initializedToReadyMs: markerDelta(this.report.markers, 'APP_INITIALIZED', 'APP_READY'),
@@ -450,7 +518,7 @@ export class StartupDiagnostics {
             ...this.report.coverage,
             overlayHiddenBeforeReady: overlayIndex >= 0 && readyIndex >= 0 && overlayIndex < readyIndex,
             observedThroughMs: this.report.markers.APP_READY_DISPATCH_END ?? readyMs,
-            settingsResourceCount: settingsResources.length,
+            settingsResourceCount: Math.max(settingsResources.length, settings?.count || 0),
             settingsResourcesBeforePlugin: settingsResources.filter(entry => (
                 entry.startTime < this.report.markers.PLUGIN_ACTIVATED
             )).length,
@@ -490,6 +558,8 @@ export class StartupDiagnostics {
         this.handlers = [];
         this.overlayObserver?.disconnect?.();
         this.overlayObserver = this.overlay = null;
+        this.resourceObserver?.disconnect?.();
+        this.resourceObserver = null;
         this.longTaskObserver?.disconnect?.();
         this.longTaskObserver = null;
         this.persist();

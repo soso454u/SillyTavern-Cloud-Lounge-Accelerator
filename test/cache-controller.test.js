@@ -334,3 +334,32 @@ test('repair resumes independent features once after cache failure, unless revok
     assert.equal(attempts, 1);
     assert.equal(resumes, 1);
 });
+
+test('concurrent metadata probes share one GET, failed refresh discards stale health', async () => {
+    let calls = 0;
+    const controller = new CacheController({ fetchImpl: async () => ++calls === 1
+        ? Response.json({ ok: true, version: CLIENT_VERSION }) : new Response('', { status: 404 }) });
+    controller.isSupported = () => true;
+    const results = await Promise.all(Array.from({ length: 20 }, () => controller.probe()));
+    assert.equal(calls, 1);
+    assert.ok(results.every(item => item === results[0]));
+    assert.equal(await controller.probe({ force: true }), null);
+    assert.equal(controller.health, null);
+    assert.equal(controller.backendMissing, true);
+    assert.equal(calls, 2);
+});
+
+test('overlapping cache starts share metadata and only the latest start configures the worker', async () => {
+    let requests = 0, checks = 0;
+    const c = new CacheController({ detectIOSStandalone: () => false, fetchImpl: async () => {
+        requests++;
+        return Response.json({ ok: true, version: CLIENT_VERSION });
+    } });
+    c.isSupported = () => true;
+    c.probeNativeHttpCache = async () => { checks++; return true; };
+    c.retireIncompatibleWorker = async () => {};
+    await Promise.all([c.startAfterLogin(), c.startAfterLogin()]);
+    assert.equal(requests, 1);
+    assert.equal(checks, 1);
+    assert.equal(c.state, 'native-http-cache');
+});

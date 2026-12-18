@@ -61,3 +61,34 @@ test('a slow status read cannot overwrite a newer saved performance setting', as
     assert.equal((await oldRead).settings.lazyCharacters, true);
     assert.equal(controller.status.restartRequired, true);
 });
+
+test('weak networks retry a transient GET once but never retry saves or authorization failures', async () => {
+    let calls = 0;
+    const controller = new PerformanceConfigController({ fetchImpl: async (_url, options) => {
+        calls++;
+        return calls === 2 ? Response.json({ ok: true, settings: {} }) : new Response('', { status: 503 });
+    } });
+    assert.equal((await controller.refresh()).available, true);
+    assert.equal(calls, 2);
+    await assert.rejects(controller.set('lazyCharacters', true));
+    assert.equal(calls, 3);
+    for (const status of [401, 403, 404, 429]) {
+        controller.fetchImpl = async () => { calls++; return new Response('', { status }); };
+        assert.equal((await controller.refresh({ force: true })).available, false);
+    }
+    assert.equal(calls, 7);
+});
+
+test('metadata deadline covers the response body and cancellation prevents another attempt', async () => {
+    const { readStatus } = await import('../modules/status-read.js');
+    const owner = new AbortController();
+    let calls = 0;
+    const load = readStatus(async (_, { signal }) => {
+        calls++;
+        return { ok: true, json: () => new Promise((_, reject) => signal.addEventListener('abort', () => {
+            owner.abort(); reject(signal.reason);
+        })) };
+    }, '/health', { timeout: 10, signal: owner.signal });
+    await assert.rejects(load, { name: 'AbortError' });
+    assert.equal(calls, 1);
+});

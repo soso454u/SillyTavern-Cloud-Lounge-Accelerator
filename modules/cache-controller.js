@@ -1,3 +1,4 @@
+import { readStatus } from './status-read.js';
 import { isCloudMoonWorker } from './worker-ownership.js';
 import { CLIENT_VERSION, connectionAllowsWarmup } from '../client-core.js';
 import { isIosFamily } from '../utils/device-profile.js';
@@ -78,6 +79,7 @@ export class CacheController {
         this.idleHandle = null;
         this.generation = 0;
         this.pendingMessages = new Set();
+        this.readController = typeof AbortController === 'function' ? new AbortController() : null;
     }
 
     isSupported() {
@@ -89,21 +91,32 @@ export class CacheController {
             this.state = 'unsupported';
             return null;
         }
+        if (this.pendingHealth) return this.pendingHealth;
         if (!force && this.health) return this.health;
+        // A newer start can share this read. Only stop or replacement invalidates it.
+        const pending = this.readHealth(() => this.pendingHealth === pending).finally(() => {
+            if (this.pendingHealth === pending) this.pendingHealth = null;
+        });
+        return this.pendingHealth = pending;
+    }
+
+    async readHealth(isCurrent) {
+        this.health = null;
         try {
-            const response = await this.fetchImpl(`${API_BASE}/health`, { credentials: 'same-origin', cache: 'no-store' });
+            const { response, payload } = await readStatus(this.fetchImpl, `${API_BASE}/health`, { signal: this.readController?.signal });
+            if (!isCurrent()) return null;
             if (!response.ok) {
                 this.backendMissing = response.status === 404;
                 this.state = response.status === 404 ? 'missing' : 'error';
                 return null;
             }
-            const payload = await response.json();
             if (!payload?.ok) throw new Error('服务端健康检查返回无效');
             this.backendMissing = false;
             this.health = payload;
             this.state = serverVersionMatchesClient(payload.version) ? 'available' : 'version-mismatch';
             return payload;
         } catch {
+            if (!isCurrent()) return null;
             this.backendMissing = false;
             this.state = 'error';
             return null;
@@ -131,18 +144,15 @@ export class CacheController {
             scope: '/',
             updateViaCache: 'none',
         });
-        await this.registration.update();
+        // register() already performs the script update check.
         return this.registration;
     }
 
     async probeNativeHttpCache() {
         try {
-            const responses = await Promise.all(HTTP_CACHE_PROBE_URLS.map(url => this.fetchImpl(url, {
-                method: 'HEAD',
-                credentials: 'same-origin',
-                cache: 'no-store',
-            })));
-            return responses.every(response => response.ok && hasReliableNativeHttpCache(response.headers));
+            const responses = await Promise.all(HTTP_CACHE_PROBE_URLS.map(url =>
+                readStatus(this.fetchImpl, url, { head: true, signal: this.readController?.signal })));
+            return responses.every(({ response }) => response.ok && hasReliableNativeHttpCache(response.headers));
         } catch {
             return false;
         }
@@ -234,7 +244,7 @@ export class CacheController {
             this.onStatus?.('cache', '已停用（服务端需更新）');
             return null;
         }
-        if (this.detectIOSStandalone() && this.health?.basicAuthMode === true) {
+        if (this.detectIOSStandalone() && health.basicAuthMode === true) {
             await this.changeWorker(() => generation === this.generation && this.retireIncompatibleWorker());
             if (generation !== this.generation) return null;
             this.state = 'ios-basic-auth';
@@ -316,6 +326,9 @@ export class CacheController {
 
     async stop({ clear = true } = {}) {
         this.generation += 1;
+        this.readController?.abort();
+        this.readController = typeof AbortController === 'function' ? new AbortController() : null;
+        this.pendingHealth = this.health = null;
         this.cancelWarmup();
         for (const cancel of this.pendingMessages) cancel();
         return this.changeWorker(async () => {

@@ -4,58 +4,20 @@ import { readFile } from 'node:fs/promises';
 
 import { StartupOptimizer } from '../modules/startup-optimizer.js';
 
-function descriptor() {
-    return {
-        method: 'POST',
-        url: new URL('https://example.test/api/chats/recent'),
-        body: '{"max":15,"pinned":[]}',
-        headers: { 'content-type': 'application/json' },
-        credentials: '',
-        cache: 'no-cache',
-        mode: '',
-        reusable: true,
-    };
-}
-
-test('returns the previous recent-chat response while refreshing it in background', async () => {
+test('joins simultaneous reads only, returns fresh results and never masks a later failure', async () => {
     const optimizer = new StartupOptimizer({});
-    optimizer.started = true;
     let calls = 0;
-    const nativeFetch = async () => {
-        calls += 1;
+    const read = () => optimizer.fetchReusable(async () => {
+        if (++calls === 3) throw Error('offline');
         return Response.json([{ version: calls }]);
-    };
-
-    const first = await optimizer.fetchRecentChats(nativeFetch, '/api/chats/recent', {}, descriptor());
-    assert.deepEqual(await first.json(), [{ version: 1 }]);
-
-    const second = await optimizer.fetchRecentChats(nativeFetch, '/api/chats/recent', {}, descriptor());
-    assert.deepEqual(await second.json(), [{ version: 1 }]);
-    await optimizer.recentPending.values().next().value;
-
-    const third = await optimizer.fetchRecentChats(nativeFetch, '/api/chats/recent', {}, descriptor());
-    assert.deepEqual(await third.json(), [{ version: 2 }]);
-    assert.equal(calls, 3);
-});
-
-test('deduplicates simultaneous first recent-chat requests', async () => {
-    const optimizer = new StartupOptimizer({});
-    optimizer.started = true;
-    let resolveRequest;
-    let calls = 0;
-    const nativeFetch = () => {
-        calls += 1;
-        return new Promise(resolve => { resolveRequest = resolve; });
-    };
-
-    const first = optimizer.fetchRecentChats(nativeFetch, '/api/chats/recent', {}, descriptor());
-    const second = optimizer.fetchRecentChats(nativeFetch, '/api/chats/recent', {}, descriptor());
-    resolveRequest(Response.json([{ version: 1 }]));
-
-    const [firstResponse, secondResponse] = await Promise.all([first, second]);
-    assert.deepEqual(await firstResponse.json(), [{ version: 1 }]);
-    assert.deepEqual(await secondResponse.json(), [{ version: 1 }]);
+    }, '/api/chats/recent', {}, '', 'same');
+    const [a, b] = await Promise.all([read(), read()]);
+    assert.notEqual(a, b);
+    assert.deepEqual(await a.json(), await b.json());
     assert.equal(calls, 1);
+    assert.deepEqual(await (await read()).json(), [{ version: 2 }]);
+    await assert.rejects(read(), /offline/);
+    assert.equal(optimizer.entries.size, 0);
 });
 
 test('passes user libraries, settings and full chats through without cloning or retaining them', async t => {
@@ -127,10 +89,10 @@ test('startup events and reconnect never hide the loader or recover / clear a ch
         assert.equal([...events.values()].flat().length, 0, 'startup releases all of its event subscribers');
         assert.equal(window.fetch === nativeFetch, !startupFeatures);
         if (startupFeatures) {
-            optimizer.recentSnapshots.set('fixture', {});
+            optimizer.entries.set('fixture', {});
             optimizer.start({ startupFeatures: false, observeStartup: false });
             assert.equal(window.fetch, nativeFetch, 'disabling page acceleration removes post-startup request overhead');
-            assert.equal(optimizer.recentSnapshots.size, 0);
+            assert.equal(optimizer.entries.size, 0);
         }
         await eventSource.emit('chat_changed');
         windowEvents.get('online')?.();
@@ -212,21 +174,7 @@ test('completed startup diagnostics do not inspect later native fetch responses'
     window.fetch = optimizer.nativeFetch;
 });
 
-test('recent-chat cache keeps at most four bounded response snapshots', async () => {
-    const optimizer = new StartupOptimizer({});
-    optimizer.started = true;
-    const fetchRecent = (id, contents) => optimizer.fetchRecentChats(
-        async () => new Response(contents), '/api/chats/recent', {}, { ...descriptor(), body: id },
-    );
-    for (let index = 0; index < 7; index++) assert.equal(await (await fetchRecent(String(index), 'small')).text(), 'small');
-    assert.equal(optimizer.recentSnapshots.size, 4);
-    assert.ok([...optimizer.recentSnapshots.values()].every(item => item.bytes.byteLength === 5));
-    const large = 'x'.repeat(600 * 1024);
-    assert.equal((await (await fetchRecent('large', large)).text()).length, large.length);
-    assert.equal(optimizer.recentSnapshots.size, 4);
-});
-
-test('invalidating reusable reads immediately releases their expiry timers', async t => {
+test('character writes invalidate pending reads without session leakage', async t => {
     const originalWindow = globalThis.window, originalLocation = globalThis.location;
     globalThis.location = { href: 'https://example.test/' };
     globalThis.window = { fetch: async () => new Response('ok') };
@@ -234,26 +182,59 @@ test('invalidating reusable reads immediately releases their expiry timers', asy
     const optimizer = new StartupOptimizer({});
     t.after(() => optimizer.stop());
     optimizer.start({ observeStartup: false });
-    for (let i = 0; i < 12; i++) {
-        await Promise.all(Array.from({ length: 8 }, (_, n) => window.fetch('/scripts/extensions/example/' + n + '.html')));
-        assert.equal(optimizer.entries.size, 8);
-        assert.equal(optimizer.timers.size, 8);
-        await window.fetch('/api/characters/import', { method: 'POST' });
-        assert.equal(optimizer.entries.size, 0);
-        assert.equal(optimizer.timers.size, 0);
-    }
+    let finish;
+    const gate = new Promise(resolve => { finish = resolve; });
+    const pending = optimizer.fetchReusable(() => gate, '/test', {}, '', 'fixture');
+    assert.equal(optimizer.entries.size, 1);
+    await window.fetch('/api/characters/import', { method: 'POST' });
+    assert.equal(optimizer.entries.size, 0);
+    finish(new Response('ok'));
+    assert.equal(await (await pending).text(), 'ok');
     optimizer.stop();
 });
 
-test('failed reusable reads release their expiry timer but can be retried', async () => {
+test('failed reads release the pending entry and preserve HTTP errors', async () => {
     const optimizer = new StartupOptimizer({});
-    const request = descriptor();
+    const request = 'key';
     let calls = 0;
     const native = async () => { calls++; if (calls === 1) throw new Error('offline'); return new Response('not found', { status: 404 }); };
     await assert.rejects(optimizer.fetchReusable(native, '/test', {}, '', request));
-    assert.equal(optimizer.timers.size, 0);
     const response = await optimizer.fetchReusable(native, '/test', {}, '', request);
     assert.equal(response.status, 404);
-    assert.equal(optimizer.timers.size, 0);
     assert.equal(optimizer.entries.size, 0);
+});
+
+test('coalesces only equivalent same-origin reads and respects cancellation, credentials and imports', async t => {
+    const { window, location } = globalThis;
+    let count = 0;
+    globalThis.location = { href: 'https://example.test/' };
+    globalThis.window = { fetch: async () => new Response(String(++count)) };
+    const optimizer = new StartupOptimizer({});
+    t.after(() => { optimizer.stop(); Object.assign(globalThis, { window, location }); });
+    optimizer.start({ observeStartup: false });
+    const path = '/api/chats/recent';
+    const read = (options = {}, url = path) => globalThis.window.fetch(url, { method: 'POST', body: '{}', ...options }).then(r => r.text());
+    const controller = new AbortController();
+    assert.deepEqual(await Promise.all([read(), read(), read({ credentials: 'omit' }),
+        read({ headers: { 'X-CSRF-Token': 'other' } }), read({ signal: controller.signal }),
+        read({}, 'https://remote.test' + path), read({}, 'https://remote.test' + path),
+        read({}, '/api/characters/import'), read()]), ['1','1','2','3','4','5','6','7','8']);
+    assert.equal(optimizer.entries.size, 0);
+});
+
+test('broken diagnostic readers cannot turn a native success into failure or mask a failed save', async t => {
+    const { window, location } = globalThis;
+    const failure = new Error('offline');
+    const success = new Response('ok');
+    let calls = 0;
+    globalThis.location = new URL('https://example.test/');
+    globalThis.window = { fetch: async () => { if (calls++) throw failure; return success; } };
+    const optimizer = new StartupOptimizer({ diagnostics: {
+        started: true, completed: false, noteRequest() { throw new Error('unsupported'); },
+    } });
+    t.after(() => { optimizer.restoreFetchCoordinator(); Object.assign(globalThis, { window, location }); });
+    optimizer.installFetchCoordinator();
+    assert.equal(await globalThis.window.fetch('/api/characters/all', { method: 'POST' }), success);
+    await assert.rejects(globalThis.window.fetch('/api/settings/save', { method: 'POST' }), error => error === failure);
+    assert.equal(calls, 2);
 });

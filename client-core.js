@@ -1,4 +1,4 @@
-export const CLIENT_VERSION = '2.8.5';
+export const CLIENT_VERSION = '2.8.6';
 
 export const normalizeEmptyReplyRetryCount = value => Number.isFinite(value) ? Math.max(1, Math.round(value)) : 3;
 
@@ -97,13 +97,14 @@ export function selectLiveMessageIndexes(visibility, { generating = false, fallb
 
 export function classifyStartupRequest({ pathname = '', method = 'GET' } = {}) {
     const verb = String(method).toUpperCase();
-    if (pathname === '/api/chats/recent' && verb === 'POST') return 'stale-recent';
+    if (pathname === '/api/chats/recent' && verb === 'POST') return 'reuse';
     if (verb === 'POST' && (
-        /^\/api\/chats\/(?:save|delete|rename|import|group\/(?:save|delete|import))$/.test(pathname)
+        /^\/api\/(?:users|extensions)\//.test(pathname)
+        || /^\/api\/chats\/(?:save|delete|rename|import|group\/(?:save|delete|import))$/.test(pathname)
         || /^\/api\/groups\/(?:create|edit|delete)$/.test(pathname)
     )) return 'invalidate';
     if (verb === 'GET' && (
-        pathname === '/api/extensions/discover'
+        pathname === '/version' || pathname === '/api/extensions/discover'
         || /^\/scripts\/extensions\/.+\.(?:html|css|json)$/.test(pathname)
     )) return 'reuse';
     // User libraries can contain large payloads. Returning a clone while the
@@ -163,3 +164,38 @@ export function connectionAllowsWarmup(connection) {
 export function normalizeGenerationSoundVolume(value) {
     return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(100, value))) : 100;
 }
+
+// Shared by early template cloning and the deferred list observer.
+const CHARACTER = '.character_select > .avatar > img';
+const PERSONA = '.avatar-container > .avatar > img';
+const MARKER = 'data-cla-avatar-hints';
+const HINTS = { loading: 'lazy', decoding: 'async' };
+const attributes = Object.entries(HINTS);
+
+function applyHints(image, recent) {
+    if (image.hasAttribute(MARKER)) return;
+    const added = [];
+    for (const [name, value] of attributes) {
+        if (recent && name === 'loading') continue;
+        if (image.hasAttribute(name) || !(name in image)) continue;
+        image.setAttribute(name, value);
+        added.push(name);
+    }
+    if (added.length) image.setAttribute(MARKER, added.join(' '));
+}
+
+function restore(image) {
+    if (!image.hasAttribute(MARKER)) return;
+    for (const name of image.getAttribute(MARKER).split(' ')) {
+        if (image.getAttribute(name) === HINTS[name]) image.removeAttribute(name);
+    }
+    image.removeAttribute(MARKER);
+}
+
+function hintTemplates(doc) {
+    const templates = doc?.querySelectorAll?.('#character_template ' + CHARACTER + ', #user_avatar_template ' + PERSONA) || [];
+    for (const image of templates) applyHints(image, false);
+    return templates;
+}
+
+export const avatarHints = { CHARACTER, PERSONA, applyHints, restore, hintTemplates };

@@ -73,7 +73,12 @@ try {
                     const cancelTtsPlay = noop, setCharacterName = noop, clearChat = async () => {}, unshallowCharacter = async () => {};
                     const resetSelectedGroup = () => { selected_group = null; }, setCharacterId = id => { this_chid = id; };
                     const loadItemizedPrompts = async () => {}, printMessages = async () => {}, getCurrentChatId = () => 'fixture-chat';
-                    const getChat = async () => { counts.chatLoads++; await getChatResult(); };
+                    // Older hosts empty the previous chat before loading the selected one.
+                    const getChat = async () => {
+                        counts.chatLoads++;
+                        if (!chat.length) chat.push({ mes: 'existing' }, { mes: 'second' });
+                        await getChatResult();
+                    };
                     const saveSettingsDebounced = () => { counts.saves++; };
                     const formatCreatorNotes = () => '', timestampToMoment = () => ({ toISOString: () => '' });
                     const getThumbnailUrl = () => '', default_avatar = '', depth_prompt_depth_default = 4, depth_prompt_role_default = 'system', talkativeness_default = 0.5;
@@ -85,7 +90,11 @@ try {
                 const api = createApi(eventSource);
                 api.this_chid = alreadySelected ? 0 : undefined;
                 let editorEvents = 0;
-                const otherExtension = async () => { editorEvents++; await new Promise(resolve => setTimeout(resolve, 1)); };
+                let listenerDone;
+                const otherExtension = () => {
+                    editorEvents++;
+                    return listenerDone = new Promise(resolve => setTimeout(resolve, 1));
+                };
                 eventSource.on('editor', otherExtension);
                 const diagnostics = new PerformanceDiagnostics(window, { eventSource, eventTypes: api.event_types });
                 const listenerCount = () => Object.values(eventSource.events).reduce((sum, callbacks) => sum + callbacks.length, 0);
@@ -98,7 +107,9 @@ try {
                     document.querySelector('.character_select').click();
                     const perform = await module.prepareNativeEdit({ kind: 'character', name: 'fixture.png' }, { scriptApi: api, checkIdle() {} });
                     await perform();
-                    eventSource.emit('page');
+                    // Native editor dispatch is asynchronous and not awaited by the host.
+                    await listenerDone;
+                    await eventSource.emit('page');
                     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                     const report = diagnostics.stop();
                     check(report.characterOperations.some(item => item.stage === 'import-files-selected' && item.formats.json === 1), 'missing bounded file selection');

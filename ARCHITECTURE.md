@@ -1,5 +1,7 @@
 # CloudMoon 工程架构与回归基线
 
+2.8.6 的启动诊断分为 fetch 响应头、Resource Timing 已完成传输和宿主事件区间。设置体积估算随 memory-diagnostics 按需加载。StartupOptimizer 只共享并发读取，CacheController 与 PerformanceConfigController 共享只读超时策略，服务端只合并正在进行的元数据读取。详细边界见[云端启动诊断与兼容性验证](docs/云端启动诊断-2.8.6.md)。分阶段回退时按需撤销对应源码和测试，运行构建重新生成 dist，保持版本标识一致。
+
 2.8.5 移除服务端推送。Basic Auth 环境跳过自动缓存预热，预热遇到 401、403、429 时丢弃剩余队列。完整安装器调用 `scripts/restore-generation-route.mjs`，仅在酒馆 1.19.1 生成路由匹配旧补丁摘要时隔离反向应用补丁，校验原版摘要后原子还原。旧补丁文件只用于回退。密钥与订阅不再读取。iOS 角色替换兼容由 MobileInteractionGuard 绑定和清理。`empty-reply-retry` 取消本轮自动重试，不中止宿主生成。
 
 2.8.1 验证通过构建检查与 688 项 Node 测试。Chrome 与 WebKit 2336 模拟桌面及触屏，使用替身 toast 检查取消和开关保留。移动测试页使用设备宽度，避免缩放导致触点偏离。Chrome 40 轮启停采样均为 14 个 JS 监听器、27 个节点，WebKit 10 轮通过。隔离环境使用 1.19.1 原版生成路由验证 Bash 一键安装、重复执行、冲突保护和回退。推送服务由本地模拟，Windows 和手机真机未验证。

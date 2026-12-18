@@ -95,7 +95,14 @@ export function createPerformancePanel(onChange) {
                 const input = section.querySelector(`[data-cla-performance="${option.key}"]`);
                 if (!input) continue;
                 input.checked = status.settings?.[option.key] === true;
-                input.disabled = !available || !writable;
+                const capability = status.capabilities?.[option.key];
+                if (capability?.reason === 'environment') input.checked = capability.value === true;
+                input.disabled = !available || !writable || capability?.writable === false;
+                if (option.key === 'lazyCharacters') {
+                    const note = input.closest('label')?.querySelector('small');
+                    if (note) note.textContent = capability?.reason === 'environment' ? '由酒馆环境变量控制。'
+                        : capability?.reason === 'unconfirmed' ? '当前酒馆未确认支持懒加载。' : option.description;
+                }
             }
         },
     };

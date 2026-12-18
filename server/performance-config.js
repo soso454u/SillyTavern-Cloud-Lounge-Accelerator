@@ -30,6 +30,7 @@ export function readPerformanceSettings(content) {
     let chatCompression = null;
     let performanceIndent = -1;
     let compressionIndent = -1;
+    let childIndent;
 
     for (const line of lines) {
         if (!line.trim() || /^\s*#/.test(line)) continue;
@@ -39,6 +40,7 @@ export function readPerformanceSettings(content) {
             continue;
         }
         if (indent <= performanceIndent) break;
+        childIndent ??= indent;
 
         if (compressionIndent >= 0 && indent <= compressionIndent) compressionIndent = -1;
         if (compressionIndent >= 0) {
@@ -47,6 +49,7 @@ export function readPerformanceSettings(content) {
             continue;
         }
 
+        if (indent !== childIndent) continue;
         const lazyMatch = line.match(new RegExp(`^\\s+lazyLoadCharacters\\s*:\\s*(${BOOLEAN_TEXT})\\b`));
         if (lazyMatch) lazyCharacters = lazyMatch[1] === 'true';
         if (/^\s+requestCompression\s*:\s*(?:#.*)?$/.test(line)) compressionIndent = indent;
@@ -57,6 +60,21 @@ export function readPerformanceSettings(content) {
         lazyCharacters,
         chatCompression,
     };
+}
+
+// The bundled defaults describe the host installation, not the plugin version.
+// Old layouts without defaults can still advertise the key in their own config.
+export async function lazyCapability(content, root = process.cwd(), env = process.env) {
+    const configured = readPerformanceSettings(content).lazyCharacters;
+    let supported = configured !== null;
+    try {
+        const defaults = await readFile(join(root, 'default', 'config.yaml'), 'utf8');
+        supported = readPerformanceSettings(defaults).lazyCharacters !== null;
+    } catch { /* Older or custom installations may have no default file. */ }
+    const override = env.SILLYTAVERN_PERFORMANCE_LAZYLOADCHARACTERS;
+    if (override !== undefined) return { writable: false, reason: 'environment',
+        value: /^(true|false)$/i.test(override) ? override.toLowerCase() === 'true' : null };
+    return { writable: supported || configured === true, reason: supported ? null : 'unconfirmed', value: configured };
 }
 
 function replaceBooleanLine(line, key, enabled) {
@@ -84,16 +102,23 @@ function findBlockEnd(lines, start, indent) {
 function ensurePerformanceBlock(lines) {
     let index = lines.findIndex(line => /^performance\s*:\s*(?:#.*)?$/.test(line));
     if (index >= 0) return index;
+    if (lines.some(line => /^performance\s*:/.test(line))) throw Error('无法安全修改非标准 performance 配置');
     lines.push('', '# Managed by CloudMoon · 云月 · 加速', 'performance:');
     index = lines.length - 1;
     return index;
 }
 
+function childIndent(lines, index, end) {
+    const first = lines.slice(index + 1, end).find(line => line.trim() && !/^\s*#/.test(line));
+    return first?.match(/^ +/)?.[0] ?? '  ';
+}
+
 function updateChatCompression(lines, enabled) {
     const performanceIndex = ensurePerformanceBlock(lines);
     const performanceEnd = findBlockEnd(lines, performanceIndex, 0);
+    const indent = childIndent(lines, performanceIndex, performanceEnd);
     let compressionIndex = lines.slice(performanceIndex + 1, performanceEnd)
-        .findIndex(line => /^\s+requestCompression\s*:\s*(?:#.*)?$/.test(line));
+        .findIndex(line => line.startsWith(indent) && /^requestCompression\s*:\s*(?:#.*)?$/.test(line.slice(indent.length)));
 
     if (compressionIndex < 0) {
         const block = [
@@ -108,7 +133,7 @@ function updateChatCompression(lines, enabled) {
                 `    timeout: ${CHAT_COMPRESSION_VALUES.timeout}`,
             );
         }
-        lines.splice(performanceIndex + 1, 0, ...block);
+        lines.splice(performanceIndex + 1, 0, ...block.map(line => indent + line.slice(2)));
         return;
     }
 
@@ -150,13 +175,16 @@ export function updatePerformanceSetting(content, setting, enabled) {
     } else if (setting === 'lazyCharacters') {
         const performanceIndex = ensurePerformanceBlock(lines);
         const blockEnd = findBlockEnd(lines, performanceIndex, 0);
+        const indent = childIndent(lines, performanceIndex, blockEnd);
         const lazyIndex = lines.slice(performanceIndex + 1, blockEnd)
-            .findIndex(line => /^\s+lazyLoadCharacters\s*:/.test(line));
+            .findIndex(line => line.startsWith(indent) && /^lazyLoadCharacters\s*:/.test(line.slice(indent.length)));
         if (lazyIndex >= 0) {
             const absoluteIndex = performanceIndex + 1 + lazyIndex;
+            if (!/^\s+lazyLoadCharacters\s*:\s*(true|false)\s*(#.*)?$/.test(lines[absoluteIndex])) throw Error('无法安全修改角色懒加载配置');
+            if (readPerformanceSettings(content).lazyCharacters === enabled) return content;
             lines[absoluteIndex] = replaceBooleanLine(lines[absoluteIndex], 'lazyLoadCharacters', enabled);
         } else {
-            lines.splice(performanceIndex + 1, 0, `  lazyLoadCharacters: ${enabled}`);
+            lines.splice(performanceIndex + 1, 0, `${indent}lazyLoadCharacters: ${enabled}`);
         }
     } else if (setting === 'chatCompression') {
         updateChatCompression(lines, enabled);
@@ -169,6 +197,10 @@ export function updatePerformanceSetting(content, setting, enabled) {
 
 export async function writePerformanceSetting(configPath, setting, enabled) {
     const current = await readFile(configPath, 'utf8');
+    if (setting === 'lazyCharacters') {
+        const capability = await lazyCapability(current);
+        if (!capability.writable || (enabled && capability.reason)) throw Error('酒馆懒加载不可写或未确认支持');
+    }
     const updated = updatePerformanceSetting(current, setting, enabled);
     const result = await writeConfigWithBackup({
         configPath,

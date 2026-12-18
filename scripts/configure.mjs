@@ -1,6 +1,7 @@
+import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { writeConfigWithBackup } from '../server/config-backup.js';
-import { readPerformanceSettings, updatePerformanceSetting } from '../server/performance-config.js';
+import { lazyCapability, readPerformanceSettings, updatePerformanceSetting } from '../server/performance-config.js';
 
 function replaceTopLevelBoolean(content, key, enabled, lineEnding) {
     const value = enabled ? 'true' : 'false';
@@ -19,39 +20,7 @@ export function buildInstallerConfig(content, { keepAlive = false, lazyCharacter
     let updated = replaceTopLevelBoolean(content, 'enableServerPlugins', true, lineEnding);
     if (keepAlive) updated = replaceTopLevelBoolean(updated, 'enableKeepAlive', true, lineEnding);
 
-    if (lazyCharacters) {
-        const hadFinalNewline = /\r?\n$/.test(updated);
-        const lines = updated.split(/\r?\n/);
-        if (hadFinalNewline) lines.pop();
-        const performanceIndex = lines.findIndex(line => /^performance\s*:\s*(?:#.*)?$/.test(line));
-        if (performanceIndex < 0) {
-            lines.push('', '# Enabled by CloudMoon · 云月 · 加速 installer', 'performance:', '  lazyLoadCharacters: true');
-        } else {
-            let blockEnd = lines.length;
-            for (let index = performanceIndex + 1; index < lines.length; index += 1) {
-                if (!lines[index].trim() || /^\s*#/.test(lines[index])) continue;
-                if (!/^\s/.test(lines[index])) {
-                    blockEnd = index;
-                    break;
-                }
-            }
-            const relativeIndex = lines.slice(performanceIndex + 1, blockEnd)
-                .findIndex(line => /^\s+lazyLoadCharacters\s*:/.test(line));
-            if (relativeIndex >= 0) {
-                const index = performanceIndex + 1 + relativeIndex;
-                lines[index] = lines[index].replace(
-                    /^(\s*lazyLoadCharacters\s*:)\s*(true|false)([^#\r\n]*)(\s+#.*)?$/,
-                    (line, prefix, current, trailing, comment = '') => (
-                        current === 'true' ? line : `${prefix} true${trailing}${comment}`
-                    ),
-                );
-            } else {
-                lines.splice(performanceIndex + 1, 0, '  lazyLoadCharacters: true');
-            }
-        }
-        updated = `${lines.join(lineEnding)}${hadFinalNewline ? lineEnding : ''}`;
-    }
-
+    if (lazyCharacters) updated = updatePerformanceSetting(updated, 'lazyCharacters', true);
     updated = updatePerformanceSetting(updated, 'chatCompression', chatCompression);
 
     return updated;
@@ -83,6 +52,10 @@ async function main() {
     const options = parseArguments(process.argv.slice(2));
     const { readFile } = await import('node:fs/promises');
     const current = await readFile(options.configPath, 'utf8');
+    if (options.lazyCharacters && (await lazyCapability(current, dirname(options.configPath))).reason) {
+        console.warn('[CloudMoon] 懒加载由环境变量控制或未确认支持，跳过该选项。');
+        options.lazyCharacters = false;
+    }
     const updated = buildInstallerConfig(current, options);
     const result = await writeConfigWithBackup({
         configPath: options.configPath,
