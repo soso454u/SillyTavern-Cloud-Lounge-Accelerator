@@ -477,7 +477,12 @@ export class SettingsPanel {
             this.resourceOptions.getPush().then(push => {
                 if (controls !== this.notificationState) return;
                 this.push = push;
-                push.mount(controls, createButton);
+                push.mount(controls, createButton, async () => {
+                    if (controls !== this.notificationState) return;
+                    await this.onSettingChange(key, true);
+                    const toggle = controls.parentElement?.querySelector('[data-cla-setting="generationNotification"]');
+                    if (toggle) toggle.checked = this.settings[key];
+                });
                 push.showPanel(this.notificationVisible);
             }).catch(error => {
                 if (controls !== this.notificationState) return;

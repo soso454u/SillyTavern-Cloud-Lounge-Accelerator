@@ -1,23 +1,23 @@
-# CloudMoon 2.8.3 后台生成通知
+# CloudMoon 2.8.4 后台生成通知
 
 本地通知和提示音可继续独立使用。Web Push 默认关闭，需管理员先部署，再由每台设备主动订阅。Web Push 只能通知服务器已经确认的回复。锁屏或切换应用导致连接中断时，酒馆仍可能停止生成。
 
 ## 支持范围
 
-| 条件 | 2.8.3 的处理 |
+| 条件 | 2.8.4 的处理 |
 | --- | --- |
 | 酒馆 1.19.1，`82b64a45c`，安装下方补丁 | 支持 Chat Completions 的 OpenAI、Custom、OpenRouter，要求标准单选文本响应 |
 | 普通回复、Swipe、重新生成、继续 | 只接受有实际正文、正常 stop 的回复，流式还须有完整的 SSE 结束事件 |
 | quiet、impersonate、first_message、dryRun、多候选、结构化输出、工具调用、空回、长度截断或错误 | 不发送服务端成功通知 |
 | Text Completions、其他厂商专用路由、其他酒馆版本、无补丁 | 未支持服务端完成判断。保留原有本地通知条件 |
 | 设备 | HTTPS 下的 Chrome/FCM、Firefox 推送、Apple Web Push。推送地址只允许 fcm.googleapis.com、updates.push.services.mozilla.com 和 web.push.apple.com |
-| 账户 | 必须启用酒馆账户并登录，保留 CSRF。仅反向代理密码或共用默认用户不能识别不同使用者 |
+| 账户 | 单人模式自动共享，所有能进入酒馆的人都能管理订阅，已订阅设备均会收到完成提醒。多人使用建议开启酒馆账户，按账户隔离。两种模式均保留 CSRF |
 
 同一代回复只选用一种系统通知。本机已订阅且请求匹配时，保留提示音，由推送 Worker 显示系统通知，前台也可能看到这一条。未订阅的设备在页面还运行且失焦或隐藏时可用本地通知。已交给推送的回复即使投递失败也不会补发本地通知，以免重复。服务器确认上游完成不代表聊天已保存。
 
 ## 一键安装或更新
 
-服务器管理员需先确认酒馆 1.19.1 已成功启动过，有 Git、Node.js 20+ 和 npm，已配置 HTTPS、酒馆账户（`enableUserAccounts: true`）、登录密码和原生 CSRF 保护。使用单个酒馆进程，备份并停服后用运行酒馆的系统用户执行。脚本不会改变登录方式或自动重启服务。
+服务器管理员需先确认酒馆 1.19.1 已成功启动过，有 Git、Node.js 20+ 和 npm，已配置 HTTPS、网站访问保护和原生 CSRF 保护。使用单个酒馆进程，备份并停服后用运行酒馆的系统用户执行。脚本不会改变登录方式或自动重启服务。
 
 进入酒馆根目录，使用原来的 Bash 安装或更新命令即可。Windows PowerShell 仍需加 `-WebPush`。
 
@@ -33,18 +33,18 @@ curl -fsSL https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-A
 & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/soso454u/SillyTavern-Cloud-Lounge-Accelerator/main/scripts/install.ps1'))) -WebPush
 ```
 
-安装器沿用原来的前后端更新和配置备份流程。Bash 默认检查版本、原生文件摘要和账户配置。匹配时，安装器会在服务端插件中补齐推送依赖、创建或复用密钥，备份并应用补丁。相同补丁不会重复应用。版本不匹配、账户未启用、路由已自行修改、依赖安装失败或旧密钥损坏时，脚本提示原因并继续普通更新。原版路由备份位于 `.cloud-lounge-accelerator/backups/chat-completions.1.19.1.original.js`。
+安装器沿用原来的前后端更新和配置备份流程。Bash 默认检查版本、原生文件摘要和数据目录。匹配时，安装器会在服务端插件中补齐推送依赖、创建或复用密钥，备份并应用补丁。相同补丁不会重复应用。版本不匹配、路由已自行修改、依赖安装失败或旧密钥损坏时，脚本提示原因并继续普通更新。原版路由备份位于 `.cloud-lounge-accelerator/backups/chat-completions.1.19.1.original.js`。
 
 Bash 可将结尾的 `| bash` 换成 `| bash -s -- --no-web-push` 跳过本次推送配置，已有补丁和订阅保留。旧的 `--web-push` 参数仍可用，配置失败时会停止并返回错误。
 
 脚本从酒馆根目录的 `config.yaml` 读取 `dataRoot`，默认使用 `./data`，优先使用 `SILLYTAVERN_DATAROOT`。如果启动时传了 `--dataRoot`，请在运行安装器时用该环境变量指定同一绝对路径。自定义配置文件或全局模式请用下方手动步骤。容器重建须保留数据卷，重新安装丢失的插件和补丁。推送签名使用插件的公开项目网址。旧版的 `CLA_PUSH_SUBJECT` 和 `contact.json` 内容不再读取或发送。升级会保留旧文件、密钥和设备订阅。
 
-**重启酒馆后，每台设备只需在小功能里打开「生成完成系统通知」，点击「启用本机后台推送」并允许系统通知。** iPhone 请从主屏幕 Web App 进入。
+**重启酒馆后，每台设备只需在「小功能 → 生成完成系统通知」点击「启用本机后台推送」并允许系统通知。** iPhone 请从主屏幕 Web App 进入。
 
 ## 手动部署（已一键安装可跳过）
 
-1. 更新 UI 扩展和 `plugins/cloud-lounge-accelerator` 两份代码到 2.8.3。
-2. 确认 Node.js 20+、HTTPS、酒馆 `enableServerPlugins: true`、`enableUserAccounts: true` 和原生 CSRF 保护。请在酒馆账户管理中妥善设置登录密码。使用单个酒馆服务进程。先备份配置和数据，停止服务。
+1. 更新 UI 扩展和 `plugins/cloud-lounge-accelerator` 两份代码到 2.8.4。
+2. 确认 Node.js 20+、HTTPS、酒馆 `enableServerPlugins: true` 和原生 CSRF 保护。请保护酒馆访问权限。使用单个酒馆服务进程。先备份配置和数据，停止服务。
 3. 在酒馆根目录执行以下命令。把 `$PWD/data` 换成当前服务实际使用的私有 DATA_ROOT 绝对路径。用运行酒馆的系统用户执行，不要指向 public、扩展目录或 Git 仓库。部署脚本只需在服务端插件目录安装生产依赖。
 
 ```sh
@@ -64,17 +64,17 @@ PATCH=plugins/cloud-lounge-accelerator/patches/sillytavern/1.19.1-web-push.patch
 git apply --check "$PATCH" && git apply "$PATCH"
 ```
 
-5. 启动服务，重新登录并刷新页面。已登录会话可查看 `/api/plugins/cloud-lounge-accelerator/health` 的 `webPush.available` 和 `error`。旧服务端、依赖缺失、密钥错误或缺少补丁时按界面提示处理。无需给服务器增加入站推送端口，服务器要能通过 HTTPS 访问对应推送服务。
+5. 启动服务，刷新页面。当前会话可查看 `/api/plugins/cloud-lounge-accelerator/health` 的 `webPush.available` 和 `error`。旧服务端、依赖缺失、密钥错误或缺少补丁时按界面提示处理。无需给服务器增加入站推送端口，服务器要能通过 HTTPS 访问对应推送服务。
 
 ### 数据和密钥
 
 - `DATA_ROOT/_cloudmoon-push/` 权限 0700，内含 `vapid.json` 和 `subscriptions.json`，文件权限 0600。Windows 通过 NTFS 访问控制保护新目录，已有目录权限过宽时停止。目录和文件不能是符号链接。请使用支持权限、硬链接和原子重命名的私有文件系统。密钥和订阅以私有文件保存，备份须加密并限制访问。不要把它们提交或粘贴进诊断信息。
 - 升级、迁移和重建时保留整个目录。丢失密钥先从备份恢复。确需轮换时，先注销设备，停服，把旧密钥移到安全的离线备份位置，再运行初始化命令并重启。旧公钥对应的设备不会收到新推送，每台设备要重新点启用。
-- 订阅按登录账户绑定，最多 16 台。接口仅返回设备摘要、绑定时间、失败状态和 VAPID 公钥。请勿在反代或调试工具记录订阅请求体。不要让多个实例并发写同一份文件。
+- 每个账户或单人共享空间，最多 16 台。接口仅返回设备摘要、绑定时间、失败状态和 VAPID 公钥。请勿在反代或调试工具记录订阅请求体。不要让多个实例并发写同一份文件。
 
 ## 设备操作
 
-在「小功能 → 生成完成系统通知」打开总开关。点击「启用本机后台推送」，允许通知。只有显示「服务端可用」和「本机已订阅」才完成注册。「测试通知」只测试本地显示，「测试后台推送」经服务器发送。服务商接受请求后，专注模式、网络和系统权限仍可能影响横幅。
+在「小功能 → 生成完成系统通知」点击「启用本机后台推送」，允许通知。只有显示「服务端可用」和「本机已订阅」才完成注册。「测试通知」只测试本地显示，「测试后台推送」经服务器发送。服务商接受请求后，专注模式、网络和系统权限仍可能影响横幅。
 
 iPhone／iPad 需要 iOS／iPadOS 16.4 或更新版本。用 Safari 打开 HTTPS 酒馆，添加到主屏幕，从主屏幕启动 Web App 并在里面授权。普通 Safari 标签页不具备同样条件。详见 [Apple Web Push 说明](https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers)。
 
@@ -103,7 +103,7 @@ git apply -R --check "$PATCH" && git apply -R "$PATCH"
 
 在 [1.19.1 原生生成路由](https://github.com/SillyTavern/SillyTavern/blob/82b64a45c/src/endpoints/backends/chat-completions.js) 中，流式请求通过 [forwardFetchResponse](https://github.com/SillyTavern/SillyTavern/blob/82b64a45c/src/util.js) 直接转发。客户端断开也可能触发响应结束。官方插件 Router 没有对应的上游成功回调。
 
-云月复用生成监听器，在原生 CHAT_COMPLETION_SETTINGS_READY 时随请求附上 ID 和时间，不上报完成。补丁仅向同进程插件提供已认证请求、原响应、取消信号及上游结果。非流式验证 JSON，流式增量检查正文、stop、[DONE]、上游 end 和解码完整性，两者都要求响应正常 finish。手动停止和断线在原生服务端可能都表现为 socket 中止，任一发生在确认之前都放弃成功推送。已确认之后的停止动作不能撤回已经发出的通知。
+云月复用生成监听器，在原生 CHAT_COMPLETION_SETTINGS_READY 时随请求附上 ID 和时间，不上报完成。补丁仅向同进程插件提供宿主处理后的请求、原响应、取消信号及上游结果。非流式验证 JSON，流式增量检查正文、stop、[DONE]、上游 end 和解码完整性，两者都要求响应正常 finish。手动停止和断线在原生服务端可能都表现为 socket 中止，任一发生在确认之前都放弃成功推送。已确认之后的停止动作不能撤回已经发出的通知。
 
 服务器在响应完成后异步处理，以账户和 ID 串行原子登记，1 小时有效，最多保留 4096 条有效记录，超限停止新增推送。只向仍有效的设备发送。推送有效期 120 秒，Worker 通过 IndexedDB 和通知 tag 去重，只打开同源酒馆根路径。这里没有持久投递队列，服务器在登记后、送达前崩溃可能漏发，重启不重播旧通知。非标准 SSE、单事件超过 65536 个字符、超过一小时的任务均可能不提醒。
 

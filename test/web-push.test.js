@@ -59,7 +59,11 @@ async function fixture(t) {
 
 test('private VAPID initialization, accounts, CSRF, concurrent registration, persistence and removal', async t => {
     const { call, subscribe, load, keys } = await fixture(t);
-    assert.equal((await call('status', {}, 'alice', { session: {} })).status, 401);
+    const unavailable = await call('status', {}, 'alice', { session: {} });
+    assert.equal(unavailable.status, 200);
+    assert.equal(unavailable.available, false);
+    assert.deepEqual(unavailable.devices, []);
+    assert.equal((await call('remove', { all: true }, 'alice', { session: {} })).status, 403);
     assert.equal((await call('status', {}, 'alice', { headers: {} })).status, 403);
     const a = subscription(), b = subscription();
     assert.equal((await subscribe({ ...a, endpoint: 'https://localhost/private' })).status, 400);
@@ -181,7 +185,8 @@ test('explicit device activation, Worker version, iOS PWA, rotation, revoke, fal
     w.PushManager = class {};
     await assert.rejects(device.enable(), /版本过旧/);
     capable = true;
-    await device.enable(); await device.enable(); await device.refresh();
+    note.setEnabled(false);
+    await device.enable(() => note.setEnabled(true)); await device.enable(); await device.refresh();
     assert.equal(subscriptions, 1);
     assert.equal(device.active, true);
     const session = {}, data = { ...body };
@@ -248,7 +253,7 @@ test('device status shares one foreground listener and request, discards a late 
     device.listen(true);
     const pending = device.refresh();
     assert.equal(calls, 1);
-    assert.equal(listeners.size, 3);
+    assert.equal(listeners.size, 2);
     device.listen(false);
     device.unmount();
     assert.equal(listeners.size, 0);
@@ -256,4 +261,28 @@ test('device status shares one foreground listener and request, discards a late 
     await pending;
     assert.equal(device.server, null);
     assert.equal(renders, 1);
+});
+
+test('single-user host shares devices across sessions and restarts without weakening multi-user checks', async t => {
+    const { call, bridge, keys, load, sent } = await fixture(t);
+    bridge.accounts = false;
+    const single = { session: { csrfToken: 'token' } };
+    const host = (action, data, overrides) => call(action, data, 'default-user', { ...single, ...overrides });
+    assert.equal((await host('status')).shared, true);
+    assert.equal((await host('subscribe', {}, { headers: {} })).status, 403);
+    assert.equal((await call('status')).available, false);
+    for (let i = 0; i < 2; i++) assert.ok((await host('subscribe', { subscription: subscription(), publicKey: keys.publicKey })).ok);
+    await load();
+    const req = request('default-user', { ...body, cloudmoonGeneration: { id: randomUUID(), at: Date.now() } });
+    req.user.profile.created++;
+    delete req.session.handle;
+    assert.equal((await host('status', {}, { user: req.user })).devices.length, 2);
+    const res = response();
+    bridge.observe(req, res, new AbortController().signal, upstream, reply);
+    res.end();
+    for (let i = 0; i < 50 && sent.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(sent.length, 2);
+    bridge.accounts = true;
+    assert.equal((await host('status')).available, false);
+    assert.deepEqual((await call('status', {}, 'default-user')).devices, []);
 });

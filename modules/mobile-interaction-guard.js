@@ -1,4 +1,5 @@
-import { isTouchEnvironment as detectTouchEnvironment } from '../utils/device-profile.js';
+import { bindCharacterPicker } from './ios-character-picker.js';
+import { isIosWebKitTouch, isTouchEnvironment as detectTouchEnvironment } from '../utils/device-profile.js';
 
 const LOG_PREFIX = '[CloudMoon · 云月 · 加速]';
 
@@ -42,6 +43,9 @@ export class MobileInteractionGuard {
         })) return false;
 
         this.started = true;
+        if (isIosWebKitTouch({ navigatorRef: this.navigator, matchMediaRef: this.matchMedia })) {
+            this.releasePicker = bindCharacterPicker(this.document);
+        }
         this.document.addEventListener('pointerup', this.onPointerEnd, true);
         this.document.addEventListener('pointercancel', this.onPointerEnd, true);
         return true;
@@ -84,6 +88,8 @@ export class MobileInteractionGuard {
     stop() {
         if (!this.started) return;
         this.started = false;
+        this.releasePicker?.();
+        this.releasePicker = null;
         this.document.removeEventListener('pointerup', this.onPointerEnd, true);
         this.document.removeEventListener('pointercancel', this.onPointerEnd, true);
     }
