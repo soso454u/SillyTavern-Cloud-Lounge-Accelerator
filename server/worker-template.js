@@ -2,7 +2,7 @@ import { handleNotificationClick } from '../modules/notification-click.js';
 import { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, MAX_STATIC_CACHE_ENTRIES, isSafeStaticPath } from '../utils/static-cache-policy.js';
 export { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, isSafeStaticPath };
 
-export const ACCELERATOR_VERSION = '2.8.4';
+export const ACCELERATOR_VERSION = '2.8.5';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
 
@@ -259,6 +259,11 @@ async function warmUrls(urls) {
                 const cached = await state.cache.match(request);
                 if (cached) { cancelBody(cached); continue; }
                 const response = await fetch(new Request(request, { cache: 'force-cache', credentials: 'same-origin' }));
+                if ([401, 403, 429].includes(response.status)) {
+                    queue.length = 0;
+                    cancelBody(response);
+                    return;
+                }
                 if (await storeResponse(state, request, response, { warm: true })) warmed += 1;
             } catch {
                 // Optional warm-up failures never block the remaining queue.

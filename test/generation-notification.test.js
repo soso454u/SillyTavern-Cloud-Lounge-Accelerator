@@ -119,7 +119,7 @@ test('shared native completion immediately triggers independent outputs without 
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const f = fixture(t); await f.notification.requestPermission();
     const handlers = new Map(); let observers = 0, sounds = 0;
-    const events = ['GENERATION_STARTED', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'MESSAGE_RECEIVED', 'CHAT_CHANGED'];
+    const events = ['GENERATION_STARTED', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'MESSAGE_RECEIVED', 'CHAT_CHANGED', 'CHAT_COMPLETION_SETTINGS_READY'];
     f.w.MutationObserver = class { constructor() { observers++; } observe() {} disconnect() { observers--; } };
     f.w.document.querySelector = () => ({ isConnected: true });
     const feedback = new GenerationFeedback({ notification: f.notification, windowRef: f.w,

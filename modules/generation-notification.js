@@ -80,7 +80,7 @@ export class GenerationNotification {
         if (!registration.active) await this.waitForActivation(registration, epoch);
         return registration.active ? (this.registrationCache = registration) : null;
     }
-    supportsClick(worker, epoch, push = false) {
+    supportsClick(worker, epoch) {
         if (!this.w.MessageChannel) return Promise.resolve(false);
         return new Promise(resolve => {
             const channel = new this.w.MessageChannel();
@@ -91,7 +91,7 @@ export class GenerationNotification {
             };
             const cancel = () => finish(false);
             this.cancellations.add(cancel);
-            channel.port1.onmessage = event => finish(event.data?.cloudmoonNotifications === true && (!push || event.data.cloudmoonPush === 1));
+            channel.port1.onmessage = event => finish(event.data?.cloudmoonNotifications === true);
             timer = this.w.setTimeout(cancel, 800);
             try { worker.postMessage({ type: 'CLOUDMOON_NOTIFICATION_CAPABILITY' }, [channel.port2]); }
             catch { cancel(); }

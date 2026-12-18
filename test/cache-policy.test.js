@@ -136,6 +136,15 @@ function smallCache({ bytes = 10, entries = 700 } = {}) {
         .replace('const MAX_ENTRIES = 700;', `const MAX_ENTRIES = ${entries};`);
 }
 
+test('warm-up drops the queue after an authentication or rate limit response', async () => {
+    for (const status of [401, 403, 429]) {
+        const { warmUrls, counts } = workerFixture({ network: () => new Response(null, { status }) });
+        assert.equal(await warmUrls(['script.js', 'style.css', 'scripts/utils.js', 'scripts/extensions.js']), 0);
+        assert.equal(counts.requests, 2); // Only the two already in flight.
+        assert.equal(counts.writes, 0);
+    }
+});
+
 test('warm-up measures the original response, while a quota error leaves runtime network responses intact', async () => {
     const { warmUrls, counts, entries } = workerFixture();
     const url = staticRequest('script.js').url;

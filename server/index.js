@@ -1,4 +1,3 @@
-import { startPush } from './web-push.js';
 import { ACCELERATOR_VERSION, createServiceWorkerSource } from './worker-template.js';
 import { readPerformanceSettings, resolveConfigPath, writePerformanceSetting } from './performance-config.js';
 import { readRuntimeInfo } from './runtime-info.js';
@@ -9,7 +8,6 @@ const workerSource = createServiceWorkerSource();
 const configPath = resolveConfigPath();
 let configWriteQueue = Promise.resolve();
 let disposeResources;
-let push;
 let resources;
 
 function noStore(response) {
@@ -50,9 +48,6 @@ export async function init(router) {
         externalRoots: resources.parseExternalRoots(process.env.CLA_RESOURCE_EXTERNAL_DIRS),
     });
 
-    push?.dispose();
-    push = await startPush(router);
-
     router.get('/health', async (request, response) => {
         noStore(response);
         const runtime = await readRuntimeInfo({ configPath, version: ACCELERATOR_VERSION });
@@ -61,7 +56,6 @@ export async function init(router) {
             ok: true,
             id: info.id,
             version: ACCELERATOR_VERSION,
-            webPush: push.capability(request),
             workerPath: `/api/plugins/${info.id}/service-worker.js`,
             basicAuthMode: runtime.basicAuthMode === true || /^Basic\s/i.test(authorization),
             appSignature: runtime.appSignature,
@@ -108,5 +102,4 @@ export async function init(router) {
 export async function exit() {
     disposeResources?.();
     disposeResources = undefined;
-    push?.dispose();
 }

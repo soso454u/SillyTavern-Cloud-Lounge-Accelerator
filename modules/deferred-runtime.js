@@ -84,10 +84,10 @@ export function createDeferredRuntime({
         },
     };
     const transferMenu = new TransferMenu({ scriptApi, extensionSettings, isGenerating, onRegexSaved: () => regexRefresh.noteChange() });
-    let push;
-    const getPush = async () => {
-        const { WebPushDevice, GenerationNotification } = await import('./generation-feedback.js');
-        return push ??= new WebPushDevice(new GenerationNotification({ ownsWorker: isCloudMoonWorker }), getRequestHeaders);
+    let notification;
+    const getNotification = async () => {
+        const { GenerationNotification } = await import('./generation-feedback.js');
+        return notification ??= new GenerationNotification({ ownsWorker: isCloudMoonWorker });
     };
     miniFeatures = new MiniFeatures({ regions: new MiniFeatureRegions(), factories: {
         chatGuard: async () => {
@@ -152,8 +152,7 @@ export function createDeferredRuntime({
         },
         generationSound: async () => {
             const { GenerationFeedback } = await import('./generation-feedback.js');
-            const device = await getPush();
-            return new GenerationFeedback({ push: device, notification: device.notification, eventSource, eventTypes, chat, getCurrentChatId,
+            return new GenerationFeedback({ notification: await getNotification(), eventSource, eventTypes, chat, getCurrentChatId,
                 isGenerating, getStreamingProcessor });
         },
     } });
@@ -174,7 +173,7 @@ export function createDeferredRuntime({
                 closeTransfer: () => transferMenu.close(),
                 openExport: () => miniFeatures.modules.exportOptimization?.open(),
                 previewGenerationSound: () => miniFeatures.modules.generationSound?.preview(),
-                getPush,
+                getNotification,
                 setPresetDebug: enabled => miniFeatures.modules.presetEntryActions?.setDebug(enabled),
                 chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
                 cacheController: this.cacheController, performanceDiagnostics, scriptApi,

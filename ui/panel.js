@@ -387,7 +387,7 @@ export class SettingsPanel {
         }
         const page = this.pages.get(key);
         if (page.firstChild) {
-            if (key === 'mini-features') this.startNotificationStatus();
+            if (key === 'mini-features') this.updateNotificationStatus?.();
             return;
         }
         if (key === 'main') this.mountMainPage(page);
@@ -453,7 +453,6 @@ export class SettingsPanel {
         this.resourceEntry = this.resourceOptions ? createResourceEntry(this.resourceOptions) : null;
         this.nativeEntry = createCollectionManagementEntry(this.settings, this.onSettingChange, this.resourceEntry);
         this.transferEntry = this.resourceOptions ? createTransferEntry(this.settings, this.onSettingChange, this.resourceOptions) : null;
-        this.startNotificationStatus();
         miniPage.append(this.nativeEntry.element);
         if (this.resourceEntry) miniPage.append(this.resourceEntry.element);
         if (this.transferEntry) miniPage.append(this.transferEntry.element);
@@ -472,20 +471,31 @@ export class SettingsPanel {
             }, 'cla-feature-action'));
         } else if (key === 'generationSound' && this.resourceOptions?.previewGenerationSound) {
             mountSoundControls(controls, this, createButton);
-        } else if (key === 'generationNotification' && this.resourceOptions?.getPush) {
-            this.notificationState = controls;
-            this.resourceOptions.getPush().then(push => {
-                if (controls !== this.notificationState) return;
-                this.push = push;
-                push.mount(controls, createButton, async () => {
-                    if (controls !== this.notificationState) return;
-                    await this.onSettingChange(key, true);
-                    const toggle = controls.parentElement?.querySelector('[data-cla-setting="generationNotification"]');
-                    if (toggle) toggle.checked = this.settings[key];
-                });
-                push.showPanel(this.notificationVisible);
+        } else if (key === 'generationNotification' && this.resourceOptions?.getNotification) {
+            this.notificationControls = controls;
+            this.resourceOptions.getNotification().then(note => {
+                if (controls !== this.notificationControls) return;
+                const state = document.createElement('small');
+                state.className = 'cla-notification-status';
+                state.setAttribute('role', 'status');
+                const authorize = createButton('授权系统通知', 'fa-solid fa-bell', async () => {
+                    await note.requestPermission();
+                    this.updateNotificationStatus?.();
+                }, 'cla-feature-action');
+                controls.append(authorize, createButton('测试通知', 'fa-solid fa-paper-plane', async () => {
+                    const result = await note.show({ test: true });
+                    this.updateNotificationStatus?.();
+                    if (!result.ok) globalThis.toastr?.info?.(result.detail, 'CloudMoon · 云月 · 加速');
+                }, 'cla-feature-action'), state);
+                this.updateNotificationStatus = () => {
+                    const status = note.status();
+                    state.textContent = `权限：${status.label}${status.detail ? ` · ${status.detail}` : ''}`;
+                    authorize.disabled = status.state !== 'default';
+                    authorize.dataset.claDisabled = String(authorize.disabled);
+                };
+                this.updateNotificationStatus();
             }).catch(error => {
-                if (controls !== this.notificationState) return;
+                if (controls !== this.notificationControls) return;
                 controls.textContent = '通知模块加载失败。';
                 console.warn('[CloudMoon] 通知模块加载失败', error);
             });
@@ -501,16 +511,6 @@ export class SettingsPanel {
         return controls;
     }
 
-    startNotificationStatus() {
-        this.notificationVisible = true;
-        this.push?.showPanel(true);
-    }
-
-    stopNotificationStatus() {
-        this.notificationVisible = false;
-        this.push?.showPanel(false);
-    }
-
     stopChatDisplay() {
         if (!this.worldInfoControl) return;
         this.worldInfoControl.dispose();
@@ -519,7 +519,7 @@ export class SettingsPanel {
     }
 
     refresh({ opening = false } = {}) {
-        if (this.activePage === 'mini-features') this.push?.render?.();
+        if (this.activePage === 'mini-features') this.updateNotificationStatus?.();
         if (!this.root || this.activePage !== 'main' || (!opening && this.drawerIcon?.classList.contains('down'))) return;
         if (this.refreshPromise) return this.refreshPromise;
         const root = this.root;
@@ -563,7 +563,6 @@ export class SettingsPanel {
 
     closeEntries() {
         this.popupController?.abort();
-        this.stopNotificationStatus();
         this.resourceEntry?.close();
         this.transferEntry?.close();
     }
@@ -574,8 +573,7 @@ export class SettingsPanel {
         this.performanceDiagnostics?.stop();
         this.stopChatDisplay();
         this.root?.remove();
-        this.push?.unmount();
-        this.push = this.notificationState = null;
+        this.updateNotificationStatus = this.notificationControls = null;
         this.pages = null;
         this.refreshPromise = null;
         this.root = this.drawerIcon = this.advanced = this.performance = null;
