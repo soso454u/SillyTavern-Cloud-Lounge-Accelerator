@@ -9,9 +9,7 @@ param(
 
     [switch]$FastStart,
 
-    [switch]$DisableChatCompression,
-
-    [switch]$WebPush
+    [switch]$DisableChatCompression
 )
 
 $ErrorActionPreference = 'Stop'
@@ -107,16 +105,8 @@ if ($LazyCharacters) {
 }
 Install-OrUpdateRepository $ServerPluginDirectory '服务端插件'
 Install-OrUpdateRepository $UiExtensionDirectory '全局 UI 扩展'
-if ($WebPush) {
-    Write-Step '正在校验酒馆 1.19.1 和账户配置，准备安装后台推送'
-    $PushSetup = Join-Path $ServerPluginDirectory 'scripts\setup-web-push.mjs'
-    & node $PushSetup --check
-    if ($LASTEXITCODE -ne 0) { throw '后台推送安装条件不满足' }
-    & npm.cmd ci --prefix $ServerPluginDirectory --omit=dev --ignore-scripts --no-audit --no-fund
-    if ($LASTEXITCODE -ne 0) { throw '后台推送依赖安装失败' }
-    & node $PushSetup --install
-    if ($LASTEXITCODE -ne 0) { throw '后台推送安装失败' }
-}
+& node (Join-Path $ServerPluginDirectory 'scripts\restore-generation-route.mjs')
+if ($LASTEXITCODE -ne 0) { Write-Warning '旧推送补丁未自动还原，请查看上方提示。' }
 Set-Configuration (Join-Path $Root 'config.yaml')
 
 if (-not (Test-Path -LiteralPath (Join-Path $ServerPluginDirectory 'server\index.js') -PathType Leaf)) {

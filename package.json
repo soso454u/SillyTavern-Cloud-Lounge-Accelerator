@@ -1,6 +1,6 @@
 {
   "name": "cloudmoon",
-  "version": "2.8.4",
+  "version": "2.8.5",
   "description": "CloudMoon · 云月 · 加速 — optional page, chat, interaction and safe export tools for SillyTavern.",
   "author": "soso454u",
   "type": "module",
@@ -18,8 +18,5 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "playwright": "1.65.2"
-  },
-  "dependencies": {
-    "web-push": "4.0.0"
   }
 }

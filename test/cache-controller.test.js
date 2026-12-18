@@ -230,6 +230,16 @@ test('stop releases a pending worker message without waiting for its timeout', a
     assert.equal(controller.pendingMessages.size, 0);
 });
 
+test('Basic Auth keeps on-demand caching but skips automatic warmup', async () => {
+    const controller = new CacheController({ detectIOSStandalone: () => false });
+    controller.probe = async () => (controller.health = { ok: true, basicAuthMode: true });
+    controller.probeNativeHttpCache = async () => false;
+    controller.register = async () => (controller.registration = {});
+    controller.message = async type => assert.equal(type, 'VERSION_SIGNATURE');
+    controller.scheduleWarmup = () => assert.fail('unexpected background requests');
+    assert.ok(await controller.startAfterLogin());
+});
+
 test('repair performs one immediate warmup without scheduling an idle one', async t => {
     const controller = new CacheController({ detectIOSStandalone: () => false });
     const oldStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

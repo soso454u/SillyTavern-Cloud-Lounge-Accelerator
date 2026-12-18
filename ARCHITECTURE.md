@@ -1,8 +1,6 @@
 # CloudMoon 工程架构与回归基线
 
-2.8.4 由酒馆补丁提供的 accounts 标记决定订阅归属。仅 accounts 为 false 且宿主提供已启用的 default-user 时使用固定共享空间。多账户仍校验会话和用户创建时间。推送读写和完成确认保留 CSRF 校验。iOS 角色替换兼容由 MobileInteractionGuard 绑定和清理，沿用原生文件输入与上传处理。
-
-2.8.1 新增可选推送安装和本轮重试取消。Bash 与 PowerShell 通过 `scripts/setup-web-push.mjs` 校验、备份和替换指定版本的生成路由，`server/push-storage` 负责密钥与订阅。2.8.2 起 VAPID 签名使用项目公开网址，安装器只接收推送开关。2.8.3 起 Bash 默认尝试配置推送，预检、依赖或安装失败会提示并继续普通更新。`--web-push` 要求配置成功，`--no-web-push` 跳过本次配置。PowerShell 保留 `-WebPush` 显式启用。`empty-reply-retry` 持有本轮提示按钮，取消时清除排队任务并忽略同一轮迟到的启动事件，不中止宿主生成。
+2.8.5 移除服务端推送。Basic Auth 环境跳过自动缓存预热，预热遇到 401、403、429 时丢弃剩余队列。完整安装器调用 `scripts/restore-generation-route.mjs`，仅在酒馆 1.19.1 生成路由匹配旧补丁摘要时隔离反向应用补丁，校验原版摘要后原子还原。旧补丁文件只用于回退。密钥与订阅不再读取。iOS 角色替换兼容由 MobileInteractionGuard 绑定和清理。`empty-reply-retry` 取消本轮自动重试，不中止宿主生成。
 
 2.8.1 验证通过构建检查与 688 项 Node 测试。Chrome 与 WebKit 2336 模拟桌面及触屏，使用替身 toast 检查取消和开关保留。移动测试页使用设备宽度，避免缩放导致触点偏离。Chrome 40 轮启停采样均为 14 个 JS 监听器、27 个节点，WebKit 10 轮通过。隔离环境使用 1.19.1 原版生成路由验证 Bash 一键安装、重复执行、冲突保护和回退。推送服务由本地模拟，Windows 和手机真机未验证。
 
@@ -18,11 +16,11 @@
 | 聊天 | 分页、定位、Swipe、代码扫描共用优化器内部逻辑 | `chat-optimizer` 负责宿主事件、聊天标识和高亮队列。`chat-pagination` 管分页及原值恢复，`chat-swipe-guard` 管误触，`chat-generation-code` 管生成期高亮，`chat-code-scanner` 管扫描游标和分批执行 |
 | 滚动 | 进入聊天与尺寸变化的条件相反，流式渲染单独监听手势 | `client-core` 提供 blocked / canFollow。`chat-scroll-activity` 提供手势和阅读器状态。`chat-positioning` 管初始定位与历史锚点，`chat-entry-layout` 观察晚到尺寸变化，`streaming-render-optimizer` 复用活动状态 |
 | 资源 | 单一面板同时维护网络、列表、选择和弹窗 | `ui/resource-panel` 持有面板生命周期和当前操作。子视图只使用传入的状态与回调，网络边界在 `modules/resource-client`、`resource-native`、`resource-cache` |
-| 生成反馈 | 声音实现与完成判断、通知交织 | `generation-feedback` 使用一个 `generation-completion-watcher` 会话，组合 `generation-sound`、`generation-notification`、`web-push`。`ios-generation-audio` 管受信手势解锁与前台恢复 |
+| 生成反馈 | 声音实现与完成判断、通知交织 | `generation-feedback` 使用一个 `generation-completion-watcher` 会话，组合 `generation-sound`、`generation-notification`。`ios-generation-audio` 管受信手势解锁与前台恢复 |
 | 存储 | 停用期间异步初始化或写入可能尚未结束 | `chat-guard` 协调 `chat-save-observer`、`chat-guard-core`、`chat-snapshot-model` 和 `chat-snapshot-store`。先让启动失效，再等待待写快照，最后关闭存储 |
-| 设置和弹窗 | 开关默认值、显示逻辑分散，延迟弹窗可能在关闭后重新出现 | `settings` 归一化，`ui/mini-settings` 声明常用控件，`ui/panel` 管挂载和异步范围。Web Push 状态共享可见性监听。`ui/advanced-panel`、诊断和手册保持延迟加载 |
+| 设置和弹窗 | 开关默认值、显示逻辑分散，延迟弹窗可能在关闭后重新出现 | `settings` 归一化，`ui/mini-settings` 声明常用控件，`ui/panel` 管挂载和异步范围。`ui/advanced-panel`、诊断和手册保持延迟加载 |
 | 交互和工具 | 通用拖动实现残留，局部异常会干扰同批启动 | `interaction-optimizer` 隔离各适配器。预设使用宿主排序、`preset-drag-guard`、`preset-entry-groups` 和 `preset-grouped-drag`。正则由 `regex-ui-adapter` / `regex-refresh` 维护。世界书保留原生交互与 `worldinfo-page-size` |
-| 缓存及服务端 | 修复、注册和卸载可能交错 | `cache-controller` 串行改变 Worker 并通过 `worker-ownership` 核验归属。`repair` 协调停止和恢复。`server/index` 仍拥有路由装配，`server/worker-template`、`server/resource-*`、`server/web-push` 负责各自协议 |
+| 缓存及服务端 | 修复、注册和卸载可能交错 | `cache-controller` 串行改变 Worker 并通过 `worker-ownership` 核验归属。`repair` 协调停止和恢复。`server/index` 仍拥有路由装配，`server/worker-template`、`server/resource-*` 负责各自协议 |
 
 其余独立能力包括 `auto-connect`、`connection-tools`、`transfer-tools`、`content-transfer`、`export-optimizer`、`empty-reply-retry`、`chat-history-batch`、`secret-key-batch`、`sent-prompt-total` 和预设 Token 预览。它们的启用条件由原有设置决定。不要让便利功能强制依赖三个性能开关。
 
@@ -55,7 +53,7 @@
 
 ## 声音与通知
 
-完成识别和去重只在客户端共享会话内执行一次。独立调用声音模块时保留兼容监听。通知与声音按独立开关执行，单个渠道异常单独记录。Web Push 使用现有通知设置和设备订阅，已标记推送的会话跳过本地重复提示。`notification-worker` 处理设备通知，`server/push-completion` 独立确认完成，`server/push-storage` 维护推送数据。客户端不能替服务端声明生成成功。
+完成识别和去重只在客户端共享会话内执行一次。通知与声音按独立开关执行，单个渠道异常单独记录。独立通知 Worker 仅处理本地通知点击。通知设置面板只读取本地权限，无需访问服务端。
 
 ## 已复现缺陷与处理
 
@@ -91,7 +89,7 @@
 | 激活、更新、停用、快速开关、可选模块失败、旧配置迁移、缓存修复 | 单元测试及 client-bundle、mobile-startup、global-lifecycle。验证登录前后加载顺序、重复启停、停用中再激活、Worker 归属和修复失败恢复 |
 | 角色、头像、聊天与历史 | character-flow 在 Chromium 和 WebKit 上运行原生函数及 EventEmitter，周边请求使用替身。另在临时酒馆用 Chromium 桌面与触屏视口各导入两张合成 JSON 角色卡，验证无需刷新即进入原生列表，通过点击或触摸切换两位角色并加载各自开场白。client-bundle 覆盖头像优先级、分页、编辑与重排。chat-history-batch 和 secret-key-batch 只使用测试数据 |
 | 生成、异常重试、阅读及触摸 | native-streaming 使用上游源码验证正常、继续、Swipe，完成或停止以及普通或繁忙帧共 12 组。chat-interaction 覆盖复制、选择、流式扫描。ios-scroll 覆盖惯性、晚加载媒体、键盘与地址栏模拟。输入、阅读器接管和空回复重试另有单元测试 |
-| 声音、通知、设备推送、手册 | manual 检查原生弹窗、声音选项和停用，web-push 使用回环服务、模拟供应商和 Chrome Worker 验证重放与过期。声音解锁、会话去重、本地通知和服务端确认有单元测试 |
+| 声音、通知、手册 | manual 检查原生弹窗、声音选项和停用。声音解锁、会话去重、本地通知和后台显示回退有单元测试 |
 | 资源、正则、预设、世界书、迁移导出 | resource-management 用原生弹窗和隔离接口测试选择、权限、预览和删除流程。regex-collections、regex-operations、transfer-tools、export-optimization 与世界书分页单元测试覆盖各自功能 |
 | 预设管理与大列表 | preset-entry-actions、preset-drag、preset-flat-layout、preset-grouped-drag、preset-performance 和 preset-entry-groups。600 / 1200 条目、20 轮生命周期，检查替换后的列表和分组可被回收。本地临时酒馆桌面和触屏导入 237 行，保留原生顺序与内容、15 个默认平铺分组 |
 | 快照、冲突、失败与恢复 | chat-guard-storage 在 Chromium 与移动视口 WebKit 测试 IndexedDB、并发页面及 2000 条消息。单元测试模拟网络错误、断网、写入失败、保护与恢复。主脚本检查后台保存、逐字比对、预览及停用后快照保留 |

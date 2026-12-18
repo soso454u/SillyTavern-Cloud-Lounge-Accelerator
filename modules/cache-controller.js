@@ -259,7 +259,8 @@ export class CacheController {
             if (generation === this.generation) throw error;
         }
         if (generation !== this.generation) return null;
-        if (warmup) this.scheduleWarmup(signature, force);
+        if (health.basicAuthMode) this.cancelWarmup();
+        else if (warmup) this.scheduleWarmup(signature, force);
         this.onStatus?.('cache', '正常');
         return this.registration;
     }

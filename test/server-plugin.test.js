@@ -33,6 +33,7 @@ test('registers health and root-scoped worker endpoints', async () => {
         },
     };
     await init(router);
+    assert.ok(![...routes.keys()].some(path => path.includes('/push/')));
 
     for (const path of ['/health', '/performance', 'POST /performance', '/service-worker.js', '/resources/access', 'POST /resources/delete']) {
         assert.equal(typeof routes.get(path), 'function');
@@ -41,6 +42,7 @@ test('registers health and root-scoped worker endpoints', async () => {
     const health = createResponse();
     await routes.get('/health')({}, health);
     assert.equal(health.body.ok, true);
+    assert.equal('webPush' in health.body, false);
     assert.equal(health.body.id, info.id);
     assert.equal(typeof health.body.basicAuthMode, 'boolean');
     assert.equal(typeof health.body.appSignature, 'string');

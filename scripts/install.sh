@@ -10,7 +10,6 @@ ENABLE_LAZY_CHARACTERS=0
 ENABLE_KEEP_ALIVE=0
 ENABLE_FAST_START=0
 ENABLE_CHAT_COMPRESSION=1
-WEB_PUSH_MODE=auto
 
 usage() {
     cat <<'EOF'
@@ -22,8 +21,6 @@ CloudMoon · 云月 · 加速一键安装/更新器
 
 选项：
   --root PATH          指定 SillyTavern 根目录
-  --web-push           要求后台推送配置成功，否则停止（默认自动尝试，失败仍更新插件）
-  --no-web-push        本次跳过后台推送配置，保留已有补丁和订阅
   --keep-alive         开启 HTTP/HTTPS Keep-Alive；网络异常时请关闭
   --lazy-characters    开启角色卡懒加载；旧扩展和模糊搜索可能受影响
   --fast-start         同时开启上面两项（普通安装默认不开启）
@@ -50,14 +47,6 @@ while (($# > 0)); do
             (($# >= 2)) || die '--root 后缺少路径'
             ROOT_ARGUMENT="$2"
             shift 2
-            ;;
-        --web-push)
-            WEB_PUSH_MODE=required
-            shift
-            ;;
-        --no-web-push)
-            WEB_PUSH_MODE=skip
-            shift
             ;;
         --lazy-characters)
             ENABLE_LAZY_CHARACTERS=1
@@ -162,28 +151,6 @@ install_or_update_repository() {
     fi
 }
 
-push_dependency_ready() (
-    cd "$SERVER_PLUGIN_DIRECTORY" || return 1
-    node --input-type=module -e '
-        import { readFileSync } from "node:fs";
-        const read = file => JSON.parse(readFileSync(file, "utf8"));
-        if (read("./node_modules/web-push/package.json").version !== read("./package.json").dependencies["web-push"]) process.exit(1);
-        await import("web-push");
-    ' 2>/dev/null
-)
-
-setup_web_push() {
-    local setup="$SERVER_PLUGIN_DIRECTORY/scripts/setup-web-push.mjs"
-    node "$setup" --check || return 1
-    if ! push_dependency_ready; then
-        command -v npm >/dev/null 2>&1 || { info '缺少 npm，无法安装推送依赖。'; return 1; }
-        info '正在安装服务端推送依赖'
-        npm install --prefix "$SERVER_PLUGIN_DIRECTORY" --no-save --omit=dev --ignore-scripts --no-audit --no-fund --prefer-offline || return 1
-        push_dependency_ready || { info '服务端推送依赖校验失败。'; return 1; }
-    fi
-    node "$setup" --install >/dev/null
-}
-
 update_config() {
     local config_path="$1"
     local arguments=(--config "$config_path")
@@ -207,18 +174,7 @@ if ((ENABLE_LAZY_CHARACTERS == 1)); then
 fi
 install_or_update_repository "$SERVER_PLUGIN_DIRECTORY" '服务端插件'
 install_or_update_repository "$UI_EXTENSION_DIRECTORY" '全局 UI 扩展'
-if [[ "$WEB_PUSH_MODE" != skip ]]; then
-    info '正在校验酒馆 1.19.1 和数据目录，匹配时自动安装后台推送并备份原生生成路由'
-    if setup_web_push </dev/null; then
-        push_status='后台推送已配置。重启后，在「小功能 → 生成完成系统通知」启用本机后台推送。'
-    elif [[ "$WEB_PUSH_MODE" == required ]]; then
-        die '后台推送配置失败，请检查上方提示。'
-    else
-        push_status='本次未能配置后台推送，详见上方提示。普通安装或更新不受影响。'
-    fi
-else
-    push_status='已按要求跳过后台推送配置。'
-fi
+node "$SERVER_PLUGIN_DIRECTORY/scripts/restore-generation-route.mjs" </dev/null || info '旧推送补丁未自动还原，请查看上方提示。'
 update_config "$SILLYTAVERN_DIRECTORY/config.yaml"
 
 [[ -f "$SERVER_PLUGIN_DIRECTORY/server/index.js" ]] || die '服务端插件验证失败'
@@ -227,7 +183,6 @@ update_config "$SILLYTAVERN_DIRECTORY/config.yaml"
 printf '\n============================================================\n'
 printf 'CloudMoon · 云月 · 加速已安装/更新完成。\n'
 printf '\n已安装：\n  1. 服务端插件：%s\n  2. 全局 UI 扩展：%s\n' "$SERVER_PLUGIN_DIRECTORY" "$UI_EXTENSION_DIRECTORY"
-info "$push_status"
 printf '\n多用户提示：全局 UI 扩展需使用酒馆管理员账号更新；普通账号只能更新自己的个人扩展。\n'
 printf '\n请继续完成：\n'
 printf '  1. 在 1Panel / Docker / 系统中重启 SillyTavern。\n'
