@@ -363,3 +363,10 @@ test('overlapping cache starts share metadata and only the latest start configur
     assert.equal(checks, 1);
     assert.equal(c.state, 'native-http-cache');
 });
+
+test('a slow settings body suppresses automatic warmup even without Network Information API', () => {
+    const startup = { report: { transfers: { '/api/settings/get': { slowest: { downloadMs: 47375 } } } } };
+    const c = new CacheController({ startup });
+    c.scheduleWarmup('test');
+    assert.equal(c.idleHandle, null);
+});

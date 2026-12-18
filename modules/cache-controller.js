@@ -65,10 +65,12 @@ export function isIOSStandalone() {
 export class CacheController {
     constructor({
         onStatus = null,
+        startup = null,
         detectIOSStandalone = isIOSStandalone,
         fetchImpl = (...args) => fetch(...args),
     } = {}) {
         this.onStatus = onStatus;
+        this.startup = startup;
         this.detectIOSStandalone = detectIOSStandalone;
         this.fetchImpl = fetchImpl;
         this.registration = undefined;
@@ -277,7 +279,10 @@ export class CacheController {
 
     scheduleWarmup(signature, force = false) {
         this.cancelWarmup();
-        if (!force && localStorage.getItem(WARM_KEY) === signature) return;
+        // Safari may not expose navigator.connection. On a slow page avoid
+        // competing with the first chat for bandwidth. Explicit repair still works.
+        const download = this.startup?.report?.transfers?.['/api/settings/get']?.slowest?.downloadMs;
+        if (!force && (download >= 10000 || localStorage.getItem(WARM_KEY) === signature)) return;
         if (document.hidden || !connectionAllowsWarmup(navigator.connection)) return;
         const generation = this.generation;
         this.idleHandle = requestIdle(async () => {

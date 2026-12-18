@@ -77,7 +77,7 @@ function timingDelta(timing, from, to) {
     const start = timing?.[from], end = timing?.[to];
     return Number.isFinite(start) && Number.isFinite(end) && end >= start ? rounded(end - start) : null;
 }
-const markerDelta = timingDelta;
+
 
 function settingsRequestLowerBound(report) {
     // Early completed resources and requests seen by our fetch wrapper belong
@@ -285,6 +285,15 @@ export class StartupDiagnostics {
     }
 
     watchTransfers() {
+        // Keep local entry paths outside every persisted/exported report.
+        this.saveCallers = [];
+        this.saves = [];
+        this.assets = new Map();
+        this.loads = new WeakMap();
+        this.onAsset = ({ target, type }) => {
+            if (/-(js|css)$/.test(target?.id)) this.loads.set(target, [this.elapsed(), type === 'error']);
+        };
+        for (const event of ['load', 'error']) this.document?.addEventListener?.(event, this.onAsset, true);
         this.report.transfers = {};
         this.report.coverage.completedResources = 'unavailable';
         if (typeof this.performance?.getEntriesByType !== 'function') return;
@@ -309,6 +318,9 @@ export class StartupDiagnostics {
             try { url = new URL(entry.name); } catch { continue; }
             if (url.origin !== this.location?.origin) continue;
             const path = url.pathname;
+            if (path.startsWith('/scripts/extensions/') && ['script', 'link'].includes(entry.initiatorType)
+                && !this.assets.has(path)) this.assets.set(path, [rounded(entry.startTime), rounded(entry.responseEnd)]);
+            if (path === '/api/settings/save') this.saves.push([rounded(entry.startTime), rounded(entry.responseEnd)]);
             const key = KNOWN_ENDPOINTS.has(path) ? path :
                 path.startsWith('/scripts/extensions/') && path.endsWith('/manifest.json') ? 'extensionManifests' : null;
             if (!key) continue;
@@ -411,13 +423,17 @@ export class StartupDiagnostics {
             stats.responseBytes += bytes;
             stats.sizedResponses += 1;
         }
-        if (resourceTiming) {
-            stats.timedResponses += 1;
-            stats.encodedBodyBytes += timingNumber(resourceTiming.encodedBodySize) || 0;
-            stats.decodedBodyBytes += timingNumber(resourceTiming.decodedBodySize) || 0;
-            stats.networkWaitMs += timingDelta(resourceTiming, 'requestStart', 'responseStart') || 0;
-            stats.downloadMs += timingDelta(resourceTiming, 'responseStart', 'responseEnd') || 0;
-            stats.resourceDurationMs += timingDelta(resourceTiming, 'startTime', 'responseEnd') || 0;
+        const timing = resourceTiming && {
+            networkWaitMs: timingDelta(resourceTiming, 'requestStart', 'responseStart'),
+            downloadMs: timingDelta(resourceTiming, 'responseStart', 'responseEnd'),
+            resourceDurationMs: timingDelta(resourceTiming, 'startTime', 'responseEnd'),
+            ...Object.fromEntries(SIZE_FIELDS.map(key => [key, timingNumber(resourceTiming[key])])),
+        };
+        if (timing) {
+            stats.timedResponses++;
+            stats.encodedBodyBytes += timing.encodedBodySize || 0;
+            stats.decodedBodyBytes += timing.decodedBodySize || 0;
+            for (const key of ['networkWaitMs', 'downloadMs', 'resourceDurationMs']) stats[key] += timing[key] || 0;
         }
         if (contentEncoding) {
             const encoding = /^(gzip|br|zstd|deflate|identity)$/i.test(contentEncoding) ? contentEncoding.toLowerCase() : 'other';
@@ -436,16 +452,7 @@ export class StartupDiagnostics {
             if (bytes > 0) request.responseBytes = bytes;
             if (contentEncoding) request.contentEncoding = contentEncoding;
             if (initiator) request.initiator = initiator;
-            if (resourceTiming) {
-                request.timing = {
-                    networkWaitMs: timingDelta(resourceTiming, 'requestStart', 'responseStart'),
-                    downloadMs: timingDelta(resourceTiming, 'responseStart', 'responseEnd'),
-                    resourceDurationMs: timingDelta(resourceTiming, 'startTime', 'responseEnd'),
-                    transferSize: timingNumber(resourceTiming.transferSize),
-                    encodedBodySize: timingNumber(resourceTiming.encodedBodySize),
-                    decodedBodySize: timingNumber(resourceTiming.decodedBodySize),
-                };
-            }
+            if (timing) request.timing = timing;
             this.report.slowRequests.push(request);
             this.report.slowRequests.sort((left, right) => right.durationMs - left.durationMs);
             if (this.report.slowRequests.length > REQUEST_LIMIT) this.report.slowRequests.splice(REQUEST_LIMIT);
@@ -497,20 +504,22 @@ export class StartupDiagnostics {
             manifestEnd: t.extensionManifests?.endMs,
             extensionsLoaded: this.report.markers.EXTENSION_SETTINGS_LOADED_DISPATCH_START,
         };
+        const since = (from, to) => timingDelta(this.report.markers, from, to);
+        const dispatch = name => since(name + '_DISPATCH_START', name + '_DISPATCH_END');
         this.report.durations = {
             settingsEndToDiscoveryMs: timingDelta(spans, 'settingsEnd', 'discovery'),
             manifestWindowMs: timingDelta(spans, 'manifestStart', 'manifestEnd'),
             manifestEndToExtensionsLoadedMs: timingDelta(spans, 'manifestEnd', 'extensionsLoaded'),
-            pluginToSettingsMs: markerDelta(this.report.markers, 'PLUGIN_ACTIVATED', 'SETTINGS_LOADED'),
-            settingsToInitializedMs: markerDelta(this.report.markers, 'SETTINGS_LOADED', 'APP_INITIALIZED'),
-            initializedToReadyMs: markerDelta(this.report.markers, 'APP_INITIALIZED', 'APP_READY'),
-            pluginToReadyMs: markerDelta(this.report.markers, 'PLUGIN_ACTIVATED', 'APP_READY'),
-            pluginToExtensionSettingsMs: markerDelta(this.report.markers, 'PLUGIN_ACTIVATED', 'EXTENSION_SETTINGS_LOADED_DISPATCH_START'),
-            extensionSettingsListenersMs: markerDelta(this.report.markers, 'EXTENSION_SETTINGS_LOADED_DISPATCH_START', 'EXTENSION_SETTINGS_LOADED_DISPATCH_END'),
-            extensionSettingsToSettingsMs: markerDelta(this.report.markers, 'EXTENSION_SETTINGS_LOADED_DISPATCH_END', 'SETTINGS_LOADED_DISPATCH_START'),
-            settingsListenersMs: markerDelta(this.report.markers, 'SETTINGS_LOADED_DISPATCH_START', 'SETTINGS_LOADED_DISPATCH_END'),
-            appInitializedListenersMs: markerDelta(this.report.markers, 'APP_INITIALIZED_DISPATCH_START', 'APP_INITIALIZED_DISPATCH_END'),
-            appReadyListenersMs: markerDelta(this.report.markers, 'APP_READY_DISPATCH_START', 'APP_READY_DISPATCH_END'),
+            pluginToSettingsMs: since('PLUGIN_ACTIVATED', 'SETTINGS_LOADED'),
+            settingsToInitializedMs: since('SETTINGS_LOADED', 'APP_INITIALIZED'),
+            initializedToReadyMs: since('APP_INITIALIZED', 'APP_READY'),
+            pluginToReadyMs: since('PLUGIN_ACTIVATED', 'APP_READY'),
+            pluginToExtensionSettingsMs: since('PLUGIN_ACTIVATED', 'EXTENSION_SETTINGS_LOADED_DISPATCH_START'),
+            extensionSettingsListenersMs: dispatch('EXTENSION_SETTINGS_LOADED'),
+            extensionSettingsToSettingsMs: since('EXTENSION_SETTINGS_LOADED_DISPATCH_END', 'SETTINGS_LOADED_DISPATCH_START'),
+            settingsListenersMs: dispatch('SETTINGS_LOADED'),
+            appInitializedListenersMs: dispatch('APP_INITIALIZED'),
+            appReadyListenersMs: dispatch('APP_READY'),
         };
         const readyIndex = this.report.markerOrder.indexOf('APP_READY');
         const overlayIndex = this.report.markerOrder.indexOf('STARTUP_OVERLAY_HIDDEN');
@@ -554,6 +563,7 @@ export class StartupDiagnostics {
         if (!this.started) return;
         this.started = false;
         this.restoreEmit();
+        for (const event of ['load', 'error']) this.document?.removeEventListener?.(event, this.onAsset, true);
         for (const [name, handler] of this.handlers) this.eventSource?.removeListener?.(name, handler);
         this.handlers = [];
         this.overlayObserver?.disconnect?.();

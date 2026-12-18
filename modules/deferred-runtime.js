@@ -26,7 +26,7 @@ function getChatGuardContext() {
 }
 
 export function createDeferredRuntime({
-    chat, chatOptimizer, eventSource, eventTypes, getCurrentChatId, getRequestHeaders,
+    chat, startupOptimizer, chatOptimizer, eventSource, eventTypes, getCurrentChatId, getRequestHeaders,
     isGenerating, scheduler, onStatus,
     getStreamingProcessor,
     getFollow,
@@ -158,7 +158,7 @@ export function createDeferredRuntime({
     } });
     return {
         miniFeatures,
-        cacheController: new CacheController({ onStatus }),
+        cacheController: new CacheController({ onStatus, startup: startupOptimizer?.diagnostics }),
         interactionOptimizer: new InteractionOptimizer({ isGenerating, eventSource, eventTypes, toggleDrawer: scriptApi?.doNavbarIconClick, onStatus }),
         performanceConfig: new PerformanceConfigController({ getRequestHeaders }),
         regexRefresh,
@@ -204,36 +204,17 @@ export function createDeferredRuntime({
                 performance: backendMissing ? performance : (performanceConfig.status || performance),
             };
         },
+        async inspectStartup(target) {
+            const { showStartupDetails } = await import('./memory-diagnostics.js');
+            if (target.isConnected) await showStartupDetails(target, startupOptimizer?.diagnostics, scriptApi, extensionSettings);
+        },
         copyDiagnostics(settings) {
             return copyDiagnosticText(Promise.all([
                 import('./memory-diagnostics.js'),
                 this.interactionOptimizer.loadDiagnostics(),
-            ]).then(async ([{ collectMemoryDiagnostics, settingsFootprint }]) => {
-                const report = {
-                    schema: 2,
-                    pluginVersion: settings.settingsVersion,
-                    exportedAt: new Date().toISOString(),
-                    sillyTavernVersion: document.querySelector('#version_display')?.textContent?.match(
-                        /SillyTavern \d+\.\d+\.\d+(?: '[\w./-]{1,48}' \([a-f\d]{4,40}\))?/i,
-                    )?.[0] || 'unknown',
-                    chatState: {
-                        active: getCurrentChatId() != null,
-                        messages: chat.length,
-                        renderedMessages: document.querySelectorAll('#chat .mes[mesid]').length,
-                        generating: Boolean(isGenerating()),
-                    },
-                    startup: this.startupOptimizer.getDiagnosticReport(),
-                    settingsFootprint: await settingsFootprint(scriptApi, extensionSettings),
-                    interaction: this.interactionOptimizer.getDiagnosticReport(),
-                    previousPageInteraction: this.interactionOptimizer.getPreviousDiagnosticReport(),
-                    streaming: this.streamingRender.getReport(),
-                    scrolling: this.chatScrollActivity.getReport(),
-                    performanceCapture: this.performanceDiagnostics.stop(),
-                    resourceLifecycle: getLifecycleDiagnostics(),
-                    memory: collectMemoryDiagnostics({ chat, characters: scriptApi?.characters }),
-                };
-                return JSON.stringify(report, null, 2);
-            }));
+            ]).then(([{ diagnosticText }]) => diagnosticText(this, {
+                settings, chat, scriptApi, extensionSettings, getCurrentChatId, isGenerating, getLifecycleDiagnostics,
+            })));
         },
     };
 }

@@ -12,7 +12,7 @@ function row(label, key) {
     return element;
 }
 
-export function createAdvancedPanel({ onCopyDiagnostics = null, performanceDiagnostics } = {}) {
+export function createAdvancedPanel({ onCopyDiagnostics = null, onInspectStartup, performanceDiagnostics } = {}) {
     const details = document.createElement('details');
     details.className = 'cla-advanced';
     const summary = document.createElement('summary');
@@ -57,6 +57,33 @@ export function createAdvancedPanel({ onCopyDiagnostics = null, performanceDiagn
                 }
             });
             body.append(button);
+        }
+        if (onInspectStartup) {
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'menu_button cla-copy-diagnostics';
+            let target;
+            const close = () => {
+                target?.remove();
+                target = null;
+                toggle.textContent = '本机启动与体积排行';
+                toggle.setAttribute('aria-expanded', 'false');
+            };
+            close();
+            toggle.addEventListener('click', async () => {
+                if (target) return close();
+                const view = document.createElement('div');
+                view.className = 'cla-startup-details';
+                target = view;
+                toggle.textContent = '收起本机排行';
+                toggle.setAttribute('aria-expanded', 'true');
+                toggle.after(view);
+                view.textContent = '正在读取本机统计…';
+                try { await onInspectStartup(view); }
+                catch { if (view.isConnected) view.textContent = '本机统计暂不可用，请收起后重试。'; }
+            });
+            details.addEventListener('toggle', () => { if (!details.open) close(); });
+            body.append(toggle);
         }
         if (typeof onCopyDiagnostics === 'function') {
             const button = document.createElement('button');

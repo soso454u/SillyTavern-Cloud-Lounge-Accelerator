@@ -1,5 +1,9 @@
 # CloudMoon 工程架构与回归基线
 
+2.8.7 复用 StartupDiagnostics 的资源计时采集与生命周期。启动时只保留本次页面所需的入口路径、弱引用加载边界与设置保存线索，名称不写入报告。extension-timing、settings-footprint 和 ui/startup-details 随 memory-diagnostics 按需加载，复制与本机视图分离。使用说明和限制见[本机启动与体积排行](docs/本机启动排行-2.8.7.md)。
+
+Node.js 24.15.0 中，64 个合成预设各有 160 万 ASCII 字符和 1,000 个数字字段，一次遍历计入全部 64 项，估算 102,583,408 字节，用时约 291 毫秒，期间 1 毫秒间隔的计时器执行 47 次。此测量仅代表本地按需统计，不能用于推断手机启动提速。首屏插件 JS 仍为两个文件，合计从 51,032 增至 51,271 字节。原生样本 1.15.0、1.19.1 的 OpenAI 索引构建和预设管理器方法在隔离环境通过合成名称映射验证。构建与产物检查、695 项 Node 测试、移动启动专项、生产包 Chrome 40 轮及 WebKit 10 轮启停通过，覆盖本机名称显示与复制脱敏。未在完整酒馆实例和手机真机上验证。
+
 2.8.6 的启动诊断分为 fetch 响应头、Resource Timing 已完成传输和宿主事件区间。设置体积估算随 memory-diagnostics 按需加载。StartupOptimizer 只共享并发读取，CacheController 与 PerformanceConfigController 共享只读超时策略，服务端只合并正在进行的元数据读取。详细边界见[云端启动诊断与兼容性验证](docs/云端启动诊断-2.8.6.md)。分阶段回退时按需撤销对应源码和测试，运行构建重新生成 dist，保持版本标识一致。
 
 2.8.5 移除服务端推送。Basic Auth 环境跳过自动缓存预热，预热遇到 401、403、429 时丢弃剩余队列。完整安装器调用 `scripts/restore-generation-route.mjs`，仅在酒馆 1.19.1 生成路由匹配旧补丁摘要时隔离反向应用补丁，校验原版摘要后原子还原。旧补丁文件只用于回退。密钥与订阅不再读取。iOS 角色替换兼容由 MobileInteractionGuard 绑定和清理。`empty-reply-retry` 取消本轮自动重试，不中止宿主生成。

@@ -1,11 +1,13 @@
 import { avatarHints, classifyStartupRequest } from '../client-core.js';
 import { StartupDiagnostics } from './startup-diagnostics.js';
 
-function sourceGroup(path) {
+function sourceGroup(path, diagnostics) {
     if (!path.endsWith('/save')) return '';
     try {
         const stack = String(new Error().stack || '');
-        if (stack.split('\n').some(line => line.includes('/extensions/third-party/') && !line.includes(import.meta.url))) return 'third-party';
+        const caller = stack.split('\n').find(line => line.includes('/extensions/third-party/') && !line.includes(import.meta.url));
+        if (path === '/api/settings/save') diagnostics.saveCallers.push([diagnostics.elapsed(), caller?.match(/third-party\/([^/?#]+)/)?.[1]]);
+        if (caller) return 'third-party';
         if (stack.includes('/extensions/quick-reply/')) return 'quick-reply';
         if (stack.includes('/script.js:')) return 'native-script';
     } catch { /* Optional stack information. */ }
@@ -119,7 +121,7 @@ export class StartupOptimizer {
             } catch {
                 return nativeFetch(input, init);
             }
-            const initiator = diagnosticsActive() ? sourceGroup(descriptor.url.pathname) : '';
+            const initiator = diagnosticsActive() ? sourceGroup(descriptor.url.pathname, this.diagnostics) : '';
             if (!this.startupFeatures) return nativeFetch(input, init, initiator);
             const policy = classifyStartupRequest({ pathname: descriptor.url.pathname, method: descriptor.method });
             if (policy === 'invalidate') {
