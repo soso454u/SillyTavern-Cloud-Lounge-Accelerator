@@ -107,9 +107,6 @@ export function classifyStartupRequest({ pathname = '', method = 'GET' } = {}) {
         pathname === '/version' || pathname === '/api/extensions/discover'
         || /^\/scripts\/extensions\/.+\.(?:html|css|json)$/.test(pathname)
     )) return 'reuse';
-    // User libraries can contain large payloads. Returning a clone while the
-    // original remains unread retains a second stream during initialization.
-    if (verb === 'POST' && ['/api/avatars/get', '/api/characters/all', '/api/backgrounds/all'].includes(pathname)) return 'native';
     if (/^\/api\/(?:characters|avatars|backgrounds)\/(?:create|edit|delete|rename|upload|import|duplicate)/.test(pathname)) return 'invalidate';
     return 'native';
 }

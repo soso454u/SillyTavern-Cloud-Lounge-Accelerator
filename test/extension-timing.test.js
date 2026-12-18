@@ -45,6 +45,8 @@ test('missing load events, old hosts, overlapping entries and absent resource ti
     const result = extensionTiming(diag, { origin, documentRef: doc });
     assert.equal(result.coveredMs, 60);
     assert.equal(result.rows[0].loadObserved, false);
-    assert.equal(result.rows[0].gapAfterMs, 0);
+    assert.equal(result.beforeFirstMs, 10);
+    assert.equal(result.rows[0].gapAfterMs, 20);
+    assert.equal(result.rows[1].gapAfterMs, 0);
     assert.equal(extensionTiming({}), null);
 });

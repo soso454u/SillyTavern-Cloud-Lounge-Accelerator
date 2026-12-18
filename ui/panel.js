@@ -299,13 +299,14 @@ function populateChatDisplayPage(page, settings, onSettingChange, worldInfoContr
 }
 
 export class SettingsPanel {
-    constructor({ settings, onSettingChange, onPerformanceChange, onRerender, onRepair, onCopyDiagnostics, performanceDiagnostics, getStatus, resourceOptions, worldInfoPageSize = new WorldInfoPageSize() }) {
+    constructor({ settings, onSettingChange, onPerformanceChange, onRerender, onRepair, onCopyDiagnostics, onInspectStartup, performanceDiagnostics, getStatus, resourceOptions, worldInfoPageSize = new WorldInfoPageSize() }) {
         this.settings = settings;
         this.onSettingChange = onSettingChange;
         this.onPerformanceChange = onPerformanceChange;
         this.onRerender = onRerender;
         this.onRepair = onRepair;
         this.onCopyDiagnostics = onCopyDiagnostics;
+        this.onInspectStartup = onInspectStartup;
         this.performanceDiagnostics = performanceDiagnostics;
         this.getStatus = getStatus;
         this.resourceOptions = resourceOptions;
@@ -434,7 +435,7 @@ export class SettingsPanel {
         }, 'cla-repair-button'));
         this.performance = createPerformancePanel(this.onPerformanceChange);
         this.advanced = createAdvancedPanel({
-            onCopyDiagnostics: this.onCopyDiagnostics, performanceDiagnostics: this.performanceDiagnostics,
+            onInspectStartup: this.onInspectStartup, onCopyDiagnostics: this.onCopyDiagnostics, performanceDiagnostics: this.performanceDiagnostics,
         });
         mainPage.append(this.performance.element, actions, repairBox, this.advanced.element);
     }

@@ -286,6 +286,8 @@ export class StartupDiagnostics {
 
     watchTransfers() {
         // Keep local entry paths outside every persisted/exported report.
+        this.saveCallers = [];
+        this.saves = [];
         this.assets = new Map();
         this.loads = new WeakMap();
         this.onAsset = ({ target, type }) => {
@@ -318,6 +320,7 @@ export class StartupDiagnostics {
             const path = url.pathname;
             if (path.startsWith('/scripts/extensions/') && ['script', 'link'].includes(entry.initiatorType)
                 && !this.assets.has(path)) this.assets.set(path, [rounded(entry.startTime), rounded(entry.responseEnd)]);
+            if (path === '/api/settings/save') this.saves.push([rounded(entry.startTime), rounded(entry.responseEnd)]);
             const key = KNOWN_ENDPOINTS.has(path) ? path :
                 path.startsWith('/scripts/extensions/') && path.endsWith('/manifest.json') ? 'extensionManifests' : null;
             if (!key) continue;

@@ -42,14 +42,21 @@ export function extensionTiming(diagnostics, { local = false, documentRef = glob
     }
     rows.sort((a, b) => a.startMs - b.startMs);
     let last = start ?? rows[0]?.startMs ?? end;
-    let coveredMs = 0;
+    let coveredMs = 0, latest;
+    const beforeFirstMs = start == null || !rows.length ? null : rows[0].startMs - start;
     for (const [index, row] of rows.entries()) {
         row.index = index;
+        row.gapAfterMs = 0;
+        // For overlaps, the last completion borders the gap, not the last start.
+        if (latest && row.startMs > last) latest.gapAfterMs = row.startMs - last;
         coveredMs += Math.max(0, row.endMs - Math.max(last, row.startMs));
-        last = Math.max(last, row.endMs);
-        const next = rows[index + 1]?.startMs ?? end;
-        row.gapAfterMs = Math.max(0, next - last);
+        if (row.endMs >= last) {
+            last = row.endMs;
+            latest = row;
+        }
     }
+    if (latest) latest.gapAfterMs = end - last;
     const windowMs = Number.isFinite(start) && end >= start ? end - start : null;
-    return { windowMs, coveredMs, uncoveredMs: windowMs === null ? null : windowMs - coveredMs, rows };
+    const settingsSaves = diagnostics.saves?.map(([startMs, endMs]) => ({ startMs, endMs }));
+    return { windowMs, beforeFirstMs, coveredMs, settingsSaves, uncoveredMs: windowMs === null ? null : windowMs - coveredMs, rows };
 }

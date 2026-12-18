@@ -1,4 +1,5 @@
-export { settingsFootprint } from './settings-footprint.js';
+import { extensionTiming } from './extension-timing.js';
+import { settingsFootprint } from './settings-footprint.js';
 
 const NODE_LIMIT = 10000;
 const FRAME_LIMIT = 8;
@@ -158,4 +159,34 @@ export function collectMemoryDiagnostics({
     };
 }
 
-export { extensionTiming } from './extension-timing.js';
+export { showStartupDetails } from '../ui/startup-details.js';
+
+export async function diagnosticText(runtime, {
+    settings, chat, scriptApi, extensionSettings, getCurrentChatId, isGenerating, getLifecycleDiagnostics,
+}) {
+    const report = {
+        schema: 2,
+        pluginVersion: settings.settingsVersion,
+        exportedAt: new Date().toISOString(),
+        sillyTavernVersion: document.querySelector('#version_display')?.textContent?.match(
+            /SillyTavern \d+\.\d+\.\d+(?: '[\w./-]{1,48}' \([a-f\d]{4,40}\))?/i,
+        )?.[0] || 'unknown',
+        chatState: {
+            active: getCurrentChatId() != null,
+            messages: chat.length,
+            renderedMessages: document.querySelectorAll('#chat .mes[mesid]').length,
+            generating: Boolean(isGenerating()),
+        },
+        startup: runtime.startupOptimizer.getDiagnosticReport(),
+        extensionTiming: extensionTiming(runtime.startupOptimizer.diagnostics),
+        settingsFootprint: await settingsFootprint(scriptApi, extensionSettings),
+        interaction: runtime.interactionOptimizer.getDiagnosticReport(),
+        previousPageInteraction: runtime.interactionOptimizer.getPreviousDiagnosticReport(),
+        streaming: runtime.streamingRender.getReport(),
+        scrolling: runtime.chatScrollActivity.getReport(),
+        performanceCapture: runtime.performanceDiagnostics.stop(),
+        resourceLifecycle: getLifecycleDiagnostics(),
+        memory: collectMemoryDiagnostics({ chat, characters: scriptApi?.characters }),
+    };
+    return JSON.stringify(report, null, 2);
+}

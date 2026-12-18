@@ -93,7 +93,7 @@ async function loadDeferredRuntime(current) {
     current.deferredPromise ??= import('./modules/deferred-runtime.js').then(module => {
         if (!activated || current !== runtime || current.generation !== generation) { current.deferredPromise = null; return; }
         Object.assign(current, module.createDeferredRuntime({
-            chat, chatOptimizer: current.chatOptimizer, eventSource, eventTypes: event_types, getCurrentChatId,
+            chat, startupOptimizer: current.startupOptimizer, chatOptimizer: current.chatOptimizer, eventSource, eventTypes: event_types, getCurrentChatId,
             getRequestHeaders, isGenerating, scheduler: current.scheduler,
             getStreamingProcessor: () => chatApi.streamingProcessor,
             getFollow: () => settings.follow,
@@ -300,6 +300,7 @@ function mountPanel() {
         onRerender: () => getRuntime().regexRefresh.reapply({ automatic: false }),
         onRepair: restartModules,
         onCopyDiagnostics: () => getRuntime().copyDiagnostics(settings),
+        onInspectStartup: target => getRuntime().inspectStartup(target),
         performanceDiagnostics: getRuntime().performanceDiagnostics,
         resourceOptions: {
             ...getRuntime().getResourceOptions(),

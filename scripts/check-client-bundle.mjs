@@ -333,7 +333,10 @@ async function checkRendering(page, requests) {
 
 let deferredDelay = 0;
 const server = createServer((request, response) => {
-    if (assets.has(request.url)) {
+    if (request.url === '/scripts/extensions/third-party/PrivateFixture/start.js') {
+        response.setHeader('Content-Type', 'text/javascript');
+        setTimeout(() => response.end('export const fixture = true;'), 100);
+    } else if (assets.has(request.url)) {
         response.setHeader('Content-Type', request.url.split('?')[0].endsWith('.css')?'text/css':'text/javascript');
         const send = () => response.end(assets.get(request.url));
         if (request.url.includes('/dist/deferred-runtime-') && deferredDelay) setTimeout(send, deferredDelay);
@@ -377,6 +380,15 @@ try {
         assert.equal(requests.some(url => url.includes('deferred-runtime-')), false);
         await page.evaluate(async () => {
             const {eventSource} = await import('/script.js');
+            const script = document.createElement('script');
+            script.id = 'PrivateFixture-js';
+            script.type = 'module';
+            script.src = '/scripts/extensions/third-party/PrivateFixture/start.js';
+            await new Promise((resolve, reject) => {
+                script.onload = resolve;
+                script.onerror = reject;
+                document.body.appendChild(script);
+            });
             await eventSource.emit('settings');
         });
         await page.waitForFunction(async () => (await import('/scripts/power-user.js')).power_user.chat_truncation === 5);
@@ -402,12 +414,44 @@ try {
         await page.getByRole('button', { name: '结束性能记录', exact: true }).click();
         assert.equal(requests.filter(url => url.includes('/dist/performance-diagnostics-')).length, 1);
         assert.equal(requests.some(url => url.includes('/dist/memory-diagnostics-')), false);
+        await page.evaluate(async () => {
+            const {extension_settings} = await import('/scripts/extensions.js');
+            extension_settings.PrivateConfig = { data: 'PRIVATE-DATA'.repeat(1000) };
+            window.originalContext = SillyTavern.getContext;
+            SillyTavern.getContext = () => ({ ...window.originalContext(), getPresetManager: id => id === 'openai' ? {
+                getPresetList: () => ({ presets: [{ prompts: ['PRIVATE-TEXT'] }, { prompts: ['test'] }],
+                    preset_names: { 'PrivatePreset<img>': 0, 'OtherPreset': 1 } }),
+                getSelectedPresetName: () => 'PrivatePreset<img>',
+            } : null });
+        });
+        await page.getByRole('button', { name: '本机启动与体积排行', exact: true }).click();
+        const local = page.locator('.cla-startup-details');
+        await local.getByText('PrivatePreset<img>', { exact: false }).first().waitFor({ timeout: 5000 });
+        const text = await local.innerText();
+        assert.match(text, /PrivateFixture/);
+        assert.match(text, /PrivateConfig/);
+        assert.match(text, /当前选择 PrivatePreset/);
+        assert.doesNotMatch(text, /PRIVATE-TEXT|PRIVATE-DATA/);
+        assert.equal(await local.locator('img').count(), 0);
         await page.evaluate(() => {
             navigator.clipboard.write = async ([item]) => { window.copiedDiagnostics = await (await item.getType('text/plain')).text(); };
         });
         await page.getByRole('button', { name: '复制诊断', exact: true }).click();
         await page.waitForFunction(() => Boolean(window.copiedDiagnostics && JSON.parse(window.copiedDiagnostics).memory));
         assert.equal(requests.filter(url => url.includes('/dist/memory-diagnostics-')).length, 1);
+        const { copied, stored } = await page.evaluate(() => ({
+            copied: window.copiedDiagnostics, stored: localStorage.getItem('cla-startup-diagnostic-v1'),
+        }));
+        assert.doesNotMatch(copied + stored, /PrivateFixture|PrivateConfig|PrivatePreset|PRIVATE-TEXT|PRIVATE-DATA/);
+        const report = JSON.parse(copied);
+        assert.ok(report.extensionTiming.rows.some(row => row.loadObserved && row.spanMs >= 70));
+        assert.equal(report.settingsFootprint.presets.openai.count, 2);
+        await page.getByRole('button', { name: '收起本机排行', exact: true }).click();
+        assert.equal(await local.count(), 0);
+        await page.evaluate(async () => {
+            SillyTavern.getContext = window.originalContext;
+            delete (await import('/scripts/extensions.js')).extension_settings.PrivateConfig;
+        });
         assert.equal(await page.evaluate(() => window.settingsSaves || 0), 0);
         assert.equal(await page.locator('#cla-transfer-menu').count(),0);
         assert.equal(requests.some(url=>/world-info|preset-manager/.test(url)),false,'transfer repositories stay lazy');
