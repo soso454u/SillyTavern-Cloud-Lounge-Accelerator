@@ -71,7 +71,11 @@ async function fixture(t, previous, { optionalChatApi = true } = {}) {
                     interactionOptimizer: {async start() { state.interactionStarts++; await state.interactionGate; }, stop() {}},
                     regexRefresh: {async start() { return true; }, stop() {}},
                     streamingRender: {start() {}, stop() {}},
-                    cacheController: {async startAfterLogin() {state.cacheStarts++;}, stop() {}},
+                    cacheController: {
+                        async startAfterLogin(options) { state.cacheStarts++; state.cacheOptions = options; },
+                        cancelWarmup() { state.cancelled = true; },
+                        stop() {},
+                    },
                     getResourceOptions() { return {}; },
                 };
             }
@@ -309,4 +313,20 @@ test('disable awaits ChatGuard persistence before reactivation and duplicate cle
     await Promise.all([first, second, next]); await tick();
     assert.equal(state.guardStarts, 2);
     assert.equal(state.panels, 1);
+});
+
+test('extension updates do not repeat registration or force warmup in the old page', async t => {
+    const { plugin, state, events } = await fixture(t, oldSettings);
+    await plugin.onActivate();
+    events.emit('ready');
+    await tick();
+    assert.equal(state.cacheStarts, 1);
+    assert.equal(state.cacheOptions.warmup(), true);
+    plugin.onUpdate();
+    plugin.onUpdate();
+    assert.equal(state.cancelled, true);
+    assert.equal(state.cacheOptions.warmup(), false);
+    await tick();
+    assert.equal(state.cacheStarts, 1);
+    await plugin.onDisable();
 });

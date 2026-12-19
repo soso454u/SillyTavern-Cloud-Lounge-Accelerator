@@ -7,7 +7,7 @@ import { isSafeStaticPath, MAX_STATIC_CACHE_ENTRIES, STATIC_EXACT_PATHS } from '
 
 const PLUGIN_ID = 'cloud-lounge-accelerator';
 const API_BASE = `/api/plugins/${PLUGIN_ID}`;
-const CACHE_PREFIXES = ['cloud-lounge-static-', 'cloud-lounge-static-v2-'];
+const CACHE_PREFIX = 'cloud-lounge-static-';
 const WARM_KEY = 'cloud-lounge-accelerator:last-warm-signature';
 const HTTP_CACHE_PROBE_URLS = Object.freeze(['/style.css', '/script.js']);
 const MIN_NATIVE_CACHE_SECONDS = 300;
@@ -64,6 +64,10 @@ export function isIOSStandalone() {
 
 export class CacheController {
     #generation = 0;
+    #canWarm = false;
+    #workerChange;
+    #pendingHealth;
+    #readController;
 
     constructor({
         onStatus = null,
@@ -82,7 +86,7 @@ export class CacheController {
         this.stats = null;
         this.idleHandle = null;
         this.pendingMessages = new Set();
-        this.readController = typeof AbortController === 'function' ? new AbortController() : null;
+        this.#readController = typeof AbortController === 'function' ? new AbortController() : null;
     }
 
     isSupported() {
@@ -94,19 +98,19 @@ export class CacheController {
             this.state = 'unsupported';
             return null;
         }
-        if (this.pendingHealth) return this.pendingHealth;
+        if (this.#pendingHealth) return this.#pendingHealth;
         if (!force && this.health) return this.health;
         // A newer start can share this read. Only stop or replacement invalidates it.
-        const pending = this.readHealth(() => this.pendingHealth === pending).finally(() => {
-            if (this.pendingHealth === pending) this.pendingHealth = null;
+        const pending = this.readHealth(() => this.#pendingHealth === pending).finally(() => {
+            if (this.#pendingHealth === pending) this.#pendingHealth = null;
         });
-        return this.pendingHealth = pending;
+        return this.#pendingHealth = pending;
     }
 
     async readHealth(isCurrent) {
         this.health = null;
         try {
-            const { response, payload } = await readStatus(this.fetchImpl, `${API_BASE}/health`, { signal: this.readController?.signal });
+            const { response, payload } = await readStatus(this.fetchImpl, `${API_BASE}/health`, { signal: this.#readController?.signal });
             if (!isCurrent()) return null;
             if (!response.ok) {
                 this.backendMissing = response.status === 404;
@@ -154,7 +158,8 @@ export class CacheController {
     async probeNativeHttpCache() {
         try {
             const responses = await Promise.all(HTTP_CACHE_PROBE_URLS.map(url =>
-                readStatus(this.fetchImpl, url, { head: true, signal: this.readController?.signal })));
+                readStatus(this.fetchImpl, url, { head: true, signal: this.#readController?.signal })));
+            if (responses.some(({ response }) => [401, 403, 429].includes(response.status) || response.headers?.has?.('retry-after'))) return null;
             return responses.every(({ response }) => response.ok && hasReliableNativeHttpCache(response.headers));
         } catch {
             return false;
@@ -232,18 +237,20 @@ export class CacheController {
     // Browser worker mutations are not abortable. Serialize only registration
     // and retirement so a stale cleanup cannot unregister a newer worker.
     changeWorker(operation) {
-        const pending = this.workerChange
-            ? this.workerChange.then(operation, operation)
+        const pending = this.#workerChange
+            ? this.#workerChange.then(operation, operation)
             : Promise.resolve().then(operation);
-        this.workerChange = pending;
+        this.#workerChange = pending;
         return pending.finally(() => {
-            if (this.workerChange === pending) this.workerChange = null;
+            if (this.#workerChange === pending) this.#workerChange = null;
         });
     }
 
     async startAfterLogin({ force = false, warmup = true } = {}) {
         const generation = ++this.#generation;
-        if (this.workerChange) await this.workerChange;
+        this.cancelWarmup();
+        this.#canWarm = false;
+        if (this.#workerChange) await this.#workerChange;
         if (generation !== this.#generation) return null;
         const health = await this.probe({ force });
         if (generation !== this.#generation) return null;
@@ -273,27 +280,28 @@ export class CacheController {
             this.onStatus?.('cache', '原生缓存');
             return null;
         }
-        const registration = await this.changeWorker(() => generation === this.#generation ? this.register() : null);
+        await this.changeWorker(() => generation === this.#generation ? this.register() : null);
         if (generation !== this.#generation) return null;
         const signature = this.readVersionSignature();
         try {
-            await this.message('VERSION_SIGNATURE', { signature });
+            // register() can still return an older active worker during upgrade.
+            const reply = await this.message('VERSION_SIGNATURE', { signature });
+            if (generation === this.#generation) this.#canWarm = nativeCache !== null && reply?.version === CLIENT_VERSION;
         } catch (error) {
             if (generation === this.#generation) throw error;
         }
         if (generation !== this.#generation) return null;
-        if (health.basicAuthMode) this.cancelWarmup();
-        else if (warmup) this.scheduleWarmup(signature, force);
+        if (this.#canWarm && !health.basicAuthMode && (typeof warmup === 'function' ? warmup() : warmup)) this.scheduleWarmup(signature);
         this.onStatus?.('cache', '正常');
         return this.registration;
     }
 
-    scheduleWarmup(signature, force = false) {
+    scheduleWarmup(signature) {
         this.cancelWarmup();
         // Safari may not expose navigator.connection. On a slow page avoid
         // competing with the first chat for bandwidth. Explicit repair still works.
         const download = this.startup?.report?.transfers?.['/api/settings/get']?.slowest?.downloadMs;
-        if (!force && (download >= 10000 || localStorage.getItem(WARM_KEY) === signature)) return;
+        if (download >= 10000 || localStorage.getItem(WARM_KEY) === signature) return;
         if (document.hidden || !connectionAllowsWarmup(navigator.connection)) return;
         const generation = this.#generation;
         this.idleHandle = requestIdle(async () => {
@@ -301,12 +309,18 @@ export class CacheController {
             // The page or connection can change while the idle job waits.
             if (generation !== this.#generation || document.hidden || !connectionAllowsWarmup(navigator.connection)) return;
             try {
-                await this.message('WARM', { urls: this.collectWarmUrls() }, 30000);
-                if (generation === this.#generation) localStorage.setItem(WARM_KEY, signature);
+                await this.warm();
             } catch (error) {
                 if (generation === this.#generation) console.debug('[CloudMoon · 云月 · 加速] 自动预热未完成', error);
             }
         }, 2500);
+    }
+
+    async warm() {
+        const generation = this.#generation;
+        const result = await this.message('WARM', { urls: this.collectWarmUrls() }, 30000);
+        if (!result.skipped && generation === this.#generation) localStorage.setItem(WARM_KEY, this.readVersionSignature());
+        return result;
     }
 
     cancelWarmup() {
@@ -323,10 +337,11 @@ export class CacheController {
         return this.stats;
     }
 
-    async clearOwnCaches() {
+    async clearOwnCaches(keepMetadata = false) {
         if (!('caches' in window)) return 0;
         const names = await caches.keys();
-        const ownNames = names.filter(name => CACHE_PREFIXES.some(prefix => name.startsWith(prefix)));
+        const ownNames = names.filter(name => name.startsWith(CACHE_PREFIX)
+            && !(keepMetadata && name === CACHE_PREFIX + 'v2-metadata'));
         const results = await Promise.all(ownNames.map(name => caches.delete(name)));
         return results.filter(Boolean).length;
     }
@@ -340,36 +355,34 @@ export class CacheController {
         return this.clearOwnCaches();
     }
 
-    async stop({ clear = true } = {}) {
+    async stop({ clear = true, keepMetadata = false } = {}) {
         this.#generation += 1;
-        this.readController?.abort();
-        this.readController = typeof AbortController === 'function' ? new AbortController() : null;
-        this.pendingHealth = this.health = this.stats = null;
+        this.#readController?.abort();
+        this.#readController = typeof AbortController === 'function' ? new AbortController() : null;
+        this.#pendingHealth = this.health = this.stats = null;
         this.cancelWarmup();
         for (const cancel of this.pendingMessages) cancel();
         return this.changeWorker(async () => {
             const registration = await this.findRegistration({ refresh: true });
             if (registration && this.isOurs(registration)) await registration.unregister();
             this.registration = undefined;
-            if (clear) await this.clearOwnCaches();
+            if (clear) await this.clearOwnCaches(keepMetadata);
         });
     }
 
     async repair() {
         this.cancelWarmup();
-        const stopping = this.stop({ clear: true });
+        // An explicit repair must not reset a server's Retry-After deadline.
+        const stopping = this.stop({ keepMetadata: true });
         const ticket = this.#generation;
         await stopping;
         if (ticket !== this.#generation) throw new DOMException('修复已取消', 'AbortError');
         localStorage.removeItem(WARM_KEY);
         const registration = await this.startAfterLogin({ force: true, warmup: false });
-        if (!registration) return { warmed: 0, skipped: true, state: this.state };
+        if (!registration || !this.#canWarm) return { warmed: 0, skipped: true, state: this.state };
         const generation = this.#generation;
-        const result = await this.message('WARM', { urls: this.collectWarmUrls() }, 30000);
-        if (generation === this.#generation) {
-            localStorage.setItem(WARM_KEY, this.readVersionSignature());
-            await this.refreshStats();
-        }
+        const result = await this.warm();
+        if (generation === this.#generation) await this.refreshStats();
         return result;
     }
 

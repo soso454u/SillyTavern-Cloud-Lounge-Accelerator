@@ -235,7 +235,7 @@ test('Basic Auth keeps on-demand caching but skips automatic warmup', async () =
     controller.probe = async () => (controller.health = { ok: true, basicAuthMode: true });
     controller.probeNativeHttpCache = async () => false;
     controller.register = async () => (controller.registration = {});
-    controller.message = async type => assert.equal(type, 'VERSION_SIGNATURE');
+    controller.message = async type => { assert.equal(type, 'VERSION_SIGNATURE'); return { version: CLIENT_VERSION }; };
     controller.scheduleWarmup = () => assert.fail('unexpected background requests');
     assert.ok(await controller.startAfterLogin());
 });
@@ -250,13 +250,13 @@ test('repair performs one immediate warmup without scheduling an idle one', asyn
     });
     controller.collectWarmUrls = () => ['/style.css'];
     controller.findRegistration = async () => null;
-    controller.clearOwnCaches = async () => {};
+    controller.clearOwnCaches = async keepMetadata => assert.equal(keepMetadata, true);
     controller.probe = async () => ({ ok: true });
     controller.probeNativeHttpCache = async () => false;
     controller.register = async () => (controller.registration = {});
     controller.scheduleWarmup = () => assert.fail('repair already warms immediately');
     const messages = [];
-    controller.message = async type => { messages.push(type); return { warmed: 1 }; };
+    controller.message = async type => { messages.push(type); return type === 'VERSION_SIGNATURE' ? { version: CLIENT_VERSION } : { warmed: 1 }; };
 
     assert.deepEqual(await controller.repair(), { warmed: 1 });
     assert.deepEqual(messages, ['VERSION_SIGNATURE', 'WARM', 'STATS']);
@@ -382,4 +382,24 @@ test('warmup recovers observed built-in scripts after buffer saturation, respect
     ]), report: { transfers: { '/scripts/templates/welcomePanel.html': { count: 1 } } } };
     const urls = new CacheController({ startup }).collectWarmUrls();
     assert.deepEqual(urls, ['https://fixture.test/scripts/extensions/tts/index.js', 'https://fixture.test/scripts/templates/welcomePanel.html']);
+});
+
+test('only an acknowledged current worker with unrestricted probes may warm', async () => {
+    let status = 200, version, scheduled = 0;
+    const controller = new CacheController({
+        detectIOSStandalone: () => false, fetchImpl: async () => new Response(null, { status }),
+    });
+    controller.probe = async () => ({ ok: true });
+    controller.register = async () => (controller.registration = {});
+    controller.message = async () => ({ version });
+    controller.scheduleWarmup = () => scheduled++;
+    assert.ok(await controller.startAfterLogin());
+    version = CLIENT_VERSION;
+    status = 429;
+    assert.ok(await controller.startAfterLogin());
+    status = 200;
+    await controller.startAfterLogin({ warmup: () => false });
+    assert.equal(scheduled, 0);
+    await controller.startAfterLogin();
+    assert.equal(scheduled, 1);
 });

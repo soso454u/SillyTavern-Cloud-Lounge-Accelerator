@@ -74,14 +74,13 @@ test('1Panel example does not publish authentication failures to shared caches',
     assert.doesNotMatch(source, /add_header Cache-Control .* always/);
 });
 
-test('worker clears caches after extension changes and version signatures', () => {
+test('worker handles extension changes and version signatures', () => {
     const source = createServiceWorkerSource();
     assert.match(source, /isExtensionMutation/);
     assert.match(source, /VERSION_SIGNATURE/);
     assert.match(source, /acceptVersionSignature/);
     assert.match(source, /await clearResourceCaches\(\)/);
     assert.match(source, /LEGACY_CACHE_PREFIX/);
-    assert.match(source, /Math\.min\(2, queue\.length\)/);
     assert.match(source, /function openRuntimeCache\(\)/);
     assert.equal(source.match(/caches\.open\(CACHE_NAME\)/g)?.length, 1);
     assert.doesNotMatch(source, /allowThirdPartyAssets/);
@@ -92,7 +91,10 @@ const origin = 'https://tavern.example';
 const staticRequest = name => new Request(origin + '/' + name);
 const encoder = new TextEncoder();
 
-function workerFixture({ source = createServiceWorkerSource(), entries = new Map(), network = () => new Response('native script') } = {}) {
+function workerFixture({
+    source = createServiceWorkerSource(), entries = new Map(), network = () => new Response('native script'),
+    metadata = new Map(), clock = { now: 1_000_000 },
+} = {}) {
     const counts = { lookups: 0, writes: 0, clones: 0, requests: 0 };
     const listeners = new Map();
     const cache = {
@@ -109,11 +111,22 @@ function workerFixture({ source = createServiceWorkerSource(), entries = new Map
         async keys() { return [...entries.keys()].map(url => new Request(url)); },
         async delete(request) { return entries.delete(request.url ?? request); },
     };
-    const worker = runInNewContext(source + '\n({ warmUrls, cacheFirst, getStats, clearResourceCaches });', {
+    const worker = runInNewContext(source + '\n({ warmUrls, cacheFirst, getStats, clearResourceCaches, forwardMutation, acceptVersionSignature });', {
         self: { addEventListener(name, fn) { listeners.set(name, fn); }, location: { origin } },
         Request, Response, Headers, Blob, URL,
+        Date: class extends Date { static now() { return clock.now; } },
+        setTimeout(fn, delay) { clock.now += delay; queueMicrotask(fn); },
         caches: {
-            async open() { return cache; },
+            async open(name) {
+                if (!name.endsWith('metadata')) return cache;
+                return {
+                    async match(key) {
+                        const value = metadata.get(key.url ?? key);
+                        if (value !== undefined) return new Response(value);
+                    },
+                    async put(key, response) { metadata.set(key.url ?? key, await response.text()); },
+                };
+            },
             async keys() { return ['cloud-lounge-static-v2-' + ACCELERATOR_VERSION]; },
             async delete() { entries.clear(); return true; },
         },
@@ -139,8 +152,9 @@ function smallCache({ bytes = 10, entries = 700 } = {}) {
 test('warm-up drops the queue after an authentication or rate limit response', async () => {
     for (const status of [401, 403, 429]) {
         const { warmUrls, counts } = workerFixture({ network: () => new Response(null, { status }) });
-        assert.equal(await warmUrls(['script.js', 'style.css', 'scripts/utils.js', 'scripts/extensions.js']), 0);
-        assert.equal(counts.requests, 2); // Only the two already in flight.
+        assert.equal((await warmUrls(['script.js', 'style.css', 'scripts/utils.js', 'scripts/extensions.js'])).warmed, 0);
+        assert.equal((await warmUrls(['style.css'])).skipped, true);
+        assert.equal(counts.requests, 1);
         assert.equal(counts.writes, 0);
     }
 });
@@ -148,10 +162,10 @@ test('warm-up drops the queue after an authentication or rate limit response', a
 test('warm-up measures the original response, while a quota error leaves runtime network responses intact', async () => {
     const { warmUrls, counts, entries } = workerFixture();
     const url = staticRequest('script.js').url;
-    assert.equal(await warmUrls([url]), 1);
+    assert.equal((await warmUrls([url])).warmed, 1);
     assert.deepEqual(counts, { lookups: 1, writes: 1, clones: 0, requests: 1 });
     assert.equal(entries.get(url).headers.get('x-cloudmoon-cache-bytes'), '13');
-    assert.equal(await warmUrls([url]), 0);
+    assert.equal((await warmUrls([url])).warmed, 0);
     assert.equal(counts.requests, 1);
 
     const failing = workerFixture();
@@ -200,7 +214,7 @@ test('concurrent writes respect byte limits and runtime hits protect recently us
     const { bytes, entries, maxBytes } = await reopened.getStats();
     assert.deepEqual({ bytes, entries, maxBytes }, { bytes: 10, entries: 2, maxBytes: 10 });
     assert.deepEqual([...fixture.entries.keys()], [requests[0].url, requests[2].url]);
-    assert.equal(await reopened.warmUrls([requests[1].url]), 0);
+    assert.equal((await reopened.warmUrls([requests[1].url])).warmed, 0);
     assert.deepEqual([...fixture.entries.keys()], [requests[0].url, requests[2].url]);
 });
 
@@ -228,7 +242,7 @@ test('entry limits hold on every write and cache clears invalidate in-flight mea
 test('worker counts real hits by page and revalidates explicit reloads without counting warmup', async () => {
     const worker = workerFixture();
     const request = staticRequest('scripts/extensions/tts/index.js');
-    assert.equal(await worker.warmUrls([request.url]), 1);
+    assert.equal((await worker.warmUrls([request.url])).warmed, 1);
     assert.equal((await worker.getStats('one')).page, null);
     await worker.cacheFirst(request, 'one');
     for (const cache of ['reload', 'no-cache']) {
@@ -237,4 +251,54 @@ test('worker counts real hits by page and revalidates explicit reloads without c
     assert.deepEqual({ ...(await worker.getStats('one')).page }, { hits: 1, misses: 0 });
     assert.deepEqual({ ...(await worker.getStats('two')).page }, { hits: 0, misses: 2 });
     assert.equal(worker.counts.requests, 3);
+});
+
+test('tabs share a single paced warmup with a bounded number of cache misses', async () => {
+    const clock = { now: 1000000 };
+    const times = [];
+    const worker = workerFixture({ clock, network() {
+        times.push(clock.now);
+        return new Response('ok');
+    } });
+    const urls = Array.from({ length: 500 }, (_, i) => '/scripts/' + i + '.js');
+    const first = worker.warmUrls([urls[0], ...urls]);
+    assert.equal((await worker.warmUrls(urls)).skipped, true);
+    assert.equal((await first).warmed, 12);
+    assert.deepEqual(times, Array.from({ length: 12 }, (_, i) => 1000000 + i * 1000));
+    await worker.cacheFirst(staticRequest('scripts/0.js'));
+    assert.equal(worker.counts.requests, 12);
+});
+
+test('429 from a foreground fetch pauses only warmup across worker restarts', async () => {
+    const clock = { now: 1000000 };
+    const metadata = new Map();
+    const worker = workerFixture({ clock, metadata, network: () =>
+        new Response(null, { status: 429, headers: { 'Retry-After': '120' } }) });
+    const { response, writing } = await worker.cacheFirst(staticRequest('script.js'));
+    assert.equal(response.status, 429);
+    await writing;
+    const next = workerFixture({ clock, metadata });
+    await next.forwardMutation(new Request(origin + '/api/extensions/update', { method: 'POST' }));
+    clock.now += 61000;
+    assert.equal((await next.warmUrls(['/script.js'])).skipped, true);
+    assert.equal(await (await next.cacheFirst(staticRequest('style.css'))).writing, true);
+    clock.now += 59000;
+    assert.equal((await next.warmUrls(['/script.js'])).warmed, 1);
+    assert.equal(next.counts.requests, 3);
+});
+
+test('third-party updates keep native hits, a changed core signature still invalidates them', async () => {
+    const clock = { now: 1000000 };
+    const worker = workerFixture({ clock });
+    await worker.acceptVersionSignature('one');
+    assert.equal((await worker.warmUrls(['/script.js'])).warmed, 1);
+    await worker.forwardMutation(new Request(origin + '/api/extensions/update', { method: 'POST' }));
+    assert.equal((await worker.warmUrls(['/style.css'])).skipped, true);
+    await worker.cacheFirst(staticRequest('script.js'));
+    assert.equal(worker.counts.requests, 2);
+    clock.now += 60000;
+    assert.equal((await worker.warmUrls(['/style.css'])).warmed, 1);
+    await worker.acceptVersionSignature('two');
+    assert.equal(worker.entries.size, 0);
+    assert.equal((await worker.warmUrls(['/style.css'])).skipped, true);
 });

@@ -1,5 +1,7 @@
 # CloudMoon 工程架构与回归基线
 
+2.8.9 的 onUpdate 取消旧页面待执行的预热。CacheController 收到 VERSION_SIGNATURE 回传的匹配版本后才允许预热。Worker 串行处理 WARM，最多发出 12 次请求，间隔至少 1 秒，遇到限流时把冷却截止时间保存在元数据缓存中。修复保留冷却记录，停用仍可清理。第三方扩展的 update 不再清空内置资源，版本签名变化仍会失效。按需请求独立于预热。
+
 2.8.8 的启动采集仍由 StartupDiagnostics 管理。资源明细最多保留 1200 条本页路径，入口、语言文件与 APP_READY 区间在查看或复制时才计算。Worker 按客户端统计本次运行的静态命中，最多保留 24 个客户端。资源面板内的 ui/preset-archive 复用 ResourceClient。server/preset-archive 只处理当前账号 OpenAI 目录和独立归档子目录，复用资源路由的账号校验、单次计划与写入互斥，归档计划不能转用于删除。详见[启动与预设归档](docs/启动与预设归档-2.8.8.md)。
 
 2.8.7 复用 StartupDiagnostics 的资源计时采集与生命周期。启动时只保留本次页面所需的入口路径、弱引用加载边界与设置保存线索，名称不写入报告。extension-timing、settings-footprint 和 ui/startup-details 随 memory-diagnostics 按需加载，复制与本机视图分离。使用说明和限制见[本机启动与体积排行](docs/本机启动排行-2.8.7.md)。

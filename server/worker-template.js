@@ -2,7 +2,7 @@ import { handleNotificationClick } from '../modules/notification-click.js';
 import { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, MAX_STATIC_CACHE_ENTRIES, isSafeStaticPath } from '../utils/static-cache-policy.js';
 export { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, isSafeStaticPath };
 
-export const ACCELERATOR_VERSION = '2.8.8';
+export const ACCELERATOR_VERSION = '2.8.9';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
 
@@ -30,6 +30,12 @@ const MAX_RESOURCE_BYTES = 16 * 1024 * 1024;
 const MAX_CACHE_BYTES = 200 * 1024 * 1024;
 const SIZE_HEADER = 'x-cloudmoon-cache-bytes';
 const MAX_CONCURRENT_STORES = 2;
+const WARM_LIMIT = 12;
+const WARM_GAP_MS = 1000;
+const PAUSE_KEY = new URL('/.cloud-lounge-warm-until', self.location.origin).href;
+let warming = false;
+let warmUntil = 0;
+let nextWarmAt = 0;
 const STATIC_EXACT_PATHS = ${JSON.stringify(STATIC_EXACT_PATHS)};
 const STATIC_PATH_PREFIXES = ${JSON.stringify(STATIC_PATH_PREFIXES)};
 const PRIVATE_PATH_PREFIXES = ${JSON.stringify(PRIVATE_PATH_PREFIXES)};
@@ -216,7 +222,9 @@ async function cacheFirst(request, clientId) {
     notePage(clientId, false);
     runtimeMisses += 1;
     const response = await fetch(new Request(request, { cache: 'no-cache', credentials: 'same-origin' }));
-    return { response, writing: state ? storeResponse(state, request, response) : undefined };
+    // Never delay or retry a foreground request on behalf of warmup.
+    const writing = shouldPause(response) ? pauseWarmup(response) : state && storeResponse(state, request, response);
+    return { response, writing };
 }
 
 function isExtensionMutation(request) {
@@ -245,46 +253,99 @@ function clearResourceCaches() {
     });
 }
 
+function shouldPause(response) {
+    return [401, 403, 429].includes(response.status) || response.headers.has('retry-after');
+}
+
+async function readWarmDeadline() {
+    const metadata = await caches.open(METADATA_CACHE);
+    const stored = await metadata.match(PAUSE_KEY);
+    if (stored) {
+        const until = Number(await stored.text());
+        if (Number.isFinite(until)) warmUntil = Math.max(warmUntil, until);
+    }
+    return metadata;
+}
+
+async function pauseWarmup(response) {
+    const now = Date.now();
+    const retry = response?.headers.get('retry-after')?.trim();
+    const until = retry && (/^[0-9]+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry));
+    const deadline = Math.max(now + 60000, Number.isFinite(until) ? until : 0);
+    if (deadline <= warmUntil) return;
+    warmUntil = deadline;
+    // Keep backoff across reloads and worker restarts, outside the asset cache.
+    try {
+        await mutateCache(async () => {
+            const metadata = await readWarmDeadline();
+            await metadata.put(PAUSE_KEY, new Response(String(warmUntil)));
+        });
+    } catch { /* The in-memory deadline still applies without storage. */ }
+}
+
 async function forwardMutation(request) {
     const response = await fetch(new Request(request, { credentials: 'same-origin' }));
-    if (response.status === 200 && !response.headers.has('www-authenticate') && !response.headers.has('proxy-authenticate')) {
-        await clearResourceCaches();
+    if (shouldPause(response)) await pauseWarmup(response);
+    else if (response.status === 200 && !response.headers.has('www-authenticate') && !response.headers.has('proxy-authenticate')) {
+        // /update changes third-party files, already excluded from this cache.
+        // Do not force a cold reload of every unrelated built-in asset.
+        if (new URL(request.url).pathname === '/api/extensions/update') await pauseWarmup();
+        else await clearResourceCaches();
     }
     return response;
 }
 
-async function warmUrls(urls) {
-    const unique = [...new Set(Array.isArray(urls) ? urls : [])].slice(0, MAX_ENTRIES);
-    const queue = unique.filter(rawUrl => {
-        try {
-            return isEligibleRequest(new Request(new URL(rawUrl, self.location.origin), { credentials: 'same-origin' }));
-        } catch {
-            return false;
-        }
-    });
+async function warmUrls(urls, clientId) {
     let warmed = 0;
-    const state = await openRuntimeCache();
-    const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
-        while (queue.length && !state.invalidated && !(state.entries?.size >= MAX_ENTRIES || state.bytes >= MAX_CACHE_BYTES)) {
-            const rawUrl = queue.shift();
-            try {
-                const request = new Request(new URL(rawUrl, self.location.origin), { credentials: 'same-origin' });
-                const cached = await state.cache.match(request);
-                if (cached) { cancelBody(cached); continue; }
-                const response = await fetch(request);
-                if ([401, 403, 429].includes(response.status)) {
-                    queue.length = 0;
-                    cancelBody(response);
-                    return;
-                }
-                if (await storeResponse(state, request, response, { warm: true })) warmed += 1;
-            } catch {
-                // Optional warm-up failures never block the remaining queue.
+    const skipped = () => ({ warmed, skipped: true });
+    if (warming || Date.now() < warmUntil) return skipped();
+    warming = true;
+    try {
+        await readWarmDeadline();
+        if (Date.now() < warmUntil) return skipped();
+        const state = await openRuntimeCache();
+        const deadline = Date.now() + 24000;
+        const stopped = () => state.invalidated || clearing || Date.now() < warmUntil || Date.now() >= deadline;
+        let attempts = 0;
+        const seen = new Set();
+        for (const rawUrl of Array.isArray(urls) ? urls.slice(0, MAX_ENTRIES) : []) {
+            if (stopped()) return skipped();
+            if (attempts >= WARM_LIMIT || state.entries?.size >= MAX_ENTRIES || state.bytes >= MAX_CACHE_BYTES) break;
+            let request;
+            try { request = new Request(new URL(rawUrl, self.location.origin), { credentials: 'same-origin' }); }
+            catch { continue; }
+            if (!isEligibleRequest(request) || seen.has(request.url)) continue;
+            seen.add(request.url);
+            const cached = await state.cache.match(request);
+            if (cached) { cancelBody(cached); continue; }
+            const delay = nextWarmAt - Date.now();
+            if (delay > 0) {
+                await new Promise(resolve => setTimeout(resolve, delay));
+                // The page may have fetched the resource while we waited.
+                const hit = await state.cache.match(request);
+                if (hit) { cancelBody(hit); continue; }
             }
+            if (clientId && self.clients?.get) {
+                const client = await self.clients.get(clientId);
+                if (!client || client.visibilityState === 'hidden') return skipped();
+            }
+            if (stopped()) return skipped();
+            nextWarmAt = Date.now() + WARM_GAP_MS;
+            attempts++;
+            let response;
+            try { response = await fetch(request); }
+            catch { return skipped(); }
+            if (shouldPause(response)) {
+                cancelBody(response);
+                await pauseWarmup(response);
+                return skipped();
+            }
+            if (await storeResponse(state, request, response, { warm: true })) warmed++;
         }
-    });
-    await Promise.all(workers);
-    return warmed;
+        return { warmed };
+    } finally {
+        warming = false;
+    }
 }
 
 async function acceptVersionSignature(signature) {
@@ -293,7 +354,10 @@ async function acceptVersionSignature(signature) {
     const key = new Request(new URL(VERSION_SIGNATURE_KEY, self.location.origin));
     const stored = await metadata.match(key);
     const previous = stored ? await stored.text() : '';
-    if (previous && previous !== signature) await clearResourceCaches();
+    if (previous && previous !== signature) {
+        await pauseWarmup();
+        await clearResourceCaches();
+    }
     if (previous !== signature) await metadata.put(key, new Response(signature));
     return previous !== signature;
 }
@@ -347,10 +411,10 @@ self.addEventListener('message', event => {
     const reply = payload => event.ports?.[0]?.postMessage(payload);
     const run = promise => event.waitUntil(promise.then(payload => reply({ ok: true, ...payload })).catch(error => reply({ ok: false, error: String(error) })));
     if (data.type === 'CLOUDMOON_NOTIFICATION_CAPABILITY') reply({ cloudmoonNotifications: true });
-    else if (data.type === 'WARM') run(warmUrls(data.urls).then(warmed => ({ warmed })));
+    else if (data.type === 'WARM') run(warmUrls(data.urls, event.source?.id));
     else if (data.type === 'STATS') run(getStats(event.source?.id));
     else if (data.type === 'CLEAR') run(clearResourceCaches().then(cleared => ({ cleared })));
-    else if (data.type === 'VERSION_SIGNATURE') run(acceptVersionSignature(data.signature).then(changed => ({ changed })));
+    else if (data.type === 'VERSION_SIGNATURE') run(acceptVersionSignature(data.signature).then(changed => ({ changed, version: VERSION })));
 });
 `;
 }

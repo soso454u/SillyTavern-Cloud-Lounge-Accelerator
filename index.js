@@ -84,7 +84,7 @@ function createRuntime() {
     });
     return {
         scheduler, chatOptimizer, startupOptimizer,
-        generation: 0, deferredPromise: null, readyStart: null, chatStart: null, cacheRefresh: null,
+        generation: 0, deferredPromise: null, readyStart: null, chatStart: null, updated: false,
     };
 }
 
@@ -117,7 +117,7 @@ function getRuntime() {
     return runtime;
 }
 
-async function startEnabledModules({ skipCache = false, forceCache = false } = {}) {
+async function startEnabledModules({ skipCache = false } = {}) {
     if (!activated) return;
     const current = getRuntime();
     const generation = current.generation;
@@ -137,24 +137,16 @@ async function startEnabledModules({ skipCache = false, forceCache = false } = {
     const afterFrame = callback => current.scheduler.schedule(() => {
         if (isCurrent()) return callback();
     }, { priority: 3 });
-    const startCache = force => afterFrame(async () => {
+    const startCache = () => afterFrame(async () => {
         if (settings.pageAcceleration && !skipCache) {
             try {
-                await current.cacheController.startAfterLogin({ force });
+                await current.cacheController.startAfterLogin({ warmup: () => !current.updated });
             } catch (error) {
                 console.debug(LOG_PREFIX, '页面缓存增强未启用', error);
             }
         }
     });
-    if (current.readyStart) {
-        await current.readyStart;
-        if (!forceCache || skipCache || !isCurrent()) return;
-        current.cacheRefresh ??= startCache(true).finally(() => {
-            if (isCurrent()) current.cacheRefresh = null;
-        });
-        await current.cacheRefresh;
-        return;
-    }
+    if (current.readyStart) return current.readyStart;
     const pending = (async () => {
         await afterFrame(() => loadDeferredRuntime(current));
         if (!isCurrent()) return;
@@ -171,7 +163,7 @@ async function startEnabledModules({ skipCache = false, forceCache = false } = {
         if (!isCurrent()) return;
         await current.miniFeatures.apply(settings, { scheduleStart: afterFrame });
         if (!isCurrent()) return;
-        await Promise.all([afterFrame(ensurePanel), startCache(forceCache)]);
+        await Promise.all([afterFrame(ensurePanel), startCache()]);
     })();
     current.readyStart = pending;
     try {
@@ -187,8 +179,8 @@ async function optional(key, run) {
     catch (error) { if (error?.name !== 'AbortError') console.warn(LOG_PREFIX, key, error); }
 }
 
-function scheduleEnabledModules(options) {
-    void startEnabledModules(options).catch(error => {
+function scheduleEnabledModules() {
+    void startEnabledModules().catch(error => {
         if (error?.name !== 'AbortError') console.debug(LOG_PREFIX, '后台优化启动失败', error);
     });
 }
@@ -198,7 +190,6 @@ async function stopOptimizationModules({ stopCache = false } = {}) {
     runtime.generation += 1;
     runtime.chatStart = null;
     runtime.readyStart = null;
-    runtime.cacheRefresh = null;
     const current = runtime;
     const keys = ['miniFeatures', 'startupOptimizer', 'regexRefresh', 'streamingRender',
         'performanceDiagnostics', 'performanceConfig', 'chatOptimizer', 'interactionOptimizer'];
@@ -224,7 +215,7 @@ function restartModules() {
 async function changePageAcceleration(enabled, current) {
     if (enabled) {
         current.startupOptimizer.start({ startupFeatures: true, observeStartup: !appReady });
-        if (appReady) await current.cacheController.startAfterLogin();
+        if (appReady) await current.cacheController.startAfterLogin({ warmup: () => !current.updated });
         return;
     }
     if (settings.chatOptimization) current.startupOptimizer.start({ startupFeatures: false, observeStartup: !appReady });
@@ -357,13 +348,12 @@ export async function onActivate() {
     }
 }
 
+// SillyTavern calls this in the old page. Its resource list and version
+// still belong to the previous installation. Let the next page probe once.
 export function onUpdate() {
-    if (!settings) loadSettings();
-    if (!activated) return;
-    if (settingsLoaded || appReady) scheduleEnabledModules({ forceCache: true });
-    else if (settings.pageAcceleration || settings.chatOptimization) {
-        getRuntime().startupOptimizer.start({ startupFeatures: settings.pageAcceleration });
-    }
+    if (!activated || !runtime) return;
+    runtime.updated = true;
+    runtime.cacheController?.cancelWarmup();
 }
 
 function cleanup() {
