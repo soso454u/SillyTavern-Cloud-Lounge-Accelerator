@@ -4,7 +4,7 @@ export async function repairAccelerator({ cacheController, stop, resume, isCurre
     await stop();
     if (!isCurrent()) return;
     try {
-        return cacheController ? await cacheController.repair() : { warmed: 0 };
+        return await cacheController?.repair();
     } finally {
         if (isCurrent()) await resume();
     }

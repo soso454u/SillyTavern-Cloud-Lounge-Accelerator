@@ -72,8 +72,7 @@ async function fixture(t, previous, { optionalChatApi = true } = {}) {
                     regexRefresh: {async start() { return true; }, stop() {}},
                     streamingRender: {start() {}, stop() {}},
                     cacheController: {
-                        async startAfterLogin(options) { state.cacheStarts++; state.cacheOptions = options; },
-                        cancelWarmup() { state.cancelled = true; },
+                        async startAfterLogin() { state.cacheStarts++; },
                         stop() {},
                     },
                     getResourceOptions() { return {}; },
@@ -321,11 +320,8 @@ test('extension updates do not repeat registration or force warmup in the old pa
     events.emit('ready');
     await tick();
     assert.equal(state.cacheStarts, 1);
-    assert.equal(state.cacheOptions.warmup(), true);
     plugin.onUpdate();
     plugin.onUpdate();
-    assert.equal(state.cancelled, true);
-    assert.equal(state.cacheOptions.warmup(), false);
     await tick();
     assert.equal(state.cacheStarts, 1);
     await plugin.onDisable();

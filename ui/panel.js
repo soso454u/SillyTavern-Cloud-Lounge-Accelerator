@@ -429,9 +429,9 @@ export class SettingsPanel {
         repairText.textContent = '遇到显示异常？';
         repairBox.append(repairText, createButton('修复插件', 'fa-solid fa-screwdriver-wrench', async () => {
             const root = this.root;
-            const result = await this.onRepair();
+            await this.onRepair();
             if (!root || root !== this.root) return;
-            globalThis.toastr?.success?.(`修复完成，已预热 ${result?.warmed || 0} 个资源`, 'CloudMoon · 云月 · 加速');
+            globalThis.toastr?.success?.('修复完成，静态资源将在使用时按需缓存', 'CloudMoon · 云月 · 加速');
         }, 'cla-repair-button'));
         this.performance = createPerformancePanel(this.onPerformanceChange);
         this.advanced = createAdvancedPanel({

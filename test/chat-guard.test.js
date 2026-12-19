@@ -33,14 +33,15 @@ function fixture(t, current = context()) {
     const eventSource = { on(name, callback) { handlers.set(name, [...(handlers.get(name) ?? []), callback]); },
         removeListener(name, callback) { handlers.set(name, (handlers.get(name) ?? []).filter(item => item !== callback)); } };
     const store = new MemoryStore();
+    const host = { getContext: () => current };
     const guard = new ChatGuard({ eventSource, eventTypes: Object.fromEntries(['MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_EDITED',
         'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'GENERATION_ENDED', 'CHAT_CHANGED'].map(key => [key, key])),
-        getContext: () => current, getRequestHeaders: () => ({}), getAccountHandle: async () => 'default-user',
-        scheduler: { schedule: callback => callback() }, store, host: { getContext: () => current },
+        getContext: () => host.getContext(), getRequestHeaders: () => ({}), getAccountHandle: async () => 'default-user',
+        scheduler: { schedule: callback => callback() }, store,
         fetchImpl: async () => ({ ok: true, json: async () => [{ chat_metadata: current.chatMetadata }, ...current.chat] }),
         toastr: { error: (...args) => notices.push(args), warning: (...args) => notices.push(args) } });
     t.after(async () => { guard.stop(); await guard.queue; });
-    return { guard, store, handlers, notices, current };
+    return { guard, store, handlers, notices, current, host };
 }
 
 test('captures raw event data incrementally and confirms only an exact server match', async t => {
@@ -282,4 +283,26 @@ test('stop drains captured work even when no draft is dirty', async t => {
     await stopping;
     assert.equal(openDuringWrite, true);
     assert.equal(store.db, false);
+});
+
+test('enabling ChatGuard leaves native context, save identity, rejection and request count intact', async t => {
+    const f = fixture(t);
+    let calls = 0, reads = 0;
+    const failure = new Error('native failure');
+    const save = f.current.saveChat = () => { calls++; return Promise.reject(failure); };
+    const { host } = f;
+    const { getContext } = host;
+    const previous = globalThis.SillyTavern;
+    globalThis.SillyTavern = host;
+    t.after(() => {
+        if (previous === undefined) delete globalThis.SillyTavern;
+        else globalThis.SillyTavern = previous;
+    });
+    f.guard.observer.fetchImpl = async () => { reads++; throw new Error('unexpected read'); };
+    assert.equal(await f.guard.start(), true);
+    assert.equal(host.getContext, getContext);
+    assert.equal(host.getContext().saveChat, save);
+    await assert.rejects(host.getContext().saveChat(), error => error === failure);
+    assert.equal(calls, 1);
+    assert.equal(reads, 0);
 });

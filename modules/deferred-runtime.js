@@ -92,7 +92,7 @@ export function createDeferredRuntime({
     miniFeatures = new MiniFeatures({ regions: new MiniFeatureRegions(), factories: {
         chatGuard: async () => {
             const { ChatGuard } = await import('./chat-safety.js');
-            return new ChatGuard({ eventSource, eventTypes, scheduler, host: globalThis.SillyTavern,
+            return new ChatGuard({ eventSource, eventTypes, scheduler,
                 getContext: getChatGuardContext, getRequestHeaders,
                 getAccountHandle: async () => {
                     const users = await import('../../../../user.js');
@@ -158,7 +158,7 @@ export function createDeferredRuntime({
     } });
     return {
         miniFeatures,
-        cacheController: new CacheController({ onStatus, startup: startupOptimizer?.diagnostics }),
+        cacheController: new CacheController({ onStatus }),
         interactionOptimizer: new InteractionOptimizer({ isGenerating, eventSource, eventTypes, toggleDrawer: scriptApi?.doNavbarIconClick, onStatus }),
         performanceConfig: new PerformanceConfigController({ getRequestHeaders }),
         regexRefresh,

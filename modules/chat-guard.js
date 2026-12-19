@@ -14,15 +14,13 @@ const EVENTS = ['MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_EDITED', 'MESSAGE_S
 export class ChatGuard {
     constructor({ eventSource, eventTypes, getContext, getRequestHeaders, getAccountHandle,
         scheduler, store = new ChatSnapshotStore(), fetchImpl = globalThis.fetch,
-        windowRef = globalThis, toastr = globalThis.toastr, host = globalThis.SillyTavern }) {
-        Object.assign(this, { eventSource, eventTypes, getContext, getRequestHeaders, getAccountHandle, scheduler, store, fetchImpl, w: windowRef, toastr, host });
+        windowRef = globalThis, toastr = globalThis.toastr }) {
+        Object.assign(this, { eventSource, eventTypes, getContext, getAccountHandle, scheduler, store, w: windowRef, toastr });
         this.store.onUnavailable = message => this.onStorageUnavailable(message);
         this.bindings = []; this.drafts = new Map(); this.listeners = new Set(); this.queue = Promise.resolve();
         this.generation = 0; this.status = { state: 'unloaded', label: '尚未加载聊天', bytes: 0, storageError: '' };
-        this.observer = new ChatSaveObserver({ getContext, getRequestHeaders, fetchImpl,
-            captureForSave: (context, reason) => this.captureForSave(context, reason),
+        this.observer = new ChatSaveObserver({ getRequestHeaders, fetchImpl,
             protectSnapshot: (...args) => this.protectSnapshot(...args),
-            confirmSnapshot: snapshot => this.confirmSnapshot(snapshot),
             onStatus: status => this.onSaveStatus(status), windowRef });
     }
 
@@ -51,7 +49,6 @@ export class ChatGuard {
             }
             this.account = account;
             if (created && this.status.bytes > 0) this.onStorageUnavailable('浏览器本地备份已被清空或重新创建');
-            if (!this.observer.start(this.host)) throw new Error('ChatGuard 兼容性错误：保存上下文接口不可用');
             this.started = true;
             const bind = (key, callback) => {
                 const event = this.eventTypes[key];
@@ -119,6 +116,7 @@ export class ChatGuard {
         draft = { snapshot, parent: null, changes: new Map(), dirty: true, full: true, sinceCheckpoint: 0,
             timer: null, revision: 0, loading: true };
         this.drafts.set(snapshot.key, draft); this.activeKey = snapshot.key;
+        this.observer.invalidate(snapshot.key);
         this.setStatus(CHAT_GUARD_STATES.LOADING, '加载中', snapshot.key);
         this.enqueue(() => this.loadDraft(draft));
         return draft;
@@ -172,6 +170,7 @@ export class ChatGuard {
         const draft = { snapshot, parent: previous?.parent ?? null, changes: new Map(), dirty: true, full: true,
             sinceCheckpoint: 0, timer: null, revision: 0, loading: true };
         this.drafts.set(snapshot.key, draft); this.activeKey = snapshot.key;
+        this.observer.invalidate(snapshot.key);
         this.setStatus(CHAT_GUARD_STATES.LOADING, '加载中', snapshot.key);
         this.enqueue(() => this.loadDraft(draft));
     }
@@ -197,6 +196,7 @@ export class ChatGuard {
         }
         draft.snapshot.messages.length = Math.max(0, length);
         draft.snapshot.header = cloneChatValue(snapshot.header);
+        this.observer.invalidate(snapshot.key);
         draft.revision++; draft.dirty = true;
         this.setStatus(CHAT_GUARD_STATES.UNKNOWN, '有尚未确认保存的本地变更', draft.snapshot.key);
         this.scheduleFlush(draft, event.toLowerCase());
@@ -384,7 +384,7 @@ export class ChatGuard {
     stop() {
         this.generation++;
         if (this.stopPromise) return this.stopPromise;
-        if (!this.started && !this.observer.started) { this.store.close(); return Promise.resolve(); }
+        if (!this.started) { this.store.close(); return Promise.resolve(); }
         this.started = false;
         this.w.removeEventListener?.('pagehide', this.onPageHide);
         this.w.removeEventListener?.('beforeunload', this.onBeforeUnload);

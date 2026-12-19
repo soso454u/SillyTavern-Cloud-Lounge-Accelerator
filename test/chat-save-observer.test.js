@@ -9,21 +9,18 @@ const captured = () => ({ ...snapshotFromServer(identity, data()), protected: fa
 
 function fixture(t, remoteData = data()) {
     const statuses = [], protectedSnapshots = [], requests = [];
-    const context = { saveChat: async () => 'native-result' };
-    const host = { getContext: () => ({ ...context }) };
-    const observer = new ChatSaveObserver({ getContext: host.getContext, getRequestHeaders: () => ({ test: 'header' }),
+    const observer = new ChatSaveObserver({ getRequestHeaders: () => ({ test: 'header' }),
         fetchImpl: async (url, init) => { requests.push({ url, init }); return { ok: true, status: 200, json: async () => structuredClone(remoteData) }; },
-        onStatus: status => statuses.push(status), captureForSave: () => captured(),
+        onStatus: status => statuses.push(status),
         protectSnapshot: async (...args) => protectedSnapshots.push(args) });
-    assert.equal(observer.start(host), true);
     t.after(() => observer.stop());
-    return { observer, host, statuses, protectedSnapshots, requests };
+    return { observer, statuses, protectedSnapshots, requests };
 }
 
-test('confirms a native-resolved save only after exact server content verification', async t => {
+test('manual check confirms only an exact server match', async t => {
     const f = fixture(t);
-    const result = await f.host.getContext().saveChat();
-    assert.equal(result, 'native-result');
+    const result = await f.observer.check(captured());
+    assert.equal(result.state, CHAT_GUARD_STATES.SAVED);
     assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.SAVED);
     assert.ok(f.statuses.at(-1).confirmedAt);
     assert.equal(f.requests.length, 1);
@@ -31,58 +28,32 @@ test('confirms a native-resolved save only after exact server content verificati
     assert.equal(f.protectedSnapshots.length, 0);
 });
 
-test('does not trust a resolved native save when the server differs or cannot be read', async t => {
+test('manual check protects versions when the server differs or cannot be read', async t => {
     const mismatch = fixture(t, [{ chat_metadata: { integrity: 'id' } }, { mes: 'old' }]);
-    await mismatch.host.getContext().saveChat();
+    await mismatch.observer.check(captured());
     assert.equal(mismatch.statuses.at(-1).state, CHAT_GUARD_STATES.CONFLICT);
     assert.equal(mismatch.protectedSnapshots.length, 1);
 
     const unreadable = fixture(t);
     unreadable.observer.fetchImpl = async () => { throw new Error('offline'); };
-    await unreadable.host.getContext().saveChat();
+    await unreadable.observer.check(captured());
     assert.equal(unreadable.statuses.at(-1).state, CHAT_GUARD_STATES.UNKNOWN);
     assert.match(unreadable.statuses.at(-1).detail, /offline/);
     assert.equal(unreadable.protectedSnapshots.length, 1);
-});
-
-test('a thrown request can still be confirmed when the server wrote it; native arguments and errors are preserved', async t => {
-    const original = captured();
-    let calls = 0, received;
-    const f = fixture(t);
-    f.host.getContext = () => ({ async saveChat(...args) { calls++; received = { this: this, args }; throw new Error('save failed'); } });
-    f.observer.stop(); f.observer.start(f.host);
-    await assert.rejects(f.host.getContext().saveChat({ chatName: 'chat' }), /save failed/);
-    assert.equal(calls, 1); assert.equal(received.args.length, 1);
-    assert.equal(received.args[0].force, undefined);
-    assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.SAVED);
-    assert.equal(f.protectedSnapshots.length, 0);
-    assert.deepEqual(original.messages, captured().messages);
-});
-
-test('a thrown request with an unreadable server is unknown, protected and never retried', async t => {
-    let saves = 0;
-    const f = fixture(t);
-    f.host.getContext = () => ({ async saveChat() { saves++; throw new Error('client disconnected'); } });
-    f.observer.stop(); f.observer.start(f.host);
-    f.observer.fetchImpl = async () => { throw new Error('still offline'); };
-    await assert.rejects(f.host.getContext().saveChat(), /client disconnected/);
-    assert.equal(saves, 1);
-    assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.UNKNOWN);
-    assert.equal(f.protectedSnapshots.length, 1);
 });
 
 test('discards stale verification responses after a newer target check', async t => {
     const f = fixture(t);
     const releases = [];
     f.observer.fetchImpl = () => new Promise(resolve => { releases.push(() => resolve({ ok: true, json: async () => data() })); });
-    const pending = f.host.getContext().saveChat();
+    const pending = f.observer.check(captured());
     await new Promise(resolve => setImmediate(resolve));
     const newer = f.observer.check(captured());
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(releases.length, 2);
     releases.forEach(release => release());
     const [oldResult, newResult] = await Promise.all([pending, newer]);
-    assert.equal(oldResult, 'native-result');
+    assert.equal(oldResult.stale, true);
     assert.notEqual(newResult.state, undefined);
     assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.SAVED);
 });
@@ -92,18 +63,19 @@ test('verification timeout aborts only the read and leaves save result unknown',
     f.observer.fetchImpl = (url, init) => new Promise((resolve, reject) => {
         init.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
     });
-    const result = await f.host.getContext().saveChat();
-    assert.equal(result, 'native-result');
+    const result = await f.observer.check(captured());
+    assert.equal(result.state, CHAT_GUARD_STATES.UNKNOWN);
     assert.equal(f.statuses.at(-1).state, CHAT_GUARD_STATES.UNKNOWN);
     assert.match(f.statuses.at(-1).detail, /aborted/);
 });
 
-test('stop restores the original context API and does not delete recovery data', () => {
-    const observer = new ChatSaveObserver({});
-    const host = { getContext: () => ({}) };
-    const original = host.getContext;
-    observer.start(host); const wrapped = host.getContext;
-    assert.notEqual(wrapped, observer.originalGetContext);
-    observer.stop(); assert.equal(host.getContext, original);
-    assert.equal(observer.started, false);
+test('editing or stopping during a manual comparison drops its late confirmation', async t => {
+    for (const action of ['invalidate', 'stop']) {
+        const f = fixture(t);
+        const snapshot = captured();
+        const pending = f.observer.check(snapshot);
+        f.observer[action](snapshot.key);
+        assert.equal((await pending).stale, true);
+        assert.equal(f.statuses.length, 0);
+    }
 });

@@ -222,75 +222,40 @@ test('stop releases a pending worker message without waiting for its timeout', a
         postMessage(payload, [port]) { port.close(); sent(payload.type); },
     };
     controller.findRegistration = async () => ({ active: worker, unregister: async () => {} });
-    const pending = controller.message('WARM');
-    assert.equal(await requestSent, 'WARM');
+    const pending = controller.message('STATS');
+    assert.equal(await requestSent, 'STATS');
     const cancelled = assert.rejects(pending, { name: 'AbortError' });
     await controller.stop({ clear: false });
     await cancelled;
     assert.equal(controller.pendingMessages.size, 0);
 });
 
-test('Basic Auth keeps on-demand caching but skips automatic warmup', async () => {
-    const controller = new CacheController({ detectIOSStandalone: () => false });
-    controller.probe = async () => (controller.health = { ok: true, basicAuthMode: true });
-    controller.probeNativeHttpCache = async () => false;
-    controller.register = async () => (controller.registration = {});
-    controller.message = async type => { assert.equal(type, 'VERSION_SIGNATURE'); return { version: CLIENT_VERSION }; };
-    controller.scheduleWarmup = () => assert.fail('unexpected background requests');
-    assert.ok(await controller.startAfterLogin());
+test('startup and repair only exchange version metadata even with a legacy worker reply', async () => {
+    for (const basicAuthMode of [true, false]) {
+        const controller = new CacheController({ detectIOSStandalone: () => false });
+        controller.findRegistration = async () => null;
+        controller.clearOwnCaches = async () => {};
+        controller.probe = async () => (controller.health = { ok: true, basicAuthMode });
+        controller.probeNativeHttpCache = async () => false;
+        controller.register = async () => (controller.registration = {});
+        const messages = [];
+        controller.message = async type => { messages.push(type); return { changed: false }; };
+        assert.ok(await controller.startAfterLogin());
+        await controller.repair();
+        assert.deepEqual(messages, ['VERSION_SIGNATURE', 'VERSION_SIGNATURE']);
+    }
 });
 
-test('repair performs one immediate warmup without scheduling an idle one', async t => {
-    const controller = new CacheController({ detectIOSStandalone: () => false });
-    const oldStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { removeItem() {}, setItem() {} } });
-    t.after(() => {
-        if (oldStorage) Object.defineProperty(globalThis, 'localStorage', oldStorage);
-        else delete globalThis.localStorage;
-    });
-    controller.collectWarmUrls = () => ['/style.css'];
-    controller.findRegistration = async () => null;
-    controller.clearOwnCaches = async keepMetadata => assert.equal(keepMetadata, true);
-    controller.probe = async () => ({ ok: true });
-    controller.probeNativeHttpCache = async () => false;
-    controller.register = async () => (controller.registration = {});
-    controller.scheduleWarmup = () => assert.fail('repair already warms immediately');
-    const messages = [];
-    controller.message = async type => { messages.push(type); return type === 'VERSION_SIGNATURE' ? { version: CLIENT_VERSION } : { warmed: 1 }; };
-
-    assert.deepEqual(await controller.repair(), { warmed: 1 });
-    assert.deepEqual(messages, ['VERSION_SIGNATURE', 'WARM', 'STATS']);
-});
-
-test('warmup sends only unique allowlisted static URLs, even after hundreds of private resources', t => {
-    const oldLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
-    const oldPerformance = Object.getOwnPropertyDescriptor(globalThis, 'performance');
-    Object.defineProperty(globalThis, 'location', { configurable: true, value: { href: 'https://example.test/' } });
-    const entries = [
-        ...Array.from({ length: 800 }, (_, i) => ({ name: 'https://example.test/thumbnail?file=' + i })),
-        { name: 'https://example.test/api/settings/get' },
-        { name: 'https://example.test/characters/a.png' },
-        { name: 'https://example.test/scripts/extensions/third-party/example/index.js' },
-        { name: 'https://example.test/css/user.css' },
-        { name: 'https://other.test/script.js' },
-        { name: 'https://example.test/scripts/extensions/regex/dropdown.html' },
-        { name: 'https://example.test/img/logo.png' },
-        { name: 'https://example.test/script.js' },
-        ...Array.from({ length: 800 }, (_, i) => ({ name: 'https://example.test/css/' + i + '.css' })),
-    ];
-    Object.defineProperty(globalThis, 'performance', { configurable: true, value: { getEntriesByType: () => entries } });
-    t.after(() => {
-        for (const [name, descriptor] of [['location', oldLocation], ['performance', oldPerformance]]) {
-            if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name];
-        }
-    });
-    const urls = new CacheController().collectWarmUrls();
-    assert.equal(urls.length, 700);
-    assert.equal(new Set(urls).size, 700);
-    assert.equal(urls[0], 'https://example.test/script.js');
-    assert.equal(urls[1], 'https://example.test/css/0.css');
-    assert.ok(!urls.includes('https://example.test/scripts/extensions/regex/editor.html'));
-    assert.ok(!urls.some(url => /thumbnail|\/api\/|\/characters\/|third-party|user\.css|other\.test/.test(url)));
+test('frontend-only installs retire an orphaned worker on 404 but leave it alone on transient errors', async () => {
+    for (const status of [404, 429]) {
+        const controller = new CacheController({ fetchImpl: async () => new Response(null, { status }) });
+        controller.isSupported = () => true;
+        let retired = 0;
+        controller.retireIncompatibleWorker = async () => retired++;
+        controller.register = () => assert.fail('missing server');
+        assert.equal(await controller.startAfterLogin(), null);
+        assert.equal(retired, status === 404 ? 1 : 0);
+    }
 });
 
 test('rapid cache off/on cannot register before previous cleanup finishes', async () => {
@@ -305,7 +270,7 @@ test('rapid cache off/on cannot register before previous cleanup finishes', asyn
     c.register = async () => { calls.push('registered'); return {}; };
     c.message = async () => ({});
     const stopping = c.stop({ clear: false });
-    const restarting = c.startAfterLogin({ warmup: false });
+    const restarting = c.startAfterLogin();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(calls, []);
     release();
@@ -362,44 +327,4 @@ test('overlapping cache starts share metadata and only the latest start configur
     assert.equal(requests, 1);
     assert.equal(checks, 1);
     assert.equal(c.state, 'native-http-cache');
-});
-
-test('a slow settings body suppresses automatic warmup even without Network Information API', () => {
-    const startup = { report: { transfers: { '/api/settings/get': { slowest: { downloadMs: 47375 } } } } };
-    const c = new CacheController({ startup });
-    c.scheduleWarmup('test');
-    assert.equal(c.idleHandle, null);
-});
-
-test('warmup recovers observed built-in scripts after buffer saturation, respecting query strings and exclusions', t => {
-    const old = Object.getOwnPropertyDescriptor(globalThis, 'location');
-    Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://fixture.test/') });
-    t.after(() => { if (old) Object.defineProperty(globalThis, 'location', old); else delete globalThis.location; });
-    const startup = { assets: new Map([
-        ['/scripts/extensions/tts/index.js', { type: 'script' }],
-        ['/scripts/extensions/third-party/private/index.js', { type: 'script' }],
-        ['/scripts/extensions/a/version.js', { type: 'script', query: true }],
-    ]), report: { transfers: { '/scripts/templates/welcomePanel.html': { count: 1 } } } };
-    const urls = new CacheController({ startup }).collectWarmUrls();
-    assert.deepEqual(urls, ['https://fixture.test/scripts/extensions/tts/index.js', 'https://fixture.test/scripts/templates/welcomePanel.html']);
-});
-
-test('only an acknowledged current worker with unrestricted probes may warm', async () => {
-    let status = 200, version, scheduled = 0;
-    const controller = new CacheController({
-        detectIOSStandalone: () => false, fetchImpl: async () => new Response(null, { status }),
-    });
-    controller.probe = async () => ({ ok: true });
-    controller.register = async () => (controller.registration = {});
-    controller.message = async () => ({ version });
-    controller.scheduleWarmup = () => scheduled++;
-    assert.ok(await controller.startAfterLogin());
-    version = CLIENT_VERSION;
-    status = 429;
-    assert.ok(await controller.startAfterLogin());
-    status = 200;
-    await controller.startAfterLogin({ warmup: () => false });
-    assert.equal(scheduled, 0);
-    await controller.startAfterLogin();
-    assert.equal(scheduled, 1);
 });

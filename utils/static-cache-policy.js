@@ -1,4 +1,4 @@
-// Shared static path allowlist; never send private resources to the warmup queue.
+// Only public program assets are eligible for on-demand caching.
 export const MAX_STATIC_CACHE_ENTRIES = 700;
 
 export const STATIC_EXACT_PATHS = Object.freeze([

@@ -1,14 +1,11 @@
 import { readStatus } from './status-read.js';
 import { isCloudMoonWorker } from './worker-ownership.js';
-import { CLIENT_VERSION, connectionAllowsWarmup } from '../client-core.js';
+import { CLIENT_VERSION } from '../client-core.js';
 import { isIosFamily } from '../utils/device-profile.js';
-import { cancelIdle, requestIdle } from '../utils/feature-detection.js';
-import { isSafeStaticPath, MAX_STATIC_CACHE_ENTRIES, STATIC_EXACT_PATHS } from '../utils/static-cache-policy.js';
 
 const PLUGIN_ID = 'cloud-lounge-accelerator';
 const API_BASE = `/api/plugins/${PLUGIN_ID}`;
 const CACHE_PREFIX = 'cloud-lounge-static-';
-const WARM_KEY = 'cloud-lounge-accelerator:last-warm-signature';
 const HTTP_CACHE_PROBE_URLS = Object.freeze(['/style.css', '/script.js']);
 const MIN_NATIVE_CACHE_SECONDS = 300;
 
@@ -64,19 +61,16 @@ export function isIOSStandalone() {
 
 export class CacheController {
     #generation = 0;
-    #canWarm = false;
     #workerChange;
     #pendingHealth;
     #readController;
 
     constructor({
         onStatus = null,
-        startup = null,
         detectIOSStandalone = isIOSStandalone,
         fetchImpl = (...args) => fetch(...args),
     } = {}) {
         this.onStatus = onStatus;
-        this.startup = startup;
         this.detectIOSStandalone = detectIOSStandalone;
         this.fetchImpl = fetchImpl;
         this.registration = undefined;
@@ -84,7 +78,6 @@ export class CacheController {
         this.backendMissing = false;
         this.state = 'unknown';
         this.stats = null;
-        this.idleHandle = null;
         this.pendingMessages = new Set();
         this.#readController = typeof AbortController === 'function' ? new AbortController() : null;
     }
@@ -159,7 +152,6 @@ export class CacheController {
         try {
             const responses = await Promise.all(HTTP_CACHE_PROBE_URLS.map(url =>
                 readStatus(this.fetchImpl, url, { head: true, signal: this.#readController?.signal })));
-            if (responses.some(({ response }) => [401, 403, 429].includes(response.status) || response.headers?.has?.('retry-after'))) return null;
             return responses.every(({ response }) => response.ok && hasReliableNativeHttpCache(response.headers));
         } catch {
             return false;
@@ -202,32 +194,6 @@ export class CacheController {
         });
     }
 
-    collectWarmUrls() {
-        const welcome = '/scripts/templates/welcomePanel.html';
-        const groups = [new Set(), new Set(), new Set(), new Set()];
-        const origin = new URL(location.href).origin;
-        const include = url => {
-            if (url.origin !== origin || !isSafeStaticPath(url.pathname)) return;
-            const critical = url.pathname === welcome
-                || url.pathname.startsWith('/scripts/extensions/') && /\.(?:m?js|css)$/i.test(url.pathname);
-            const priority = STATIC_EXACT_PATHS.includes(url.pathname) ? 0 : critical ? 1
-                : /\.(?:js|mjs|css|woff2?)$/i.test(url.pathname) ? 2 : 3;
-            const group = groups[priority];
-            if (group.size < MAX_STATIC_CACHE_ENTRIES) group.add(url.href);
-        };
-        for (const entry of performance.getEntriesByType?.('resource') || []) {
-            try { include(new URL(entry.name, location.href)); }
-            catch { /* Ignore malformed performance entries. */ }
-        }
-        // On long startups the shared Resource Timing buffer fills before the
-        // built-in extensions. Only recover exact, query-free script/style paths.
-        for (const [path, asset] of this.startup?.assets || []) {
-            if (!asset.query && ['script', 'link'].includes(asset.type)) include(new URL(path, origin));
-        }
-        if (this.startup?.report?.transfers?.[welcome]) include(new URL(welcome, origin));
-        return groups.flatMap(group => [...group]).slice(0, MAX_STATIC_CACHE_ENTRIES);
-    }
-
     readVersionSignature() {
         return typeof this.health?.appSignature === 'string' && this.health.appSignature
             ? this.health.appSignature
@@ -246,15 +212,17 @@ export class CacheController {
         });
     }
 
-    async startAfterLogin({ force = false, warmup = true } = {}) {
+    async startAfterLogin({ force = false } = {}) {
         const generation = ++this.#generation;
-        this.cancelWarmup();
-        this.#canWarm = false;
         if (this.#workerChange) await this.#workerChange;
         if (generation !== this.#generation) return null;
         const health = await this.probe({ force });
         if (generation !== this.#generation) return null;
         if (!health) {
+            if (this.backendMissing && this.state === 'missing') {
+                await this.changeWorker(() => generation === this.#generation && this.retireIncompatibleWorker());
+                if (generation !== this.#generation) return null;
+            }
             this.onStatus?.('cache', this.state === 'unsupported' ? '需要 HTTPS' : '仅 UI 模式');
             return null;
         }
@@ -282,50 +250,14 @@ export class CacheController {
         }
         await this.changeWorker(() => generation === this.#generation ? this.register() : null);
         if (generation !== this.#generation) return null;
-        const signature = this.readVersionSignature();
         try {
-            // register() can still return an older active worker during upgrade.
-            const reply = await this.message('VERSION_SIGNATURE', { signature });
-            if (generation === this.#generation) this.#canWarm = nativeCache !== null && reply?.version === CLIENT_VERSION;
+            await this.message('VERSION_SIGNATURE', { signature: this.readVersionSignature() });
         } catch (error) {
             if (generation === this.#generation) throw error;
         }
         if (generation !== this.#generation) return null;
-        if (this.#canWarm && !health.basicAuthMode && (typeof warmup === 'function' ? warmup() : warmup)) this.scheduleWarmup(signature);
         this.onStatus?.('cache', '正常');
         return this.registration;
-    }
-
-    scheduleWarmup(signature) {
-        this.cancelWarmup();
-        // Safari may not expose navigator.connection. On a slow page avoid
-        // competing with the first chat for bandwidth. Explicit repair still works.
-        const download = this.startup?.report?.transfers?.['/api/settings/get']?.slowest?.downloadMs;
-        if (download >= 10000 || localStorage.getItem(WARM_KEY) === signature) return;
-        if (document.hidden || !connectionAllowsWarmup(navigator.connection)) return;
-        const generation = this.#generation;
-        this.idleHandle = requestIdle(async () => {
-            this.idleHandle = null;
-            // The page or connection can change while the idle job waits.
-            if (generation !== this.#generation || document.hidden || !connectionAllowsWarmup(navigator.connection)) return;
-            try {
-                await this.warm();
-            } catch (error) {
-                if (generation === this.#generation) console.debug('[CloudMoon · 云月 · 加速] 自动预热未完成', error);
-            }
-        }, 2500);
-    }
-
-    async warm() {
-        const generation = this.#generation;
-        const result = await this.message('WARM', { urls: this.collectWarmUrls() }, 30000);
-        if (!result.skipped && generation === this.#generation) localStorage.setItem(WARM_KEY, this.readVersionSignature());
-        return result;
-    }
-
-    cancelWarmup() {
-        if (this.idleHandle !== null) cancelIdle(this.idleHandle);
-        this.idleHandle = null;
     }
 
     async refreshStats() {
@@ -337,53 +269,42 @@ export class CacheController {
         return this.stats;
     }
 
-    async clearOwnCaches(keepMetadata = false) {
+    async clearOwnCaches() {
         if (!('caches' in window)) return 0;
         const names = await caches.keys();
-        const ownNames = names.filter(name => name.startsWith(CACHE_PREFIX)
-            && !(keepMetadata && name === CACHE_PREFIX + 'v2-metadata'));
+        const ownNames = names.filter(name => name.startsWith(CACHE_PREFIX));
         const results = await Promise.all(ownNames.map(name => caches.delete(name)));
         return results.filter(Boolean).length;
     }
 
     async retireIncompatibleWorker() {
-        this.cancelWarmup();
         const registration = await this.findRegistration({ refresh: true });
         if (registration && this.isOurs(registration)) await registration.unregister();
         this.registration = undefined;
-        localStorage.removeItem(WARM_KEY);
         return this.clearOwnCaches();
     }
 
-    async stop({ clear = true, keepMetadata = false } = {}) {
+    async stop({ clear = true } = {}) {
         this.#generation += 1;
         this.#readController?.abort();
         this.#readController = typeof AbortController === 'function' ? new AbortController() : null;
         this.#pendingHealth = this.health = this.stats = null;
-        this.cancelWarmup();
         for (const cancel of this.pendingMessages) cancel();
         return this.changeWorker(async () => {
             const registration = await this.findRegistration({ refresh: true });
             if (registration && this.isOurs(registration)) await registration.unregister();
             this.registration = undefined;
-            if (clear) await this.clearOwnCaches(keepMetadata);
+            if (clear) await this.clearOwnCaches();
         });
     }
 
     async repair() {
-        this.cancelWarmup();
-        // An explicit repair must not reset a server's Retry-After deadline.
-        const stopping = this.stop({ keepMetadata: true });
+        const stopping = this.stop();
         const ticket = this.#generation;
         await stopping;
         if (ticket !== this.#generation) throw new DOMException('修复已取消', 'AbortError');
-        localStorage.removeItem(WARM_KEY);
-        const registration = await this.startAfterLogin({ force: true, warmup: false });
-        if (!registration || !this.#canWarm) return { warmed: 0, skipped: true, state: this.state };
-        const generation = this.#generation;
-        const result = await this.warm();
-        if (generation === this.#generation) await this.refreshStats();
-        return result;
+        await this.startAfterLogin({ force: true });
+        return { state: this.state };
     }
 
     getStatus() {

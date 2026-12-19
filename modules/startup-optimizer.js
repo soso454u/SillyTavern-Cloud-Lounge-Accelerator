@@ -124,9 +124,19 @@ export class StartupOptimizer {
             } catch {
                 return nativeFetch(input, init);
             }
-            const initiator = diagnosticsActive() ? sourceGroup(descriptor.url.pathname, this.diagnostics) : '';
+            const { pathname } = descriptor.url;
+            // Preserve the exact host promise, including cancellation and errors.
+            // Drop pending read references before a session change or a save.
+            if (pathname === '/login' || pathname === '/csrf-token' || pathname.endsWith('/generate')
+                || /^\/api\/(?:users|backends)\//.test(pathname)
+                || (descriptor.method === 'POST' && (pathname.startsWith('/api/extensions/')
+                    || pathname === '/api/chats/save' || pathname === '/api/chats/group/save'))) {
+                if (descriptor.method === 'POST') this.clearReusableRequests();
+                return originalFetch(input, init);
+            }
+            const initiator = diagnosticsActive() ? sourceGroup(pathname, this.diagnostics) : '';
             if (!this.startupFeatures) return nativeFetch(input, init, initiator);
-            const policy = classifyStartupRequest({ pathname: descriptor.url.pathname, method: descriptor.method });
+            const policy = classifyStartupRequest({ pathname, method: descriptor.method });
             if (policy === 'invalidate') {
                 this.clearReusableRequests();
                 return nativeFetch(input, init, initiator).finally(() => this.clearReusableRequests());

@@ -84,7 +84,7 @@ function createRuntime() {
     });
     return {
         scheduler, chatOptimizer, startupOptimizer,
-        generation: 0, deferredPromise: null, readyStart: null, chatStart: null, updated: false,
+        generation: 0, deferredPromise: null, readyStart: null, chatStart: null,
     };
 }
 
@@ -140,7 +140,7 @@ async function startEnabledModules({ skipCache = false } = {}) {
     const startCache = () => afterFrame(async () => {
         if (settings.pageAcceleration && !skipCache) {
             try {
-                await current.cacheController.startAfterLogin({ warmup: () => !current.updated });
+                await current.cacheController.startAfterLogin();
             } catch (error) {
                 console.debug(LOG_PREFIX, '页面缓存增强未启用', error);
             }
@@ -215,7 +215,7 @@ function restartModules() {
 async function changePageAcceleration(enabled, current) {
     if (enabled) {
         current.startupOptimizer.start({ startupFeatures: true, observeStartup: !appReady });
-        if (appReady) await current.cacheController.startAfterLogin({ warmup: () => !current.updated });
+        if (appReady) await current.cacheController.startAfterLogin();
         return;
     }
     if (settings.chatOptimization) current.startupOptimizer.start({ startupFeatures: false, observeStartup: !appReady });
@@ -348,13 +348,8 @@ export async function onActivate() {
     }
 }
 
-// SillyTavern calls this in the old page. Its resource list and version
-// still belong to the previous installation. Let the next page probe once.
-export function onUpdate() {
-    if (!activated || !runtime) return;
-    runtime.updated = true;
-    runtime.cacheController?.cancelWarmup();
-}
+// Keep the legacy update hook inert. The new page checks its own version.
+export function onUpdate() {}
 
 function cleanup() {
     activation++;

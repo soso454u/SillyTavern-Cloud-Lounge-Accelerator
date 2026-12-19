@@ -52,14 +52,14 @@ test('only status 200 responses without authentication challenges are cacheable'
     assert.equal(isCacheableResponseMetadata({ status: 200, type: 'opaque' }), false);
 });
 
-test('worker never intercepts navigation and sends credentials for static fetches', () => {
+test('worker never intercepts navigation or overrides static request credentials', () => {
     const source = createServiceWorkerSource();
     assert.doesNotThrow(() => new Function(source));
     assert.match(source, new RegExp(`CloudMoon · 云月 · 加速 ${ACCELERATOR_VERSION.replaceAll('.', '\\.')}`));
     assert.match(source, /if \(event\.request\.mode === 'navigate'\) return;/);
     assert.doesNotMatch(source, /handleNavigation/);
     assert.doesNotMatch(source, /respondWith\(handleNavigation/);
-    assert.match(source, /credentials: 'same-origin'/);
+    assert.doesNotMatch(source, /credentials:/);
     assert.match(source, /response\.status === 200/);
     assert.match(source, /!response\.redirected/);
     assert.match(source, /response\.headers\.has\('www-authenticate'\)/);
@@ -74,9 +74,9 @@ test('1Panel example does not publish authentication failures to shared caches',
     assert.doesNotMatch(source, /add_header Cache-Control .* always/);
 });
 
-test('worker handles extension changes and version signatures', () => {
+test('worker leaves extension management alone and handles version signatures', () => {
     const source = createServiceWorkerSource();
-    assert.match(source, /isExtensionMutation/);
+    assert.doesNotMatch(source, /isExtensionMutation|forwardMutation/);
     assert.match(source, /VERSION_SIGNATURE/);
     assert.match(source, /acceptVersionSignature/);
     assert.match(source, /await clearResourceCaches\(\)/);
@@ -93,7 +93,7 @@ const encoder = new TextEncoder();
 
 function workerFixture({
     source = createServiceWorkerSource(), entries = new Map(), network = () => new Response('native script'),
-    metadata = new Map(), clock = { now: 1_000_000 },
+    metadata = new Map(),
 } = {}) {
     const counts = { lookups: 0, writes: 0, clones: 0, requests: 0 };
     const listeners = new Map();
@@ -111,11 +111,9 @@ function workerFixture({
         async keys() { return [...entries.keys()].map(url => new Request(url)); },
         async delete(request) { return entries.delete(request.url ?? request); },
     };
-    const worker = runInNewContext(source + '\n({ warmUrls, cacheFirst, getStats, clearResourceCaches, forwardMutation, acceptVersionSignature });', {
+    const worker = runInNewContext(source + '\n({ cacheFirst, getStats, clearResourceCaches, acceptVersionSignature });', {
         self: { addEventListener(name, fn) { listeners.set(name, fn); }, location: { origin } },
         Request, Response, Headers, Blob, URL,
-        Date: class extends Date { static now() { return clock.now; } },
-        setTimeout(fn, delay) { clock.now += delay; queueMicrotask(fn); },
         caches: {
             async open(name) {
                 if (!name.endsWith('metadata')) return cache;
@@ -149,23 +147,26 @@ function smallCache({ bytes = 10, entries = 700 } = {}) {
         .replace('const MAX_ENTRIES = 700;', `const MAX_ENTRIES = ${entries};`);
 }
 
-test('warm-up drops the queue after an authentication or rate limit response', async () => {
+test('authentication and rate limit responses pass through untouched without retries or cache writes', async () => {
     for (const status of [401, 403, 429]) {
-        const { warmUrls, counts } = workerFixture({ network: () => new Response(null, { status }) });
-        assert.equal((await warmUrls(['script.js', 'style.css', 'scripts/utils.js', 'scripts/extensions.js'])).warmed, 0);
-        assert.equal((await warmUrls(['style.css'])).skipped, true);
-        assert.equal(counts.requests, 1);
-        assert.equal(counts.writes, 0);
+        const request = staticRequest('script.js');
+        const original = new Response(null, { status });
+        const worker = workerFixture({ network(input) { assert.equal(input, request); return original; } });
+        const { response, writing } = await worker.cacheFirst(request);
+        assert.equal(response, original);
+        assert.equal(await writing, false);
+        assert.equal(worker.counts.requests, 1);
+        assert.equal(worker.counts.writes, 0);
     }
 });
 
-test('warm-up measures the original response, while a quota error leaves runtime network responses intact', async () => {
-    const { warmUrls, counts, entries } = workerFixture();
-    const url = staticRequest('script.js').url;
-    assert.equal((await warmUrls([url])).warmed, 1);
-    assert.deepEqual(counts, { lookups: 1, writes: 1, clones: 0, requests: 1 });
-    assert.equal(entries.get(url).headers.get('x-cloudmoon-cache-bytes'), '13');
-    assert.equal((await warmUrls([url])).warmed, 0);
+test('on-demand hits avoid the network and quota errors leave the response intact', async () => {
+    const { cacheFirst, counts, entries } = workerFixture();
+    const request = staticRequest('script.js');
+    assert.equal(await (await cacheFirst(request)).writing, true);
+    assert.deepEqual(counts, { lookups: 1, writes: 1, clones: 1, requests: 1 });
+    assert.equal(entries.get(request.url).headers.get('x-cloudmoon-cache-bytes'), '13');
+    assert.equal(await (await cacheFirst(request)).response.text(), 'native script');
     assert.equal(counts.requests, 1);
 
     const failing = workerFixture();
@@ -214,8 +215,6 @@ test('concurrent writes respect byte limits and runtime hits protect recently us
     const { bytes, entries, maxBytes } = await reopened.getStats();
     assert.deepEqual({ bytes, entries, maxBytes }, { bytes: 10, entries: 2, maxBytes: 10 });
     assert.deepEqual([...fixture.entries.keys()], [requests[0].url, requests[2].url]);
-    assert.equal((await reopened.warmUrls([requests[1].url])).warmed, 0);
-    assert.deepEqual([...fixture.entries.keys()], [requests[0].url, requests[2].url]);
 });
 
 test('entry limits hold on every write and cache clears invalidate in-flight measurements', async () => {
@@ -239,10 +238,10 @@ test('entry limits hold on every write and cache clears invalidate in-flight mea
     assert.equal((await fixture.getStats()).entries, 0);
 });
 
-test('worker counts real hits by page and revalidates explicit reloads without counting warmup', async () => {
+test('worker counts real hits by page and revalidates explicit reloads without counting other tabs', async () => {
     const worker = workerFixture();
     const request = staticRequest('scripts/extensions/tts/index.js');
-    assert.equal((await worker.warmUrls([request.url])).warmed, 1);
+    assert.equal(await (await worker.cacheFirst(request, 'other')).writing, true);
     assert.equal((await worker.getStats('one')).page, null);
     await worker.cacheFirst(request, 'one');
     for (const cache of ['reload', 'no-cache']) {
@@ -253,52 +252,68 @@ test('worker counts real hits by page and revalidates explicit reloads without c
     assert.equal(worker.counts.requests, 3);
 });
 
-test('tabs share a single paced warmup with a bounded number of cache misses', async () => {
-    const clock = { now: 1000000 };
-    const times = [];
-    const worker = workerFixture({ clock, network() {
-        times.push(clock.now);
-        return new Response('ok');
-    } });
-    const urls = Array.from({ length: 500 }, (_, i) => '/scripts/' + i + '.js');
-    const first = worker.warmUrls([urls[0], ...urls]);
-    assert.equal((await worker.warmUrls(urls)).skipped, true);
-    assert.equal((await first).warmed, 12);
-    assert.deepEqual(times, Array.from({ length: 12 }, (_, i) => 1000000 + i * 1000));
-    await worker.cacheFirst(staticRequest('scripts/0.js'));
-    assert.equal(worker.counts.requests, 12);
+test('legacy WARM requests finish immediately without downloading anything', () => {
+    const worker = workerFixture();
+    let reply;
+    worker.listeners.get('message')({
+        data: { type: 'WARM', urls: ['/script.js', '/style.css'] },
+        ports: [{ postMessage(result) { reply = result; } }],
+    });
+    assert.equal(reply.skipped, true);
+    assert.equal(worker.counts.requests, 0);
+    assert.equal(worker.counts.lookups, 0);
 });
 
-test('429 from a foreground fetch pauses only warmup across worker restarts', async () => {
-    const clock = { now: 1000000 };
-    const metadata = new Map();
-    const worker = workerFixture({ clock, metadata, network: () =>
-        new Response(null, { status: 429, headers: { 'Retry-After': '120' } }) });
-    const { response, writing } = await worker.cacheFirst(staticRequest('script.js'));
-    assert.equal(response.status, 429);
-    await writing;
-    const next = workerFixture({ clock, metadata });
-    await next.forwardMutation(new Request(origin + '/api/extensions/update', { method: 'POST' }));
-    clock.now += 61000;
-    assert.equal((await next.warmUrls(['/script.js'])).skipped, true);
-    assert.equal(await (await next.cacheFirst(staticRequest('style.css'))).writing, true);
-    clock.now += 59000;
-    assert.equal((await next.warmUrls(['/script.js'])).warmed, 1);
-    assert.equal(next.counts.requests, 3);
-});
-
-test('third-party updates keep native hits, a changed core signature still invalidates them', async () => {
-    const clock = { now: 1000000 };
-    const worker = workerFixture({ clock });
+test('unchanged signatures retain on-demand hits and changed signatures invalidate them', async () => {
+    const worker = workerFixture();
+    const request = staticRequest('script.js');
     await worker.acceptVersionSignature('one');
-    assert.equal((await worker.warmUrls(['/script.js'])).warmed, 1);
-    await worker.forwardMutation(new Request(origin + '/api/extensions/update', { method: 'POST' }));
-    assert.equal((await worker.warmUrls(['/style.css'])).skipped, true);
-    await worker.cacheFirst(staticRequest('script.js'));
-    assert.equal(worker.counts.requests, 2);
-    clock.now += 60000;
-    assert.equal((await worker.warmUrls(['/style.css'])).warmed, 1);
+    await (await worker.cacheFirst(request)).writing;
+    await worker.acceptVersionSignature('one');
+    await worker.cacheFirst(request);
+    assert.equal(worker.counts.requests, 1);
     await worker.acceptVersionSignature('two');
     assert.equal(worker.entries.size, 0);
-    assert.equal((await worker.warmUrls(['/style.css'])).skipped, true);
+    assert.equal(worker.counts.requests, 1);
+});
+
+test('navigation, authentication, extension management and chat requests bypass the worker', () => {
+    const worker = workerFixture();
+    for (const path of ['/', '/login', '/csrf-token', '/api/users/login', '/api/chats/save', '/api/chats/group/save',
+        '/api/backends/chat-completions/generate', '/api/backends/text-completions/generate',
+        ...['update', 'install', 'delete', 'move', 'switch'].map(action => '/api/extensions/' + action)]) {
+        const request = new Request(origin + path, { method: path.startsWith('/api/') ? 'POST' : 'GET' });
+        worker.listeners.get('fetch')({ request, respondWith() { assert.fail(path); } });
+    }
+    assert.equal(worker.counts.requests, 0);
+});
+
+test('parallel small assets share the same byte budget and hit on the next visit', async () => {
+    const fixture = workerFixture();
+    const requests = Array.from({ length: 12 }, (_, index) => staticRequest('scripts/' + index + '.js'));
+    const first = await Promise.all(requests.map(request => fixture.cacheFirst(request)));
+    await Promise.all(first.map(({ writing }) => writing));
+    assert.equal(fixture.entries.size, requests.length);
+    await Promise.all(requests.map(request => fixture.cacheFirst(request)));
+    assert.equal(fixture.counts.requests, requests.length);
+});
+
+test('aggregate write pressure skips only the cache copy and releases the reservation', async () => {
+    const source = smallCache({ bytes: 100 }).replace('Math.min(1024 * 1024, MAX_RESOURCE_BYTES)', '1');
+    const streams = [];
+    const worker = workerFixture({ source, network: () => new Response(new ReadableStream({
+        start(controller) { streams.push(controller); },
+    })) });
+    const assets = await Promise.all(['script.js', 'style.css', 'lib.js'].map(name => worker.cacheFirst(staticRequest(name))));
+    const bodies = assets.map(({ response }) => response.text());
+    for (const stream of streams) stream.enqueue(encoder.encode('123456'));
+    assert.equal(await Promise.race(assets.map(({ writing }) => writing)), false);
+    for (const stream of streams) stream.close();
+    assert.deepEqual(await Promise.all(bodies), ['123456', '123456', '123456']);
+    const results = await Promise.all(assets.map(({ writing }) => writing));
+    assert.equal(results.filter(Boolean).length, 2);
+    const next = await worker.cacheFirst(staticRequest('manifest.json'));
+    streams.at(-1).enqueue(encoder.encode('12345678'));
+    streams.at(-1).close();
+    assert.equal(await next.writing, true);
 });

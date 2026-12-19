@@ -1,4 +1,4 @@
-export const CLIENT_VERSION = '2.8.9';
+export const CLIENT_VERSION = '2.8.10';
 
 export const normalizeEmptyReplyRetryCount = value => Number.isFinite(value) ? Math.max(1, Math.round(value)) : 3;
 
@@ -99,8 +99,7 @@ export function classifyStartupRequest({ pathname = '', method = 'GET' } = {}) {
     const verb = String(method).toUpperCase();
     if (pathname === '/api/chats/recent' && verb === 'POST') return 'reuse';
     if (verb === 'POST' && (
-        /^\/api\/(?:users|extensions)\//.test(pathname)
-        || /^\/api\/chats\/(?:save|delete|rename|import|group\/(?:save|delete|import))$/.test(pathname)
+        /^\/api\/chats\/(?:delete|rename|import|group\/(?:delete|import))$/.test(pathname)
         || /^\/api\/groups\/(?:create|edit|delete)$/.test(pathname)
     )) return 'invalidate';
     if (verb === 'GET' && (
@@ -150,12 +149,6 @@ export function prioritizeMessageDescriptors(descriptors) {
             return leftPriority - rightPriority || left.order - right.order;
         })
         .map(item => item.descriptor);
-}
-
-export function connectionAllowsWarmup(connection) {
-    if (!connection) return true;
-    if (connection.saveData === true) return false;
-    return !['slow-2g', '2g'].includes(connection.effectiveType);
 }
 
 export function normalizeGenerationSoundVolume(value) {

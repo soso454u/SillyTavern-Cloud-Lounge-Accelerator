@@ -9,7 +9,6 @@ import {
     CLIENT_VERSION,
     chooseAdaptiveChatLimit,
     classifyStartupRequest,
-    connectionAllowsWarmup,
     detectSwipeAxis,
     estimateRenderComplexity,
     getAdaptiveBatchSize,
@@ -28,7 +27,7 @@ test('keeps every published version source in sync', async () => {
         import('../manifest.json', { with: { type: 'json' } }),
         import('../package.json', { with: { type: 'json' } }),
     ]);
-    assert.equal(CLIENT_VERSION, '2.8.9');
+    assert.equal(CLIENT_VERSION, '2.8.10');
     assert.equal(manifest.version, CLIENT_VERSION);
     assert.equal(packageJson.version, CLIENT_VERSION);
     assert.equal(ACCELERATOR_VERSION, CLIENT_VERSION);
@@ -128,7 +127,7 @@ test('strictly scopes startup request observation and reuse', () => {
     assert.equal(classifyStartupRequest({ pathname: '/api/chats/get', method: 'POST' }), 'native');
     assert.equal(classifyStartupRequest({ pathname: '/api/chats/group/get', method: 'POST' }), 'native');
     assert.equal(classifyStartupRequest({ pathname: '/api/chats/recent', method: 'POST' }), 'reuse');
-    assert.equal(classifyStartupRequest({ pathname: '/api/chats/save', method: 'POST' }), 'invalidate');
+    assert.equal(classifyStartupRequest({ pathname: '/api/chats/save', method: 'POST' }), 'native');
     assert.equal(classifyStartupRequest({ pathname: '/api/chats/group/delete', method: 'POST' }), 'invalidate');
     assert.equal(classifyStartupRequest({ pathname: '/api/groups/edit', method: 'POST' }), 'invalidate');
     assert.equal(classifyStartupRequest({ pathname: '/api/characters/delete', method: 'POST' }), 'invalidate');
@@ -141,7 +140,6 @@ test('keeps gesture and frame algorithms automatic', () => {
     assert.equal(detectSwipeAxis({ deltaX: 20, deltaY: 18 }), 'ambiguous');
     const heavy = estimateRenderComplexity({ domNodes: 900, htmlLength: 24000, richElements: 8 });
     assert.equal(getAdaptiveBatchSize({ complexity: heavy, currentBatch: 6 }), 1);
-    assert.equal(connectionAllowsWarmup({ saveData: true, effectiveType: '4g' }), false);
 });
 
 test('prioritizes visible then recent messages without reordering peers', () => {

@@ -257,3 +257,31 @@ test('startup caller categories distinguish recent chats, assistant completion a
     assert.deepEqual(stats['/api/characters/get'].sources, { assistant: 1, restore: 1 });
     assert.doesNotMatch(JSON.stringify(stats), /unshallowPermanentAssistant|RA_autoloadchat|synthetic/);
 });
+
+test('authentication, extension writes, generation and chat saves return the native promise even during startup', t => {
+    const originals = { window: globalThis.window, location: globalThis.location };
+    globalThis.location = { href: 'https://example.test/' };
+    let promise;
+    const calls = [];
+    globalThis.window = { fetch(input, init) {
+        calls.push([input, init]);
+        return promise = Promise.resolve(new Response('native'));
+    } };
+    const optimizer = new StartupOptimizer({ diagnostics: { started: true, completed: false, noteRequest() {} } });
+    t.after(() => {
+        optimizer.restoreFetchCoordinator();
+        for (const [name, value] of Object.entries(originals)) {
+            if (value === undefined) delete globalThis[name];
+            else globalThis[name] = value;
+        }
+    });
+    optimizer.installFetchCoordinator();
+    for (const path of ['/login', '/csrf-token', '/api/users/login', '/api/extensions/update', '/generate',
+        '/api/backends/chat-completions/generate', '/api/backends/text-completions/generate',
+        '/api/chats/save', '/api/chats/group/save']) {
+        const options = { method: ['/login', '/csrf-token'].includes(path) ? 'GET' : 'POST' };
+        assert.equal(window.fetch(path, options), promise, path);
+        assert.equal(calls.at(-1)[1], options);
+    }
+    assert.equal(calls.length, 9);
+});

@@ -86,7 +86,7 @@ const scriptApi = {
     getThumbnailUrl() { return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="%23637280"/><circle cx="40" cy="28" r="15" fill="%23d7c8ab"/><path d="M8 80q0-36 32-36t32 36" fill="%23b5bfcb"/></svg>'.replaceAll('%23','#')); },
     async printCharacters() {}, setCharacterId(index) { this.this_chid = index; },
 };
-const cacheController = { findRegistration: async () => null, isOurs: () => false, cancelWarmup() {} };
+const cacheController = { findRegistration: async () => null, isOurs: () => false };
 const settings = {};
 window.settingsPanel = new SettingsPanel({
     settings, onSettingChange: async (key, value) => { settings[key] = value; }, getStatus: async () => ({}),

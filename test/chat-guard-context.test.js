@@ -12,7 +12,7 @@ function runtime(scriptApi = {}) {
     });
 }
 
-test('deferred ChatGuard uses the live global context API and observer wrapping stays single', async t => {
+test('deferred ChatGuard uses the live global context API without wrapping native saves', async t => {
     const previous = globalThis.SillyTavern;
     t.after(() => { if (previous === undefined) delete globalThis.SillyTavern; else globalThis.SillyTavern = previous; });
     let saves = 0;
@@ -24,19 +24,10 @@ test('deferred ChatGuard uses the live global context API and observer wrapping 
     globalThis.SillyTavern = { getContext };
     const guard = await runtime().miniFeatures.factories.chatGuard();
     assert.equal(guard.getContext().chat, native.chat);
-    assert.equal(guard.observer.start(globalThis.SillyTavern), true);
-    guard.captureForSave = async () => null;
-    const wrapped = guard.getContext();
-    assert.notEqual(wrapped.saveChat, native.saveChat);
-    assert.equal(await wrapped.saveChat(), 'native-result');
-    assert.equal(saves, 1);
-    guard.observer.stop();
-    assert.equal(globalThis.SillyTavern.getContext, getContext);
     assert.equal(guard.getContext().saveChat, native.saveChat);
-    guard.observer.start(globalThis.SillyTavern);
-    await guard.getContext().saveChat();
-    assert.equal(saves, 2, 'restarting does not duplicate the native save');
-    guard.observer.stop();
+    assert.equal(await guard.getContext().saveChat(), 'native-result');
+    assert.equal(saves, 1);
+    assert.equal(globalThis.SillyTavern.getContext, getContext);
 });
 
 test('missing global context API fails with an explicit compatibility error', async t => {
