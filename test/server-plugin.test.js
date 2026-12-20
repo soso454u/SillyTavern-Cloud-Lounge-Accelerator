@@ -44,12 +44,14 @@ test('registers health and root-scoped worker endpoints', async () => {
     assert.equal(health.body.ok, true);
     assert.equal('webPush' in health.body, false);
     assert.equal(health.body.id, info.id);
+    assert.equal(health.body.settingsCompression, false);
     assert.equal(typeof health.body.basicAuthMode, 'boolean');
     assert.equal(typeof health.body.appSignature, 'string');
     assert.equal(health.headers['Cache-Control'], 'no-store');
 
     const worker = createResponse();
-    routes.get('/service-worker.js')({}, worker);
+    routes.get('/service-worker.js')({ query: { settings: '1', v: health.body.version } }, worker);
+    assert.doesNotMatch(worker.body, /X-CloudMoon-Settings/);
     assert.equal(worker.headers['Service-Worker-Allowed'], '/');
     assert.equal(worker.headers['X-Content-Type-Options'], 'nosniff');
     assert.match(worker.headers['Content-Type'], /^application\/javascript/);

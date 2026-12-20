@@ -25,11 +25,10 @@ export class PresetTokenPreview {
         Object.assign(this, { document: documentRef, delay, loadApi, sentOptions, getRows });
         this.started = false; this.generation = 0; this.revision = 0;
         this.tracked = new WeakMap(); this.cache = new Map(); this.wrappers = []; this.previewCells = new Set();
-        this.onInput = event => {
-            if (event.isComposing) return;
-            if (this.isField(event.target)) this.schedule();
+        this.onInput = ({ target, isComposing }) => {
+            if (isComposing || !this.isField(target)) return;
+            this.schedule(!!this.draft && (target === this.field('prompt') || target === this.field('role')));
         };
-        this.onComposition = event => { if (this.isField(event.target)) this.schedule(); };
     }
 
     async start() {
@@ -84,8 +83,7 @@ export class PresetTokenPreview {
                 }
                 return result;
             });
-            for (const type of ['input', 'change']) this.document.addEventListener(type, this.onInput);
-            this.document.addEventListener('compositionend', this.onComposition);
+            for (const type of ['input', 'change', 'compositionend']) this.document.addEventListener(type, this.onInput);
             return true;
         } catch (error) {
             console.debug('[CloudMoon · 云月 · 加速] 预设实时 token 不可用', error);
@@ -124,11 +122,14 @@ export class PresetTokenPreview {
         }
     }
 
-    schedule() {
+    schedule(draftOnly = false) {
         this.revision++;
         if (this.draft && this.draft.scope !== this.scope()) {
             this.draft = null; this.badge?.remove(); this.badge = null;
         }
+        // Edits cannot supersede a pending list rebuild, model change or an
+        // interrupted full pass. Once settled, only the open draft changed.
+        this.draftOnly = draftOnly && !!this.draft && !this.running && (this.timer == null || this.draftOnly);
         clearTimeout(this.timer);
         this.timer = null;
         // The native container can be replaced before a debounced preview
@@ -137,11 +138,11 @@ export class PresetTokenPreview {
         if (!this.draft && presetPanelHidden(this.manager, this.document)) return;
         if (this.started && (this.draft || this.tracked.get(this.scope())?.size
             || this.previewCells.size || this.sent?.snapshot)) {
-            this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, this.delay);
+            this.timer = setTimeout(() => { this.timer = null; void this.refresh(this.draftOnly); }, this.delay);
         }
     }
 
-    async refresh() {
+    async refresh(draftOnly = false) {
         if (!this.started) return;
         if (!this.draft && presetPanelHidden(this.manager, this.document)) return;
         this.sent?.render();
@@ -154,13 +155,15 @@ export class PresetTokenPreview {
         // A slow tokenizer must not retain a replaced preset's complete array.
         const generation = this.generation, revision = this.revision, scope = weak(this.scope()), model = this.model();
         if (this.cacheScope?.deref() !== scope?.deref() || this.cacheModel !== model) {
+            draftOnly = false;
             this.cache.clear();
             this.cacheScope = scope;
             this.cacheModel = model;
         }
-        const valid = () => this.started && this.generation === generation && this.revision === revision
+        const sameContext = () => this.started && this.generation === generation
             && this.scope() === scope?.deref() && this.model() === model
             && (this.draft || !presetPanelHidden(this.manager, this.document));
+        const valid = () => this.revision === revision && sameContext();
         try {
             for (const cell of this.previewCells) {
                 if (!cell.isConnected || cell.getAttribute('data-pm-tokens') !== '-') {
@@ -169,14 +172,17 @@ export class PresetTokenPreview {
                 }
             }
             const draftId = this.draft?.scope === scope?.deref() ? this.draft?.id : null;
-            const ids = new Set([...(draftId ? [draftId] : []), ...(this.tracked.get(scope?.deref()) || [])]);
+            const ids = new Set(draftId ? [draftId] : []);
+            if (!draftOnly || !draftId) {
+                for (const id of this.tracked.get(scope?.deref()) || []) ids.add(id);
+            }
             for (const id of ids) {
                 if (!valid()) break;
-                const prompt = this.manager.getPromptById(id);
                 const draft = draftId === id && this.field('save')?.dataset.pmPrompt === id && !this.field('prompt')?.disabled;
-                if (prompt ? !canPreview(prompt) : !draft) continue;
                 let cell = this.rowPlaceholder(id, rows);
                 if (!draft && !cell) continue;
+                const prompt = this.manager.getPromptById(id);
+                if (prompt ? !canPreview(prompt) : !draft) continue;
                 const content = draft ? this.field('prompt')?.value ?? '' : prompt.content ?? '';
                 const role = draft ? this.field('role')?.value || 'system' : prompt.role || 'system';
                 // Macro expansion can execute setvar/custom macros. Count raw
@@ -190,7 +196,9 @@ export class PresetTokenPreview {
                     // The native list may have been rebuilt while counting.
                     if (content && valid()) cell = this.rowPlaceholder(id, rows);
                     if (!Number.isFinite(count) || count < 0) throw new Error('token count unavailable');
-                    if (key !== null && valid()) {
+                    // A redraw may supersede the paint, but the exact same
+                    // model, role and text can still use the completed count.
+                    if (key !== null && sameContext()) {
                         this.cache.set(key, count);
                         if (this.cache.size > 64) this.cache.delete(this.cache.keys().next().value);
                     }
@@ -203,7 +211,8 @@ export class PresetTokenPreview {
                 }
                 if (draft) {
                     this.ensureBadge();
-                    if (this.badge) this.badge.textContent = `草稿：${count} tokens`;
+                    const label = `草稿：${count} tokens`;
+                    if (this.badge && this.badge.textContent !== label) this.badge.textContent = label;
                 }
             }
         } catch {
@@ -216,18 +225,16 @@ export class PresetTokenPreview {
 
     rowPlaceholder(id, rows = new PresetRowIndex()) {
         const row = (this.getRows?.() || rows.get(this.manager.listElement)).get(id);
-        if (!row?.querySelector('.prompt-manager-edit-action')
-            || row.classList.contains(`${this.manager.configuration.prefix}prompt_manager_marker`)) return null;
-        const cell = row.querySelector(':scope > .prompt_manager_prompt_tokens');
-        return cell?.getAttribute('data-pm-tokens') === '-' ? cell : null;
+        const cell = row?.querySelector(':scope > .prompt_manager_prompt_tokens');
+        if (cell?.getAttribute('data-pm-tokens') !== '-' || row.classList.contains(`${this.manager.configuration.prefix}prompt_manager_marker`)) return null;
+        return row.querySelector('.prompt-manager-edit-action') ? cell : null;
     }
 
     stop() {
         this.started = false; this.generation++; this.revision++;
         this.sent?.stop(); this.sent = null;
         clearTimeout(this.timer); this.timer = null; this.queued = false;
-        for (const type of ['input', 'change']) this.document?.removeEventListener(type, this.onInput);
-        this.document?.removeEventListener('compositionend', this.onComposition);
+        for (const type of ['input', 'change', 'compositionend']) this.document?.removeEventListener(type, this.onInput);
         for (const release of this.wrappers.reverse()) release();
         this.wrappers = [];
         this.badge?.remove(); this.badge = null; this.draft = null;

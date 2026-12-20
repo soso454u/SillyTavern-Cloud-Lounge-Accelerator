@@ -2,7 +2,9 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
+import { constants, createBrotliCompress, createBrotliDecompress } from 'node:zlib';
 
 // SillyTavern 1.18.0: src/endpoints/settings.js and src/constants.js.
 // Backend presets are validated JSON sent as strings. The other presets are sent as values.
@@ -495,6 +497,64 @@ function parseIds(values, option) {
     return ids;
 }
 
+// Stream the escaped wire representation in host order. Keep only one file
+// and the names list in memory. No files or fingerprints leave this process.
+async function compareWindows(userRoot) {
+    const [directory, field, namesField] = presetSources.find(([, key]) => key === 'openai_settings');
+    const root = resolveDirectory(path.join(userRoot, directory), field);
+    let baseline;
+    for (const bits of [22, 24]) {
+        const source = createHash('sha256');
+        const restored = createHash('sha256');
+        const names = [];
+        let skipped = 0;
+        function* payload() {
+            yield '{"' + field + '":[';
+            for (const file of list(root, field).sort((a, b) => a.localeCompare(b))) {
+                if (path.extname(file) !== '.json') continue;
+                const { raw } = readRegularFile(path.join(root, file));
+                try { JSON.parse(raw); } catch (error) {
+                    if (!(error instanceof SyntaxError)) throw error;
+                    skipped++;
+                    continue;
+                }
+                if (names.length) yield ',';
+                names.push(path.parse(file).name);
+                yield JSON.stringify(raw);
+            }
+            yield '],"' + namesField + '":' + JSON.stringify(names) + '}';
+        }
+        const encoder = createBrotliCompress({ params: {
+            [constants.BROTLI_PARAM_QUALITY]: 4,
+            [constants.BROTLI_PARAM_LGWIN]: bits,
+        } });
+        const decoder = createBrotliDecompress();
+        await pipeline(function* () {
+            for (const text of payload()) {
+                const data = Buffer.from(text);
+                source.update(data);
+                yield data;
+            }
+        }, encoder, decoder, async chunks => {
+            for await (const chunk of chunks) restored.update(chunk);
+        });
+        if (!names.length) throw new AuditError('没有可比较的有效 OpenAI 预设。');
+        const digest = source.digest('hex');
+        if (digest !== restored.digest('hex')) throw new AuditError('解压校验失败，已取消比较。');
+        const bytes = decoder.bytesWritten;
+        if (!baseline) {
+            baseline = { digest, bytes, skipped };
+            continue;
+        }
+        if (digest !== baseline.digest || skipped !== baseline.skipped) {
+            throw new AuditError('两次读取的预设不同，已取消比较。');
+        }
+        console.log(`OpenAI 预设及名称 · ${names.length} 份 · 跳过无效 JSON ${skipped} 份 · 原始正文 ${encoder.bytesWritten} B`);
+        console.log(`Brotli 质量 4 · 4 MiB 窗口 ${baseline.bytes} B · 16 MiB 窗口 ${bytes} B · 解压校验通过`);
+        console.log(`16 MiB 相对 4 MiB 体积变化 ${(100 * (bytes / baseline.bytes - 1)).toFixed(2)}%（仅预设部分）`);
+    }
+}
+
 function argumentsForAudit() {
     const { values } = parseArgs({
         options: {
@@ -505,6 +565,7 @@ function argumentsForAudit() {
             'encoded-bytes': { type: 'string' },
             'transfer-bytes': { type: 'string' },
             'show-local-details': { type: 'boolean' },
+            'compare-windows': { type: 'boolean' },
             'extension-id': { type: 'string', multiple: true },
             'archive-openai': { type: 'string', multiple: true },
             help: { type: 'boolean', short: 'h' },
@@ -513,6 +574,7 @@ function argumentsForAudit() {
     if (values.help) {
         console.log('用法: node scripts/analyze-settings-size.mjs --root <SillyTavern根目录> --user <用户handle>');
         console.log('可选: --data-root <实际dataRoot，默认<root>/data>');
+        console.log('独立模式: --compare-windows 只读比较 OpenAI 预设的 4 MiB 和 16 MiB 压缩窗口。');
         console.log('可选: --decoded-bytes <decodedBodySize> --encoded-bytes <encodedBodySize> --transfer-bytes <transferSize>');
         console.log('本地查看: --show-local-details 显示预设文件名、逐文件重复统计及 SHA-256 对应关系。');
         console.log('本地查看: --extension-id 22 --extension-id 6 显示指定匿名编号的配置键名。');
@@ -548,6 +610,7 @@ function main() {
     }
     const dataRoot = resolveDirectory(path.resolve(root, args['data-root'] ?? 'data'), 'dataRoot', true);
     const userRoot = resolveDirectory(path.join(dataRoot, args.user), '指定用户数据');
+    if (args['compare-windows']) return compareWindows(userRoot);
     const audit = makeAudit(args['show-local-details']);
     const settings = analyzeSettings(path.join(userRoot, 'settings.json'), audit, args.extensionIds);
     const presets = presetSources.map(source => analyzePresetDirectory(userRoot, source, audit, settings.activeOpenAI));
@@ -641,7 +704,7 @@ function main() {
 }
 
 try {
-    main();
+    await main();
 } catch (error) {
     console.error(error instanceof AuditError ? error.message : '分析失败。请检查参数、源文件可读性和 Node.js 可用内存。使用 --help 查看参数。');
     process.exitCode = 1;

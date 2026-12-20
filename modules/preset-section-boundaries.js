@@ -43,17 +43,13 @@ function readBoundary(name) {
     return null;
 }
 
-export function isPresetBoundary(name) { return !!readBoundary(name); }
-
-
-export function findPresetSections(entries) {
+export function findPresetSections(entries, boundaries = new Set()) {
     const pending = [];
     const pairs = [];
-    const markers = new Map();
     for (const [index, entry] of entries.entries()) {
         const marker = readBoundary(entry.name);
         if (!marker) continue;
-        markers.set(index, marker);
+        boundaries.add(entry.name);
         if (!marker.closing) { pending.push({ index, ...marker }); continue; }
         let at = -1;
         for (let i = pending.length - 1; i >= 0; i--) {
@@ -73,12 +69,12 @@ export function findPresetSections(entries) {
         if (open.family !== 'dash' || !open.group.includes('"="') || !open.title) continue;
         let end = entries.length - 1;
         for (const section of sections) if (section.start < open.index && section.end > open.index) end = Math.min(end, section.end - 1);
-        for (let i = open.index + 1; i <= end; i++) if (markers.has(i)) { end = i - 1; break; }
+        for (let i = open.index + 1; i <= end; i++) if (boundaries.has(entries[i].name)) { end = i - 1; break; }
         for (const section of sections) if (section.start > open.index && section.start <= end) end = section.start - 1;
         if (end > open.index) sections.push({ start: open.index, end, name: open.title, rank: 1 });
     }
     // A series that fills a whole section adds nothing.
-    const series = findSeries(entries, markers).filter(run => !sections.some(sec => sec.start + 1 === run.start && sec.end - 1 === run.end));
+    const series = findSeries(entries, boundaries).filter(run => !sections.some(sec => sec.start + 1 === run.start && sec.end - 1 === run.end));
     return removeCrossed([...sections, ...series]);
 }
 
@@ -91,13 +87,13 @@ function stem(name) {
     return text.replace(SYMBOLS, '');
 }
 function common(a, b) { let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(0, i); }
-function findSeries(entries, markers) {
+function findSeries(entries, boundaries) {
     const out = [];
     let i = 0;
     while (i < entries.length) {
-        if (markers.has(i)) { i++; continue; }
+        if (boundaries.has(entries[i].name)) { i++; continue; }
         let prefix = stem(entries[i].name), j = i;
-        while (j + 1 < entries.length && !markers.has(j + 1)) {
+        while (j + 1 < entries.length && !boundaries.has(entries[j + 1].name)) {
             const next = common(prefix, stem(entries[j + 1].name)).replace(/[\s\d\p{P}]+$/u, '');
             if ([...next].length < 2) break;
             prefix = next; j++;

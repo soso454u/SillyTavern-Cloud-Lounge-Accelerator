@@ -33,10 +33,28 @@ function section(parent, title, items, label, open = false, hint = '') {
     details.open = open;
 }
 
+export function settingsTransferLines(settings) {
+    if (!settings?.count) return [];
+    const { count, encodedBodySize: wire, decodedBodySize: full, slowest } = settings;
+    const size = [];
+    if (wire > 0) size.push('传输正文 ' + bytes(wire));
+    if (full > 0) size.push('解压后 ' + bytes(full));
+    if (wire > 0 && full > 0) size.push('传输占比 ' + (100 * wire / full).toFixed(1) + '%');
+    const span = [];
+    if (slowest?.contentEncoding) span.push('响应编码 ' + slowest.contentEncoding);
+    if (slowest?.waitMs != null) span.push('等待首字节 ' + time(slowest.waitMs));
+    if (slowest?.downloadMs != null) span.push('下载 ' + time(slowest.downloadMs));
+    if (slowest?.serverReportedMs != null) span.push('服务端报告 ' + time(slowest.serverReportedMs));
+    const lines = [];
+    if (size.length) lines.push('设置响应' + (count > 1 ? '合计 ' + count + ' 次' : '') + ' · ' + size.join(' · '));
+    if (span.length) lines.push((count > 1 ? '最慢一次' : '设置请求') + ' · ' + span.join(' · '));
+    return lines;
+}
+
 function showTiming(target, diagnostics) {
     const timing = extensionTiming(diagnostics, { local: true });
     const settings = diagnostics?.report?.transfers?.['/api/settings/get'];
-    if (settings?.decodedBodySize) add(target, 'div', '设置响应解压后合计 ' + bytes(settings.decodedBodySize));
+    for (const line of settingsTransferLines(settings)) add(target, 'div', line);
     const ready = readyTiming(diagnostics?.report);
     if (ready) {
         const sources = { assistant: '常驻助手补全', welcome: '欢迎页', restore: '自动恢复',

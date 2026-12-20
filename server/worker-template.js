@@ -1,8 +1,9 @@
 import { handleNotificationClick } from '../modules/notification-click.js';
+import { createSettingsReader } from './settings-worker.js';
 import { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, MAX_STATIC_CACHE_ENTRIES, isSafeStaticPath } from '../utils/static-cache-policy.js';
 export { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, isSafeStaticPath };
 
-export const ACCELERATOR_VERSION = '2.8.10';
+export const ACCELERATOR_VERSION = '2.8.11';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
 
@@ -15,11 +16,12 @@ export function isCacheableResponseMetadata({ status, type = 'basic', headers = 
         && !normalized.has('proxy-authenticate');
 }
 
-export function createServiceWorkerSource() {
+export function createServiceWorkerSource({ settings = false, staticCache = true } = {}) {
     return `/* CloudMoon · 云月 · 加速 ${ACCELERATOR_VERSION} */
 'use strict';
 
 const VERSION = ${JSON.stringify(ACCELERATOR_VERSION)};
+const STATIC_CACHE_ENABLED = ${Boolean(staticCache)};
 const CACHE_PREFIX = ${JSON.stringify(CACHE_PREFIX)};
 const LEGACY_CACHE_PREFIX = ${JSON.stringify(LEGACY_CACHE_PREFIX)};
 const CACHE_NAME = CACHE_PREFIX + VERSION;
@@ -287,9 +289,12 @@ self.addEventListener('activate', event => {
     })());
 });
 
+const settingsRead = ${settings ? '(' + createSettingsReader.toString() + ')(VERSION, cancelBody, METADATA_CACHE)' : 'null'};
+
 self.addEventListener('fetch', event => {
+    settingsRead?.onFetch(event);
     if (event.request.mode === 'navigate') return;
-    if (!isEligibleRequest(event.request)) return;
+    if (!STATIC_CACHE_ENABLED || !isEligibleRequest(event.request)) return;
     const pending = cacheFirst(event.request, event.clientId);
     event.respondWith(pending.then(({ response }) => response));
     event.waitUntil(pending.then(({ writing }) => writing, () => {}));
@@ -304,7 +309,10 @@ self.addEventListener('message', event => {
     else if (data.type === 'WARM') reply({ ok: true, skipped: true, warmed: 0 });
     else if (data.type === 'STATS') run(getStats(event.source?.id));
     else if (data.type === 'CLEAR') run(clearResourceCaches().then(cleared => ({ cleared })));
-    else if (data.type === 'VERSION_SIGNATURE') run(acceptVersionSignature(data.signature).then(changed => ({ changed, version: VERSION })));
+    else if (data.type === 'VERSION_SIGNATURE') {
+        settingsRead?.ready(event.source?.id);
+        run(acceptVersionSignature(data.signature).then(changed => ({ changed, version: VERSION })));
+    }
 });
 `;
 }

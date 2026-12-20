@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { safeStartupEndpoint, StartupDiagnostics } from '../modules/startup-diagnostics.js';
+import { settingsTransferLines } from '../ui/startup-details.js';
 
 function emitter(asyncDispatch = false) {
     const listeners = new Map();
@@ -328,7 +329,8 @@ test('captures completed same-origin transfers before activation and at ready wi
     const origin = 'https://host.test';
     const entry = (path, startTime, responseEnd) => ({ name: origin + path, startTime, responseEnd,
         requestStart: startTime + 2, responseStart: startTime + 12, transferSize: 40, encodedBodySize: 30, decodedBodySize: 100 });
-    const early = [entry('/api/settings/get?key=secret', 1, 50), entry('/api/extensions/discover', 60, 90),
+    const early = [{ ...entry('/api/settings/get?key=secret', 1, 50), contentEncoding: 'BR',
+        serverTiming: [{ name: 'app', duration: 6, description: 'secret' }] }, entry('/api/extensions/discover', 60, 90),
         entry('/scripts/extensions/third-party/secret/manifest.json', 91, 140), entry('/scripts/extensions/a/manifest.json', 92, 123)];
     let disconnected = 0;
     class Observer {
@@ -347,6 +349,10 @@ test('captures completed same-origin transfers before activation and at ready wi
     const { transfers, durations, requestStats } = diag.getReport();
     assert.equal(disconnected, 1);
     assert.equal(transfers['/api/settings/get'].count, 1);
+    assert.deepEqual(settingsTransferLines(transfers['/api/settings/get']), [
+        '设置响应 · 传输正文 30 B · 解压后 100 B · 传输占比 30.0%',
+        '设置请求 · 响应编码 br · 等待首字节 0.01 秒 · 下载 0.04 秒 · 服务端报告 0.01 秒',
+    ]);
     assert.equal(transfers['/api/settings/save'].slowest.serverReportedMs, 5);
     assert.equal(requestStats['/api/settings/save'].sources['native-script'], 1);
     assert.deepEqual(transfers['/api/characters/all'].slowest, { totalMs: 50, waitMs: 10, downloadMs: 38, serverReportedMs: null });
@@ -374,4 +380,13 @@ test('optional preset measurements stay numeric, bounded, getter-free and tolera
     assert.equal(result.settingsWithoutExtensions.count, 1);
     assert.doesNotMatch(JSON.stringify(result), /fixture|secret|apiKey/);
     assert.equal((await settingsFootprint(null, null, {})).presets.openai, null);
+});
+
+test('settings transfer separates totals from the slowest request and omits unavailable metrics', () => {
+    assert.deepEqual(settingsTransferLines(), []);
+    assert.deepEqual(settingsTransferLines({ count: 1, encodedBodySize: 0, decodedBodySize: 0 }), []);
+    assert.deepEqual(settingsTransferLines({ count: 2, encodedBodySize: null, decodedBodySize: 3000,
+        slowest: { waitMs: null, downloadMs: 0, serverReportedMs: 120 } }), [
+        '设置响应合计 2 次 · 解压后 3.0 KB', '最慢一次 · 下载 0.00 秒 · 服务端报告 0.12 秒',
+    ]);
 });

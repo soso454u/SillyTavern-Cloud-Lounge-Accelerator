@@ -40,6 +40,7 @@ function timingNumber(value) {
 }
 
 const SIZE_FIELDS = ['transferSize', 'encodedBodySize', 'decodedBodySize'];
+const encodingName = value => /^(gzip|br|zstd|deflate|identity)$/i.test(value) ? value.toLowerCase() : 'other';
 function transferFields(entry) {
     const fields = {};
     for (const key of ['startTime', 'fetchStart', 'requestStart', 'responseStart', 'responseEnd', ...SIZE_FIELDS]) {
@@ -356,6 +357,9 @@ export class StartupDiagnostics {
                     downloadMs: entry.responseStart > 0 ? timingDelta(entry, 'responseStart', 'responseEnd') : null,
                     serverReportedMs: timingNumber(entry.serverTiming?.find?.(m => /^(app|server|total)$/i.test(m.name))?.duration),
                 };
+                if (key === '/api/settings/get' && entry.contentEncoding) {
+                    stats.slowest.contentEncoding = encodingName(entry.contentEncoding);
+                }
             }
             if (stats.count > 1 && key !== 'extensionManifests') stats.repeatedEndpoint = true;
         }
@@ -452,7 +456,7 @@ export class StartupDiagnostics {
             for (const key of ['networkWaitMs', 'downloadMs', 'resourceDurationMs']) stats[key] += timing[key] || 0;
         }
         if (contentEncoding) {
-            const encoding = /^(gzip|br|zstd|deflate|identity)$/i.test(contentEncoding) ? contentEncoding.toLowerCase() : 'other';
+            const encoding = encodingName(contentEncoding);
             contentEncoding = encoding;
             stats.encodings[encoding] = (stats.encodings[encoding] || 0) + 1;
         }

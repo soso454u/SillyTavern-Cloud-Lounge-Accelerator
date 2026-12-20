@@ -1,0 +1,17 @@
+# 可选。仅合并到已有完整鉴权和转发规则的 location = /api/settings/get 内。
+# 要求酒馆与反代走本机或可信内网，反代已支持动态 Brotli。先看完整使用教程。
+# 保留该位置原有的所有 proxy_set_header，替换原 Accept-Encoding 行，不能重复添加。
+proxy_set_header Accept-Encoding identity;
+proxy_cache off;
+
+brotli on;
+brotli_types application/json;
+brotli_min_length 1024;
+brotli_comp_level 4;
+brotli_window 16m;
+
+gzip on;
+gzip_types application/json;
+gzip_min_length 1024;
+gzip_comp_level 4;
+gzip_vary on;

@@ -1,4 +1,4 @@
-import { findPresetSections, isPresetBoundary, removeCrossed } from './preset-section-boundaries.js';
+import { findPresetSections, removeCrossed } from './preset-section-boundaries.js';
 
 export const PRESET_GROUPS_KEY = 'cloud_lounge_accelerator_preset_groups';
 export const PRESET_GROUPS_SCHEMA = 5;
@@ -7,25 +7,25 @@ function hasBody(entry) {
     return typeof entry.content === 'string' && /\S/u.test(entry.content);
 }
 
-// One active preset only. Keep primitive layout inputs, never a prompts/order
-// array or editor context. Names/order/metadata are compared by value so native
-// in-place edits and replacement arrays both invalidate the layout.
+// Keep the current and last layout only. Validate the native data on every
+// switch, including in-place edits. Neither slot holds prompts or DOM nodes.
 export class PresetLayoutCache {
     get(entries, meta, scope) {
         // Only metadata needs a structural key. On hits compare primitive
         // fields in place, without building or serializing the entire list.
         const key = JSON.stringify([scope, meta.manual, meta.names, meta.hidden, meta.automaticSubgroups, meta.autoContinue === true]);
-        if (key === this.key && entries.length === this.rows.length && entries.every((entry, i) => {
-            const row = this.rows[i];
+        const cached = key === this.key ? this : this.previous;
+        if (key === cached?.key && entries.length === cached.rows.length && entries.every((entry, i) => {
+            const row = cached.rows[i];
             return row.identifier === entry.identifier && row.name === entry.name
                 && row.marker === (entry.marker === true) && row.hasContent === hasBody(entry);
-        })) return this.layout;
+        })) {
+            if (cached !== this) this.replace(cached);
+            return this.layout;
+        }
         const rows = entries.map(entry => ({ identifier: entry.identifier, name: entry.name,
             hasContent: hasBody(entry), marker: entry.marker === true }));
         const layout = folderLayout(rows, meta.manual, meta.names, meta.hidden, meta);
-        this.key = key;
-        this.rows = rows;
-        this.layout = layout;
         const index = nodes => {
             const ids = [], subs = [];
             for (const node of nodes) {
@@ -38,17 +38,27 @@ export class PresetLayoutCache {
             }
             return { ids, subs };
         };
-        index(this.layout);
-        return this.layout;
+        index(layout);
+        this.replace({ key, rows, layout });
+        return layout;
     }
-    clear() { this.key = this.rows = this.layout = null; }
+    replace({ key, rows, layout }) {
+        if (this.layout && key !== this.key) {
+            this.previous = { key: this.key, rows: this.rows, layout: this.layout };
+        }
+        this.key = key;
+        this.rows = rows;
+        this.layout = layout;
+    }
+    clear() { this.key = this.rows = this.layout = this.previous = null; }
 }
 
 // manual: [{ start: identifier, end: identifier, name }]. Manual groups are
 // metadata only; they never reorder or edit native prompt rows.
-export function resolveSections(entries, manual = []) {
+export function resolveSections(entries, manual = [], boundaries) {
+    const auto = findPresetSections(entries, boundaries);
+    if (!manual.length) return auto;
     const index = new Map(entries.map((entry, i) => [entry.identifier, i]));
-    const auto = findPresetSections(entries);
     for (const group of manual) {
         const a = index.get(group.start), b = index.get(group.end);
         if (a === undefined || b === undefined) continue;
@@ -63,8 +73,9 @@ export function folderLayout(entries, manual = [], names = {}, hidden = [], { au
     const open = [];
     const starts = new Map();
     const markers = new Set();
+    const boundaries = new Set();
     const structural = [];
-    for (const section of resolveSections(entries, manual)) {
+    for (const section of resolveSections(entries, manual, boundaries)) {
         if (!section.manual && skip.has(JSON.stringify([entries[section.start].identifier, entries[section.end].identifier]))) continue;
         while (structural.length && structural.at(-1).end < section.start) structural.pop();
         if (!section.manual && structural.some(parent => parent.manual)) continue;
@@ -76,8 +87,8 @@ export function folderLayout(entries, manual = [], names = {}, hidden = [], { au
             markers.add(section.start);
             if (section.rank === 2) markers.add(section.end);
         } else if (section.manual) {
-            if (isPresetBoundary(entries[section.start].name)) markers.add(section.start);
-            if (isPresetBoundary(entries[section.end].name)) markers.add(section.end);
+            if (boundaries.has(entries[section.start].name)) markers.add(section.start);
+            if (boundaries.has(entries[section.end].name)) markers.add(section.end);
         }
         if (!starts.has(section.start)) starts.set(section.start, []);
         starts.get(section.start).push(section);
@@ -121,7 +132,7 @@ export function folderLayout(entries, manual = [], names = {}, hidden = [], { au
         if (node.children) { previous = node; standalone = null; continue; }
         const entry = node.entry;
         const hasContent = entry.hasContent ?? hasBody(entry);
-        const ordinary = hasContent && !entry.marker && !node.marker && !isPresetBoundary(entry.name);
+        const ordinary = hasContent && !entry.marker && !node.marker && !boundaries.has(entry.name);
         if (ordinary) {
             node.unassigned = true;
             if (previous && autoContinue) {

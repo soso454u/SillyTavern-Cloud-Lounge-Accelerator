@@ -636,7 +636,8 @@ export class PresetEntryGroups {
         // PromptManager may replace every row while reusing the same list and
         // preset. Saved inline styles must not keep those detached trees alive.
         for (const row of this.rowStyles.keys()) if (!list.contains(row)) this.rowStyles.delete(row);
-        const byId = new Map(context.prompts.map(prompt => [prompt.identifier, prompt]));
+        const byId = new Map();
+        for (const prompt of context.prompts) byId.set(prompt.identifier, prompt);
         const entries = this.entries(context, byId);
         this.host.noteScan?.(entries.length);
         const meta = this.meta(context);
@@ -654,8 +655,11 @@ export class PresetEntryGroups {
         this.renderToolbar(list, context, meta);
         if (!list.classList.contains('cla-preset-readable')) list.classList.add('cla-preset-readable');
         const known = new Set(entries.map(prompt => prompt.identifier));
-        const displayEntries = [...entries, ...[...rows.keys()].filter(id => !known.has(id)).map(identifier => byId.get(identifier) || { identifier, name: identifier })];
-        const orderEntries = new Map(context.order.map(item => [item.identifier, item]));
+        const extra = [];
+        for (const identifier of rows.keys()) {
+            if (!known.has(identifier)) extra.push(byId.get(identifier) || { identifier, name: identifier });
+        }
+        const orderEntries = this.filter === 'all' ? null : new Map(context.order.map(item => [item.identifier, item]));
         const visible = (prompt, groupNames = '') => {
             const id = prompt.identifier;
             return (!query || [prompt.name, prompt.content, groupNames].some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query)))
@@ -665,14 +669,14 @@ export class PresetEntryGroups {
         if (this.rawOrder) {
             if (this.groupedDrag || this.folderNodes.size) this.clearDisplay();
             if (!list.classList.contains('cla-preset-readable')) list.classList.add('cla-preset-readable');
-            for (const prompt of displayEntries) {
+            for (const prompt of extra.length ? entries.concat(extra) : entries) {
                 const row = rows.get(prompt.identifier);
                 if (row) this.setRowFiltered(row, !visible(prompt));
             }
         } else {
             if (!list.classList.contains('cla-preset-grouped-list')) list.classList.add('cla-preset-grouped-list');
             list.classList.toggle('cla-preset-hide-markers', !meta.showMarkers && !filtering);
-            const displayLayout = [...layout, ...displayEntries.slice(entries.length).map(entry => ({ entry }))];
+            const displayLayout = extra.length ? layout.concat(extra.map(entry => ({ entry }))) : layout;
             const alive = new Set();
             const endAnchors = new Set();
             const expanded = this.expanded(context);
@@ -688,8 +692,9 @@ export class PresetEntryGroups {
                         this.rowMembership.set(row, owner ? [node.attachedTo] : ancestors);
                         if (owner && row.dataset.claPresetAttached !== node.attachedTo) row.dataset.claPresetAttached = node.attachedTo;
                         else if (!owner && row.hasAttribute('data-cla-preset-attached')) delete row.dataset.claPresetAttached;
-                        if (node.unassignedSection !== undefined) row.dataset.claPresetStandaloneRow = node.unassignedSection;
-                        else if (row.hasAttribute('data-cla-preset-standalone-row')) delete row.dataset.claPresetStandaloneRow;
+                        if (node.unassignedSection !== undefined) {
+                            if (row.dataset.claPresetStandaloneRow !== node.unassignedSection) row.dataset.claPresetStandaloneRow = node.unassignedSection;
+                        } else if (row.hasAttribute('data-cla-preset-standalone-row')) delete row.dataset.claPresetStandaloneRow;
                         if (node.marker && !row.hasAttribute('data-cla-preset-marker')) row.dataset.claPresetMarker = '';
                         else if (!node.marker && row.hasAttribute('data-cla-preset-marker')) delete row.dataset.claPresetMarker;
                         const match = visible(byId.get(node.entry.identifier) || node.entry, owner ? owner.folder.name : groupNames);
@@ -733,7 +738,8 @@ export class PresetEntryGroups {
                     record = { element }; this.unassignedNodes.set(id, record); unassignedRecords.set(element, record);
                 }
                 if (record.element.nextElementSibling !== first) first.before(record.element);
-                record.matches = matches; record.element.hidden = !matches;
+                record.matches = matches;
+                if (record.element.hidden !== !matches) record.element.hidden = !matches;
             }
             for (const [id, record] of this.unassignedNodes) if (!standalone.has(id)) {
                 record.element.remove(); this.unassignedNodes.delete(id);
@@ -756,7 +762,7 @@ export class PresetEntryGroups {
         }
         this.host.selection?.render(); this.watchStatus(list, context);
         list.classList.toggle('cla-preset-compact', meta.compactRows);
-        list.dataset.claPresetDensity = meta.compactDensity;
+        if (list.dataset.claPresetDensity !== meta.compactDensity) list.dataset.claPresetDensity = meta.compactDensity;
         this.configureNameFit(meta.fitNames);
     }
     syncSortable() {

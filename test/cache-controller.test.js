@@ -328,3 +328,17 @@ test('overlapping cache starts share metadata and only the latest start configur
     assert.equal(checks, 1);
     assert.equal(c.state, 'native-http-cache');
 });
+
+test('an authentication challenge or rate limit on static probes never starts another worker request', async () => {
+    for (const status of [401, 403, 429, 503]) {
+        const controller = new CacheController({ detectIOSStandalone: () => false, fetchImpl: async url => {
+            if (url.endsWith('/health')) return Response.json({ ok: true, version: CLIENT_VERSION, settingsCompression: true });
+            if (url === '/script.js') return new Response(null, { status, headers: status === 503 ? { 'Retry-After': '120' } : {} });
+            return new Response(null);
+        } });
+        controller.isSupported = () => true;
+        controller.register = () => assert.fail('worker script requested after an unsuccessful probe');
+        controller.retireIncompatibleWorker = () => assert.fail('a temporary refusal must not evict working caches');
+        assert.equal(await controller.startAfterLogin(), null);
+    }
+});

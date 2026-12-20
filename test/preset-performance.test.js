@@ -6,7 +6,7 @@ import { PresetRowIndex } from '../modules/preset-row-index.js';
 import { hookPresetMethod } from '../modules/preset-method-hooks.js';
 import { withPresetHandleBatch } from '../modules/preset-sortable-setup.js';
 
-test('one-preset layout cache detects in-place names/order/metadata, while replacing equal arrays reuses layout', () => {
+test('layout cache detects in-place names/order/metadata, while replacing equal arrays reuses layout', () => {
     const cache = new PresetLayoutCache();
     const entries = [{ identifier:'a',name:'↓Test↓',content:'large text' },{ identifier:'b',name:'body' },{identifier:'c',name:'↑Test↑'}];
     const meta = { manual:[],names:{},hidden:[],showMarkers:false };
@@ -23,6 +23,29 @@ test('one-preset layout cache detects in-place names/order/metadata, while repla
     meta.automaticSubgroups=true; assert.notEqual(cache.get(entries,meta,'A'),name);
     const old=cache.layout;assert.notEqual(cache.get(entries,meta,'B'),old);
     cache.clear();assert.equal(cache.layout,null);assert.equal(cache.key,null);
+});
+
+test('switching back reuses only validated structure, with two slots and no bodies', () => {
+    const cache = new PresetLayoutCache();
+    const meta = { manual: [], autoContinue: true };
+    const entries = ['↓Group↓', 'entry', '↑Group↑', 'tail'].map((name, i) =>
+        ({ identifier: String(i), name, content: 'private text', extensions: { value: 'private field' } }));
+    const a = cache.get(entries, meta, 'A');
+    const b = cache.get(entries, meta, 'B');
+    assert.notEqual(a, b);
+    const edited = structuredClone(entries);
+    edited[1].content = 'updated text';
+    assert.equal(cache.get(edited, meta, 'A'), a);
+    assert.equal(cache.get(entries, meta, 'B'), b);
+    edited[3].content = ' ';
+    const updated = cache.get(edited, meta, 'A');
+    assert.notEqual(updated, a);
+    assert.deepEqual(updated[0].attachedIds, []);
+    assert.doesNotMatch(JSON.stringify(cache), /private|updated text/);
+    cache.get(entries, meta, 'C');
+    assert.notEqual(cache.get(entries, meta, 'B'), b);
+    cache.clear();
+    assert.equal(cache.previous, null);
 });
 
 test('layout cache tracks body presence and native marker flags without retaining body text', () => {

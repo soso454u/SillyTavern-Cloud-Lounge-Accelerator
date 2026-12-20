@@ -111,3 +111,63 @@ test('a hidden drawer schedules no row preview and invalidates an in-flight row 
     f.preview.schedule();
     assert.equal(f.preview.previewCells.size, 0);
 });
+
+test('editing only the draft skips other rows, pending native changes still get a full pass', async t => {
+    const { preview, manager, prompt, fields, requests, setModel } = await fixture(t);
+    preview.delay = 0;
+    fields.prompt.id = 'completion_prompt_manager_popup_entry_form_prompt';
+    const other = { identifier: 'other', role: 'user', content: 'x'.repeat(10000) };
+    manager.serviceSettings.prompts.push(other);
+    const row = manager.listElement.children[0];
+    manager.listElement.children.push({ ...row, dataset: { pmIdentifier: 'other' } });
+    preview.track('other');
+    manager.loadPromptIntoEditForm(prompt);
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const edit = value => {
+        fields.prompt.value = value;
+        preview.onInput({ target: fields.prompt });
+    };
+    await tick();
+    assert.equal(requests.length, 2);
+    edit('next');
+    await tick();
+    assert.deepEqual(requests.slice(2), [{ role: 'system', content: 'next' }]);
+    await manager.renderPromptManagerListItems();
+    edit('new');
+    await tick();
+    assert.deepEqual(requests.slice(3).map(m => m.role), ['system', 'user']);
+    setModel('another');
+    edit('new');
+    await tick();
+    assert.deepEqual(requests.slice(5).map(m => m.role), ['system', 'user']);
+});
+
+test('redraw during counting reuses the exact result without painting the superseded view', async t => {
+    const { preview, manager, prompt, fields, rowPreview } = await fixture(t);
+    manager.loadPromptIntoEditForm(prompt);
+    let calls = 0, finish;
+    preview.count = () => ++calls === 1 ? new Promise(resolve => { finish = resolve; }) : 42;
+    const pending = preview.refresh();
+    await manager.renderPromptManagerListItems();
+    finish(15);
+    await pending;
+    assert.equal(rowPreview(), undefined);
+    await preview.refresh();
+    assert.equal(rowPreview(), '15');
+    assert.equal(calls, 1);
+    fields.role.value = 'user';
+    await preview.refresh();
+    assert.equal(calls, 2);
+    assert.equal(rowPreview(), '42');
+});
+
+test('rows with native counts skip prompt lookups and raw tokenization', async t => {
+    const { preview, manager, cell, requests } = await fixture(t);
+    preview.track('id');
+    cell.setAttribute('data-pm-tokens', '600');
+    let lookups = 0;
+    manager.getPromptById = () => { lookups++; };
+    await preview.refresh();
+    assert.equal(lookups, 0);
+    assert.equal(requests.length, 0);
+});

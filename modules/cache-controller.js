@@ -136,11 +136,13 @@ export class CacheController {
         return isCloudMoonWorker(registration, location.href);
     }
 
-    async register() {
+    async register({ nativeCache = false } = {}) {
         if (!await this.probe()) return null;
         const existing = await this.findRegistration({ refresh: true });
         if (existing && !this.isOurs(existing)) throw new Error('站点根路径已有其他 Service Worker，未覆盖');
-        this.registration = await navigator.serviceWorker.register(`${API_BASE}/service-worker.js?v=${CLIENT_VERSION}`, {
+        const settings = this.health?.settingsCompression === true && serverVersionMatchesClient(this.health.version);
+        const mode = settings ? '&settings=1' + (nativeCache ? '&static=0' : '') : '';
+        this.registration = await navigator.serviceWorker.register(`${API_BASE}/service-worker.js?v=${CLIENT_VERSION}${mode}`, {
             scope: '/',
             updateViaCache: 'none',
         });
@@ -152,9 +154,13 @@ export class CacheController {
         try {
             const responses = await Promise.all(HTTP_CACHE_PROBE_URLS.map(url =>
                 readStatus(this.fetchImpl, url, { head: true, signal: this.#readController?.signal })));
+            // A refusal is not evidence of a cache miss. Do not follow it
+            // with a worker script download or remove an existing worker.
+            if (responses.some(({ response }) => [401, 403, 407, 429].includes(response.status)
+                || (!response.ok && response.headers?.has?.('Retry-After')))) return null;
             return responses.every(({ response }) => response.ok && hasReliableNativeHttpCache(response.headers));
         } catch {
-            return false;
+            return null;
         }
     }
 
@@ -241,8 +247,13 @@ export class CacheController {
         }
         const nativeCache = await this.probeNativeHttpCache();
         if (generation !== this.#generation) return null;
+        if (nativeCache === null) {
+            this.onStatus?.('cache', '本次跳过缓存更新');
+            return null;
+        }
         if (nativeCache) {
-            await this.changeWorker(() => generation === this.#generation && this.retireIncompatibleWorker());
+            await this.changeWorker(() => generation === this.#generation && (health.settingsCompression === true
+                ? this.register({ nativeCache: true }) : this.retireIncompatibleWorker()));
             if (generation !== this.#generation) return null;
             this.state = 'native-http-cache';
             this.onStatus?.('cache', '原生缓存');
