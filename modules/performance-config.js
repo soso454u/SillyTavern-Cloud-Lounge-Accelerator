@@ -7,11 +7,12 @@ export class PerformanceConfigController {
     constructor({
         getRequestHeaders = () => ({ 'Content-Type': 'application/json' }),
         fetchImpl = (...args) => fetch(...args),
-        now = () => Date.now(),
+        now = () => Date.now(), requests,
     } = {}) {
         this.getRequestHeaders = getRequestHeaders;
         this.fetchImpl = fetchImpl;
         this.now = now;
+        this.requests = requests;
         this.status = null;
         this.statusReadAt = -Infinity;
         this.pendingRefresh = null;
@@ -33,7 +34,7 @@ export class PerformanceConfigController {
         const pendingRestart = this.status?.restartRequired === true;
         let status;
         try {
-            const { response, payload } = await readStatus(this.fetchImpl, API_URL, { signal: this.controller?.signal });
+            const { response, payload } = await readStatus(this.fetchImpl, API_URL, { requests: this.requests, signal: this.controller?.signal });
             if (!response.ok || !payload.ok) throw new Error(payload.error || '服务端插件未连接');
             status = { available: true, ...payload, restartRequired: pendingRestart || payload.restartRequired === true };
         } catch (error) {

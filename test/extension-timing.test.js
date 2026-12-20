@@ -2,16 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { StartupDiagnostics } from '../modules/startup-diagnostics.js';
 import { accelerationStatus, extensionTiming, readyTiming } from '../modules/extension-timing.js';
-import { CLIENT_VERSION } from '../client-core.js';
 
-test('settings diagnostics require a fresh matching worker reply even with browser static caching', async () => {
-    const stats = { settings: 'br', version: CLIENT_VERSION, compression: true };
-    const controller = { stats, refreshStats: async () => null, getStatus: () => ({ cache: '原生缓存' }) };
-    assert.doesNotMatch((await accelerationStatus(controller)).settings, /16 MiB/);
-    controller.refreshStats = async () => stats;
-    assert.deepEqual(await accelerationStatus(controller), { cache: '原生缓存', settings: '云月大窗口 Brotli（16 MiB）' });
-    stats.version = 'old';
-    assert.doesNotMatch((await accelerationStatus(controller)).settings, /16 MiB/);
+test('a legacy worker reply cannot advertise settings compression', async () => {
+    const controller = { refreshStats: async () => ({ settings: 'br', compression: true }), getStatus: () => ({ cache: '原生缓存' }) };
+    assert.deepEqual(await accelerationStatus(controller), { cache: '原生缓存', settings: '酒馆原生读取' });
 });
 
 test('join parallel styles and modules without charging the next interval to a hook or retaining local names', () => {

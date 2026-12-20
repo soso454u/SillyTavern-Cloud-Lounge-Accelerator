@@ -3,6 +3,7 @@ import { AvatarLoading } from './avatar-loading.js';
 import { MiniFeatures } from './mini-features.js';
 import { MiniFeatureRegions } from './mini-feature-regions.js';
 // Loaded after APP_READY so these dependencies cannot hold up extension activation.
+import { OptionalRequests } from './status-read.js';
 import { CacheController } from './cache-controller.js';
 import { InteractionOptimizer } from './interaction-optimizer.js';
 import { PerformanceConfigController } from './performance-config.js';
@@ -34,6 +35,7 @@ export function createDeferredRuntime({
     scriptApi,
 }) {
     let miniFeatures, streamingRender;
+    const requests = new OptionalRequests();
     const interruptFollow = () => {
         chatOptimizer?.position.cancel();
         streamingRender?.noteScrollInput();
@@ -158,9 +160,9 @@ export function createDeferredRuntime({
     } });
     return {
         miniFeatures,
-        cacheController: new CacheController({ onStatus }),
+        cacheController: new CacheController({ requests, onStatus }),
         interactionOptimizer: new InteractionOptimizer({ isGenerating, eventSource, eventTypes, toggleDrawer: scriptApi?.doNavbarIconClick, onStatus }),
-        performanceConfig: new PerformanceConfigController({ getRequestHeaders }),
+        performanceConfig: new PerformanceConfigController({ requests, getRequestHeaders }),
         regexRefresh,
         streamingRender,
         chatScrollActivity,

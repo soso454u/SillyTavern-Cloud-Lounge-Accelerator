@@ -47,6 +47,19 @@ test('probes representative CSS and JavaScript without passing through a GET wor
     assert.equal(requests.every(request => request.init.cache === 'no-store'), true);
 });
 
+test('a refusal on the first static probe stops the second probe and registration', async () => {
+    const calls = [];
+    const c = new CacheController({ detectIOSStandalone: () => false, fetchImpl: async url => {
+        calls.push(url);
+        return url.endsWith('/health') ? Response.json({ ok: true, version: CLIENT_VERSION }) : new Response(null, { status: 429 });
+    } });
+    c.isSupported = () => true;
+    c.register = () => assert.fail('registration after a refusal');
+    await c.startAfterLogin();
+    assert.equal(calls.length, 2);
+    assert.equal(c.state, 'skipped');
+});
+
 test('keeps worker caching unless every representative asset has a fresh native policy', async () => {
     const controller = new CacheController({
         fetchImpl: async url => ({
@@ -331,7 +344,7 @@ test('overlapping cache starts share metadata and only the latest start configur
 
 test('upgrade waits for the new worker before sending the signature', async t => {
     const url = 'https://example.test/api/plugins/cloud-lounge-accelerator/service-worker.js?v=';
-    const next = Object.assign(new EventTarget(), { scriptURL: url + CLIENT_VERSION + '&settings=1', state: 'installing' });
+    const next = Object.assign(new EventTarget(), { scriptURL: url + CLIENT_VERSION, state: 'installing' });
     const previous = { scriptURL: url + 'old', state: 'activated' };
     const registration = { active: previous, installing: next };
     const controller = new CacheController({ detectIOSStandalone: () => false });

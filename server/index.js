@@ -1,7 +1,6 @@
 import { ACCELERATOR_VERSION, createServiceWorkerSource } from './worker-template.js';
 import { lazyCapability, readPerformanceSettings, resolveConfigPath, writePerformanceSetting } from './performance-config.js';
 import { createRuntimeReader } from './runtime-info.js';
-import { installSettingsCompression } from './settings-compression.js';
 import { constants } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 
@@ -50,7 +49,6 @@ export async function init(router) {
         singleUserAdmin: process.env.CLA_RESOURCE_SINGLE_USER_ADMIN === 'true',
         externalRoots: resources.parseExternalRoots(process.env.CLA_RESOURCE_EXTERNAL_DIRS),
     });
-    const settingsCompression = await installSettingsCompression(router, ACCELERATOR_VERSION);
 
     router.get('/health', async (request, response) => {
         noStore(response);
@@ -60,7 +58,6 @@ export async function init(router) {
             ok: true,
             id: info.id,
             version: ACCELERATOR_VERSION,
-            settingsCompression,
             workerPath: `/api/plugins/${info.id}/service-worker.js`,
             basicAuthMode: runtime.basicAuthMode === true || /^Basic\s/i.test(authorization),
             appSignature: runtime.appSignature,
@@ -93,15 +90,14 @@ export async function init(router) {
         });
     });
 
-    router.get('/service-worker.js', (request, response) => {
+    router.get('/service-worker.js', (_request, response) => {
         response.set({
             'Cache-Control': 'no-store, max-age=0',
             'Content-Type': 'application/javascript; charset=utf-8',
             'Service-Worker-Allowed': '/',
             'X-Content-Type-Options': 'nosniff',
         });
-        const enable = settingsCompression && request.query?.v === ACCELERATOR_VERSION && request.query.settings === '1';
-        response.send(enable ? createServiceWorkerSource({ settings: true, staticCache: request.query.static !== '0' }) : workerSource);
+        response.send(workerSource);
     });
 }
 

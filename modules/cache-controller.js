@@ -66,11 +66,12 @@ export class CacheController {
     #readController;
 
     constructor({
-        onStatus = null,
+        onStatus = null, requests,
         detectIOSStandalone = isIOSStandalone,
         fetchImpl = (...args) => fetch(...args),
     } = {}) {
         this.onStatus = onStatus;
+        this.requests = requests;
         this.detectIOSStandalone = detectIOSStandalone;
         this.fetchImpl = fetchImpl;
         this.registration = undefined;
@@ -103,7 +104,7 @@ export class CacheController {
     async readHealth(isCurrent) {
         this.health = null;
         try {
-            const { response, payload } = await readStatus(this.fetchImpl, `${API_BASE}/health`, { signal: this.#readController?.signal });
+            const { response, payload } = await readStatus(this.fetchImpl, `${API_BASE}/health`, { requests: this.requests, signal: this.#readController?.signal });
             if (!isCurrent()) return null;
             if (!response.ok) {
                 this.backendMissing = response.status === 404;
@@ -136,7 +137,7 @@ export class CacheController {
         return isCloudMoonWorker(registration, location.href);
     }
 
-    async register({ nativeCache = false } = {}) {
+    async register() {
         const generation = this.#generation;
         if (!await this.probe()) return null;
         const existing = await this.findRegistration({ refresh: true });
@@ -145,9 +146,9 @@ export class CacheController {
             this.state = 'occupied';
             throw new Error('站点根路径已有其他 Service Worker，未覆盖');
         }
-        const settings = this.health?.settingsCompression === true && serverVersionMatchesClient(this.health.version);
-        const mode = settings ? '&settings=1' + (nativeCache ? '&static=0' : '') : '';
-        const url = `${API_BASE}/service-worker.js?v=${CLIENT_VERSION}${mode}`;
+        const url = `${API_BASE}/service-worker.js?v=${CLIENT_VERSION}`;
+        if (existing?.active?.state === 'activated' && !existing.installing && !existing.waiting
+            && existing.active.scriptURL === new URL(url, location.href).href) return existing;
         this.registration = await navigator.serviceWorker.register(url, {
             scope: '/',
             updateViaCache: 'none',
@@ -181,14 +182,17 @@ export class CacheController {
     }
 
     async probeNativeHttpCache() {
-        const results = await Promise.all(HTTP_CACHE_PROBE_URLS.map(url =>
-            readStatus(this.fetchImpl, url, { head: true, signal: this.#readController?.signal }).catch(() => null)));
-        const responses = results.filter(Boolean).map(item => item.response);
-        // Always honor an explicit refusal, even if the other probe failed.
-        if (responses.some(r => [401, 403, 407, 429].includes(r.status)
-            || (!r.ok && r.headers?.has?.('Retry-After')))) return null;
-        if (responses.some(r => r.ok && !hasReliableNativeHttpCache(r.headers))) return false;
-        return responses.length === results.length ? responses.every(r => r.ok) : null;
+        const signal = this.#readController?.signal;
+        let reliable = true, incomplete = false;
+        for (const url of HTTP_CACHE_PROBE_URLS) {
+            const result = await readStatus(this.fetchImpl, url, { head: true, signal, requests: this.requests }).catch(() => null);
+            if (signal?.aborted || this.requests?.paused()) return null;
+            if (!result) { incomplete = true; continue; }
+            const r = result.response;
+            if ([401, 403, 407, 429].includes(r.status) || (!r.ok && r.headers?.has?.('Retry-After'))) return null;
+            if (!r.ok || !hasReliableNativeHttpCache(r.headers)) reliable = false;
+        }
+        return incomplete && reliable ? null : reliable;
     }
 
     workerFor(registration) {
@@ -282,11 +286,10 @@ export class CacheController {
             return null;
         }
         try {
-            const needsWorker = !nativeCache || health.settingsCompression === true;
-            await this.changeWorker(() => generation === this.#generation && (needsWorker
-                ? this.register({ nativeCache }) : this.retireIncompatibleWorker()));
+            await this.changeWorker(() => generation === this.#generation && (nativeCache
+                ? this.retireIncompatibleWorker() : this.register()));
             if (generation !== this.#generation) return null;
-            if (needsWorker) await this.message('VERSION_SIGNATURE', { signature: this.readVersionSignature() });
+            if (!nativeCache) await this.message('VERSION_SIGNATURE', { signature: this.readVersionSignature() });
         } catch (error) {
             if (generation !== this.#generation) return null;
             if (this.state !== 'occupied') this.state = 'failed';

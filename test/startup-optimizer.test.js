@@ -10,7 +10,7 @@ test('joins simultaneous reads only, returns fresh results and never masks a lat
     const read = () => optimizer.fetchReusable(async () => {
         if (++calls === 3) throw Error('offline');
         return Response.json([{ version: calls }]);
-    }, '/api/chats/recent', {}, '', 'same');
+    }, '/scripts/extensions/regex/editor.html', {}, '', 'same');
     const [a, b] = await Promise.all([read(), read()]);
     assert.notEqual(a, b);
     assert.deepEqual(await a.json(), await b.json());
@@ -87,7 +87,7 @@ test('startup events and reconnect never hide the loader or recover / clear a ch
         // APP_READY with a blank chat, then a role switch and reconnection.
         await eventSource.emit('ready');
         assert.equal([...events.values()].flat().length, 0, 'startup releases all of its event subscribers');
-        assert.equal(window.fetch === nativeFetch, !startupFeatures);
+        assert.equal(window.fetch, nativeFetch, 'both modes release the coordinator when startup completes');
         if (startupFeatures) {
             optimizer.entries.set('fixture', {});
             optimizer.start({ startupFeatures: false, observeStartup: false });
@@ -174,7 +174,7 @@ test('completed startup diagnostics do not inspect later native fetch responses'
     window.fetch = optimizer.nativeFetch;
 });
 
-test('character writes invalidate pending reads without session leakage', async t => {
+test('character writes do not touch pending static reads', async t => {
     const originalWindow = globalThis.window, originalLocation = globalThis.location;
     globalThis.location = { href: 'https://example.test/' };
     globalThis.window = { fetch: async () => new Response('ok') };
@@ -187,7 +187,7 @@ test('character writes invalidate pending reads without session leakage', async 
     const pending = optimizer.fetchReusable(() => gate, '/test', {}, '', 'fixture');
     assert.equal(optimizer.entries.size, 1);
     await window.fetch('/api/characters/import', { method: 'POST' });
-    assert.equal(optimizer.entries.size, 0);
+    assert.equal(optimizer.entries.size, 1);
     finish(new Response('ok'));
     assert.equal(await (await pending).text(), 'ok');
     optimizer.stop();
@@ -211,14 +211,14 @@ test('coalesces only equivalent same-origin reads and respects cancellation, cre
     globalThis.window = { fetch: async () => new Response(String(++count)) };
     const optimizer = new StartupOptimizer({});
     t.after(() => { optimizer.stop(); Object.assign(globalThis, { window, location }); });
-    optimizer.start({ observeStartup: false });
-    const path = '/api/chats/recent';
-    const read = (options = {}, url = path) => globalThis.window.fetch(url, { method: 'POST', body: '{}', ...options }).then(r => r.text());
+    optimizer.start();
+    const path = '/scripts/extensions/regex/editor.html';
+    const read = (options = {}, url = path) => globalThis.window.fetch(url, { method: 'GET', ...options }).then(r => r.text());
     const controller = new AbortController();
     assert.deepEqual(await Promise.all([read(), read(), read({ credentials: 'omit' }),
         read({ headers: { 'X-CSRF-Token': 'other' } }), read({ signal: controller.signal }),
         read({}, 'https://remote.test' + path), read({}, 'https://remote.test' + path),
-        read({}, '/api/characters/import'), read()]), ['1','1','2','3','4','5','6','7','8']);
+        read({}, '/api/extensions/discover'), read({}, '/api/extensions/discover')]), ['1','1','2','3','4','5','6','7','8']);
     assert.equal(optimizer.entries.size, 0);
 });
 
@@ -278,10 +278,11 @@ test('authentication, extension writes, generation and chat saves return the nat
     optimizer.installFetchCoordinator();
     for (const path of ['/login', '/csrf-token', '/api/users/login', '/api/extensions/update', '/generate',
         '/api/backends/chat-completions/generate', '/api/backends/text-completions/generate',
-        '/api/chats/save', '/api/chats/group/save']) {
+        '/api/chats/save', '/api/chats/group/save', '/api/settings/get', '/api/settings/save',
+        '/api/chats/recent', '/api/chats/recent', '/api/characters/edit', '/api/extensions/discover']) {
         const options = { method: ['/login', '/csrf-token'].includes(path) ? 'GET' : 'POST' };
         assert.equal(window.fetch(path, options), promise, path);
         assert.equal(calls.at(-1)[1], options);
     }
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, 15);
 });

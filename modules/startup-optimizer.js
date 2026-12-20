@@ -49,7 +49,7 @@ export class StartupOptimizer {
         this.onStatus = onStatus;
         this.diagnostics = diagnostics || new StartupDiagnostics({
             eventSource, eventTypes,
-            onComplete: () => { if (!this.startupFeatures) this.restoreFetchCoordinator(); },
+            onComplete: () => this.restoreFetchCoordinator(),
         });
         this.nativeFetch = null;
         this.fetchWrapper = null;
@@ -73,7 +73,7 @@ export class StartupOptimizer {
         }
         this.started = true;
         if (wasEnabled && !this.startupFeatures) this.clearReusableRequests();
-        if (this.startupFeatures || (this.diagnostics.started && !this.diagnostics.completed)) {
+        if (this.diagnostics.started && !this.diagnostics.completed) {
             this.installFetchCoordinator();
         } else {
             this.restoreFetchCoordinator();
@@ -94,28 +94,26 @@ export class StartupOptimizer {
         const diagnosticsActive = () => this.diagnostics.started && !this.diagnostics.completed;
         const nativeFetch = (input, init, initiator = '') =>
             diagnosticsActive() ? measureFetch(input, init, initiator) : originalFetch(input, init);
-        const measureFetch = async (input, init, initiator) => {
+        const measureFetch = (input, init, initiator) => {
             const startedAt = performance.now();
-            let response;
-            try {
-                return response = await originalFetch(input, init);
-            } finally {
+            const promise = originalFetch(input, init);
+            const record = response => {
                 try {
                     this.diagnostics.noteRequest({
-                        input, initiator,
-                        method: init?.method || input?.method,
+                        input, initiator, method: init?.method || input?.method,
                         durationMs: performance.now() - startedAt,
-                        status: response?.status,
-                        failed: !response,
+                        status: response?.status, failed: !response,
                         responseBytes: response?.headers?.get?.('content-length'),
                         contentEncoding: response?.headers?.get?.('content-encoding'),
                     });
-                } catch { /* Diagnostics must not replace a native result or failure. */ }
-            }
+                } catch { /* Diagnostics never replace a native result. */ }
+            };
+            promise.then(record, () => record());
+            return promise;
         };
         this.nativeFetch = previousFetch;
         const fetchWrapper = (input, init) => {
-            if (this.fetchWrapper !== fetchWrapper || (!this.startupFeatures && !diagnosticsActive())) {
+            if (this.fetchWrapper !== fetchWrapper || !diagnosticsActive()) {
                 return originalFetch(input, init);
             }
             let descriptor;
@@ -126,21 +124,15 @@ export class StartupOptimizer {
             }
             const { pathname } = descriptor.url;
             // Preserve the exact host promise, including cancellation and errors.
-            // Drop pending read references before a session change or a save.
             if (pathname === '/login' || pathname === '/csrf-token' || pathname.endsWith('/generate')
                 || /^\/api\/(?:users|backends)\//.test(pathname)
                 || (descriptor.method === 'POST' && (pathname.startsWith('/api/extensions/')
                     || pathname === '/api/chats/save' || pathname === '/api/chats/group/save'))) {
-                if (descriptor.method === 'POST') this.clearReusableRequests();
                 return originalFetch(input, init);
             }
             const initiator = diagnosticsActive() ? sourceGroup(pathname, this.diagnostics) : '';
             if (!this.startupFeatures) return nativeFetch(input, init, initiator);
             const policy = classifyStartupRequest({ pathname, method: descriptor.method });
-            if (policy === 'invalidate') {
-                this.clearReusableRequests();
-                return nativeFetch(input, init, initiator).finally(() => this.clearReusableRequests());
-            }
             if (policy !== 'reuse') return nativeFetch(input, init, initiator);
             const key = describeReusableRequest(descriptor, init);
             if (!key) return nativeFetch(input, init, initiator);

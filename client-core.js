@@ -1,4 +1,4 @@
-export const CLIENT_VERSION = '2.8.12';
+export const CLIENT_VERSION = '2.8.13';
 
 export const normalizeEmptyReplyRetryCount = value => Number.isFinite(value) ? Math.max(1, Math.round(value)) : 3;
 
@@ -96,18 +96,8 @@ export function selectLiveMessageIndexes(visibility, { generating = false, fallb
 }
 
 export function classifyStartupRequest({ pathname = '', method = 'GET' } = {}) {
-    const verb = String(method).toUpperCase();
-    if (pathname === '/api/chats/recent' && verb === 'POST') return 'reuse';
-    if (verb === 'POST' && (
-        /^\/api\/chats\/(?:delete|rename|import|group\/(?:delete|import))$/.test(pathname)
-        || /^\/api\/groups\/(?:create|edit|delete)$/.test(pathname)
-    )) return 'invalidate';
-    if (verb === 'GET' && (
-        pathname === '/version' || pathname === '/api/extensions/discover'
-        || /^\/scripts\/extensions\/.+\.(?:html|css|json)$/.test(pathname)
-    )) return 'reuse';
-    if (/^\/api\/(?:characters|avatars|backgrounds)\/(?:create|edit|delete|rename|upload|import|duplicate)/.test(pathname)) return 'invalidate';
-    return 'native';
+    return String(method).toUpperCase() === 'GET' && /^\/scripts\/extensions\/.+\.(?:html|css|json)$/.test(pathname)
+        ? 'reuse' : 'native';
 }
 
 export function detectSwipeAxis({ deltaX = 0, deltaY = 0, minimum = 12, ratio = 1.35 } = {}) {

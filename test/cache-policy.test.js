@@ -147,6 +147,13 @@ function smallCache({ bytes = 10, entries = 700 } = {}) {
         .replace('const MAX_ENTRIES = 700;', `const MAX_ENTRIES = ${entries};`);
 }
 
+test('requests with explicit authorization bypass the public asset cache', () => {
+    const worker = workerFixture();
+    const request = new Request(origin + '/script.js', { headers: { Authorization: 'test' } });
+    worker.listeners.get('fetch')({ request, respondWith() { assert.fail('credentialed request intercepted'); } });
+    assert.equal(worker.counts.requests, 0);
+});
+
 test('authentication and rate limit responses pass through untouched without retries or cache writes', async () => {
     for (const status of [401, 403, 429]) {
         const request = staticRequest('script.js');
@@ -330,141 +337,20 @@ test('aggregate write pressure skips only the cache copy and releases the reserv
     assert.equal(await next.writing, true);
 });
 
-const settingsPath = '/api/settings/get';
-const compressedPath = '/api/plugins/cloud-lounge-accelerator/settings/get';
-function settingsRequest(path = settingsPath, body = '{}', signal) {
-    return new Request(origin + path, { method: 'POST', cache: 'no-cache', body, signal,
-        headers: { 'content-type': 'application/json', 'x-csrf-token': 'fixture' } });
-}
-
-function settingsPage(worker, clientId, path = '/') {
+test('even a legacy settings registration has no API route or settings replay after upgrade', () => {
+    const source = createServiceWorkerSource({ settings: true });
+    assert.doesNotMatch(source, /cloud-lounge-accelerator\/settings|X-CloudMoon-Settings|settingsRead|resultingClientId/i);
+    const worker = workerFixture({ source });
     const handle = worker.listeners.get('fetch');
-    handle({ resultingClientId: clientId, request: { method: 'GET', mode: 'navigate', destination: 'document', url: origin + path },
-        respondWith() { assert.fail('navigation intercepted'); } });
-    return request => {
-        let result;
-        handle({ clientId, request, respondWith(promise) { result = promise; } });
-        return result;
-    };
-}
-
-test('only the next document can route its first native settings read, without caching or affecting other APIs', async () => {
-    const source = createServiceWorkerSource({ settings: true, staticCache: false });
-    const worker = workerFixture({ source, async network(request) {
-        assert.equal(request.url, origin + compressedPath);
-        assert.equal(request.credentials, 'same-origin');
-        assert.equal(request.cache, 'no-store');
-        assert.equal(request.headers.get('x-csrf-token'), 'fixture');
-        assert.equal(request.headers.get('x-cloudmoon-settings'), ACCELERATOR_VERSION);
-        assert.equal(await request.text(), '{}');
-        return Response.json({ presets: ['A', 'B'] }, { headers: { 'x-cloudmoon-settings': ACCELERATOR_VERSION,
-            'content-encoding': 'br', 'content-length': '200', 'cache-control': 'private, no-store' } });
-    } });
-    assert.equal(settingsPage(workerFixture(), 'old')(settingsRequest()), undefined);
-    assert.equal(settingsPage(worker, 'login', '/login')(settingsRequest()), undefined);
-    assert.equal(settingsPage(worker, '')(settingsRequest()), undefined);
-    const run = settingsPage(worker, 'next');
-    assert.equal(run(staticRequest('script.js')), undefined);
-    for (const path of ['/api/users/login', '/api/chats/save', '/api/settings/save', '/api/presets/save',
-        '/api/backends/chat-completions/generate', settingsPath + '?custom=1']) {
-        assert.equal(run(settingsRequest(path)), undefined);
+    const respondWith = () => assert.fail('navigation or API intercepted');
+    handle({ resultingClientId: 'page', request: { method: 'GET', mode: 'navigate', destination: 'document', url: origin + '/' }, respondWith });
+    for (const path of ['/api/settings/get', '/api/settings/save', '/api/users/login', '/api/chats/recent',
+        '/api/chats/save', '/api/chats/group/save', '/api/backends/chat-completions/generate', '/api/extensions/discover']) {
+        const request = new Request(origin + path, { method: 'POST', cache: 'no-cache', body: '{}',
+            headers: { 'content-type': 'application/json', 'x-csrf-token': 'fixture' } });
+        handle({ clientId: 'page', request, respondWith });
+        assert.equal(request.bodyUsed, false);
     }
-    const response = await run(settingsRequest());
-    assert.deepEqual(await response.json(), { presets: ['A', 'B'] });
-    assert.equal(response.headers.get('content-encoding'), null);
-    assert.equal(response.headers.get('content-length'), null);
-    assert.equal(response.headers.get('cache-control'), 'private, no-store');
-    assert.equal(run(settingsRequest()), undefined);
-    assert.equal(worker.counts.requests, 1);
-    assert.equal(worker.counts.clones, 0);
+    assert.equal(worker.counts.requests, 0);
     assert.equal(worker.counts.writes, 0);
-});
-
-test('missing navigation client ID can use the homepage bootstrap script only once', async () => {
-    const worker = workerFixture({ source: createServiceWorkerSource({ settings: true, staticCache: false }),
-        network: () => Response.json({}, { headers: { 'X-CloudMoon-Settings': ACCELERATOR_VERSION, 'Content-Encoding': 'br', 'X-CloudMoon-Brotli': '24' } }) });
-    const script = { method: 'GET', destination: 'script', url: origin + '/script.js', referrer: origin + '/' };
-    const run = settingsPage(worker, 'doc', '/login');
-    run({ ...script, referrer: origin + '/login' });
-    assert.equal(run(settingsRequest()), undefined);
-    run(script);
-    assert.equal((await run(settingsRequest())).status, 200);
-    assert.equal((await worker.getStats('doc')).settings, 'br');
-    run(script);
-    assert.equal(run(settingsRequest()), undefined);
-    assert.equal(worker.counts.requests, 1);
-    assert.equal((await worker.getStats('other')).settings, null);
-});
-
-test('settings failures bypass the optional route without repeating auth, rate limits or cancellations', async () => {
-    const source = createServiceWorkerSource({ settings: true });
-    for (const status of [401, 403, 429, 404, 503, 200, 'network']) {
-        const paths = [];
-        const worker = workerFixture({ source, async network(request) {
-            paths.push(new URL(request.url).pathname);
-            if (request.url === origin + settingsPath) {
-                assert.equal(await request.text(), '{}');
-                assert.equal(request.headers.has('x-cloudmoon-settings'), false);
-                return new Response('original');
-            }
-            if (status === 'network') throw Error('offline');
-            return new Response('unmarked', { status });
-        } });
-        const response = await settingsPage(worker, 'page')(settingsRequest());
-        if ([401, 403, 429].includes(status)) {
-            assert.equal(response.status, status);
-            assert.deepEqual(paths, [compressedPath]);
-        } else {
-            assert.equal(await response.text(), 'original');
-            assert.deepEqual(paths, [compressedPath, settingsPath]);
-        }
-        assert.equal(settingsPage(worker, 'reload')(settingsRequest()), undefined);
-        assert.equal(worker.counts.writes, 0);
-    }
-    const controller = new AbortController();
-    const worker = workerFixture({ source, network() { controller.abort(); throw controller.signal.reason; } });
-    await assert.rejects(settingsPage(worker, 'aborted')(settingsRequest(settingsPath, '{}', controller.signal)), { name: 'AbortError' });
-    assert.equal(worker.counts.requests, 1);
-});
-
-test('custom settings bodies pass through unmodified', async () => {
-    const original = settingsRequest(settingsPath, '{"custom":true}');
-    const worker = workerFixture({ source: createServiceWorkerSource({ settings: true }), async network(request) {
-        assert.equal(request, original);
-        assert.deepEqual(await request.json(), { custom: true });
-        return new Response('native');
-    } });
-    assert.equal(await (await settingsPage(worker, 'other')(original)).text(), 'native');
-});
-
-test('worker restarts keep the longest Retry-After and still leave login, generation and saves native', async () => {
-    const metadata = new Map();
-    const source = createServiceWorkerSource({ settings: true });
-    const paths = [];
-    const start = () => workerFixture({ source, metadata, network(request) {
-        const path = new URL(request.url).pathname;
-        paths.push(path);
-        return path === compressedPath
-            ? new Response('private error', { status: 429, headers: { 'Retry-After': '300' } })
-            : new Response('native');
-    } });
-    const first = start();
-    const until = Date.now() + 300000;
-    const denied = await settingsPage(first, 'first')(settingsRequest());
-    assert.equal(denied.status, 429);
-    const reload = settingsPage(start(), 'reload');
-    for (const path of ['/api/users/login', '/api/backends/chat-completions/generate',
-        '/api/chats/save', '/api/chats/group/save', '/api/settings/save']) {
-        assert.equal(reload(settingsRequest(path)), undefined);
-    }
-    const result = await reload(settingsRequest());
-    assert.deepEqual(paths, [compressedPath, settingsPath]);
-    assert.equal(await result.text(), 'native');
-    assert.equal(metadata.size, 1);
-    const [value] = metadata.values();
-    assert.match(value, /^\d+$/);
-    assert.ok(Number(value) >= until);
-    const [key] = metadata.keys();
-    metadata.set(key, String(Date.now() - 1));
-    assert.equal((await settingsPage(start(), 'later')(settingsRequest())).status, 429);
 });

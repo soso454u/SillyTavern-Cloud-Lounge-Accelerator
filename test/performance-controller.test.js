@@ -79,6 +79,39 @@ test('weak networks retry a transient GET once but never retry saves or authoriz
     assert.equal(calls, 7);
 });
 
+test('a server refusal pauses only optional work, respects Retry-After and never queues a replay', async t => {
+    const { OptionalRequests, readStatus } = await import('../modules/status-read.js');
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const data = new Map();
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+        getItem: key => data.get(key), setItem: (key, value) => data.set(key, value),
+    } });
+    t.after(() => {
+        if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+        else delete globalThis.localStorage;
+    });
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+    const requests = new OptionalRequests();
+    let calls = 0;
+    const fetchImpl = async () => {
+        calls++;
+        return calls === 1 ? new Response(null, { status: 429, headers: { 'Retry-After': '180' } })
+            : Response.json({ ok: true });
+    };
+    await readStatus(fetchImpl, '/health', { requests });
+    const controller = new PerformanceConfigController({ requests, fetchImpl });
+    assert.equal((await controller.refresh()).available, false);
+    assert.equal(calls, 1);
+    assert.deepEqual([...data.values()], ['181000']);
+    t.mock.timers.tick(61000);
+    assert.equal(new OptionalRequests().paused(), true);
+    t.mock.timers.tick(119000);
+    assert.equal(requests.paused(), false);
+    assert.equal(calls, 1);
+    assert.equal((await controller.refresh()).available, true);
+    assert.equal(calls, 2);
+});
+
 test('metadata deadline covers the response body and cancellation prevents another attempt', async () => {
     const { readStatus } = await import('../modules/status-read.js');
     const owner = new AbortController();

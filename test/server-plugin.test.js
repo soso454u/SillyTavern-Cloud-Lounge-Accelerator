@@ -44,7 +44,8 @@ test('registers health and root-scoped worker endpoints', async () => {
     assert.equal(health.body.ok, true);
     assert.equal('webPush' in health.body, false);
     assert.equal(health.body.id, info.id);
-    assert.equal(health.body.settingsCompression, false);
+    assert.notEqual(health.body.settingsCompression, true);
+    assert.equal(routes.has('POST /settings/get'), false);
     assert.equal(typeof health.body.basicAuthMode, 'boolean');
     assert.equal(typeof health.body.appSignature, 'string');
     assert.equal(health.headers['Cache-Control'], 'no-store');

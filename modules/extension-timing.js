@@ -1,15 +1,8 @@
 import { CLIENT_VERSION } from '../client-core.js';
 
 export async function accelerationStatus(controller) {
-    const latest = await controller?.refreshStats?.();
-    const stats = latest?.version === CLIENT_VERSION ? latest : null;
-    const path = { br: '云月大窗口 Brotli（16 MiB）', route: '云月接口，未确认大窗口编码',
-        native: '原生读取', refused: '接口拒绝请求，未重试', fallback: '已回退原生读取' }[stats?.settings];
-    const cache = controller?.getStatus?.().cache || '未启用';
-    const settings = path || (stats?.compression ? '已就绪，本页无分流记录。下次正常打开首页时自动尝试'
-        : controller?.health?.settingsCompression === false ? '服务端未提供压缩接口'
-            : stats ? '当前 Worker 未启用压缩' : '未确认启用');
-    return { cache, settings };
+    await controller?.refreshStats?.();
+    return { cache: controller?.getStatus?.().cache || '未启用', settings: '酒馆原生读取' };
 }
 
 export function pageStats(controller) {
