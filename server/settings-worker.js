@@ -2,7 +2,13 @@
 // Navigation is observed, never answered. Only the new document can use its slot.
 export function createSettingsReader(version, cancelBody, metadataCache) {
     const origin = self.location.origin;
-    const starts = new Set();
+    const starts = new Map();
+    const home = url => url?.startsWith(origin + '/') && ['/', '/index.html'].includes(new URL(url).pathname);
+    function remember(id, state) {
+        if (!id) return;
+        if (!starts.has(id) && starts.size >= 32) starts.delete(starts.keys().next().value);
+        starts.set(id, state);
+    }
     const header = 'X-CloudMoon-Settings';
     const retryKey = new Request(origin + '/.cloud-lounge-settings-retry');
     let resumeAt = 0;
@@ -22,7 +28,7 @@ export function createSettingsReader(version, cancelBody, metadataCache) {
         }
     }
 
-    async function read(request) {
+    async function read(request, id) {
         const cache = await (restored ??= restorePause());
         if (!cache || Date.now() < resumeAt) return fetch(request);
         let response;
@@ -41,7 +47,9 @@ export function createSettingsReader(version, cancelBody, metadataCache) {
                 // Fetch has already decoded the stream. A fresh Response keeps
                 // the caller's original response URL without copying the body.
                 const output = new Headers(response.headers);
+                remember(id, output.get('content-encoding') === 'br' && output.get('X-CloudMoon-Brotli') === '24' ? 'br' : 'route');
                 output.delete(header);
+                output.delete('X-CloudMoon-Brotli');
                 output.delete('content-length');
                 output.delete('content-encoding');
                 return new Response(response.body, { headers: output });
@@ -58,7 +66,11 @@ export function createSettingsReader(version, cancelBody, metadataCache) {
         try {
             await cache.put(retryKey, new Response(String(resumeAt)));
         } catch { /* Retain the in-memory pause if storage is full. */ }
-        if (response && (retry || [401, 403, 407, 429].includes(response.status))) return response;
+        if (response && (retry || [401, 403, 407, 429].includes(response.status))) {
+            remember(id, 'refused');
+            return response;
+        }
+        remember(id, 'fallback');
         if (response) cancelBody(response);
         return fetch(request);
     }
@@ -66,19 +78,27 @@ export function createSettingsReader(version, cancelBody, metadataCache) {
     function onFetch(event) {
         const request = event.request;
         if (request.mode === 'navigate') {
-            if (event.resultingClientId && request.method === 'GET' && request.destination === 'document'
-                && request.url.startsWith(origin + '/') && new URL(request.url).pathname === '/' && Date.now() >= resumeAt) {
-                if (starts.size >= 32) starts.delete(starts.values().next().value);
-                starts.add(event.resultingClientId);
-            }
+            if (request.method === 'GET' && request.destination === 'document' && home(request.url)) remember(event.resultingClientId, 'pending');
             return;
         }
+        // Some navigations lack resultingClientId. Only the homepage's own
+        // entry script can supply the missing ID, never re-arm a used slot.
+        const id = event.clientId;
+        if (request.method === 'GET' && request.destination === 'script' && request.url === origin + '/script.js'
+            && !starts.has(id) && home(request.referrer)) remember(id, 'pending');
         if (request.method !== 'POST' || request.url !== origin + '/api/settings/get'
-            || !starts.delete(event.clientId) || Date.now() < resumeAt) return;
-        if (request.cache !== 'no-cache' || request.credentials !== 'same-origin' || request.integrity || request.keepalive
+            || starts.get(id) !== 'pending') return;
+        remember(id, 'native');
+        if (Date.now() < resumeAt || request.cache !== 'no-cache' || request.credentials !== 'same-origin' || request.integrity || request.keepalive
             || request.headers.has('authorization') || request.headers.has('content-encoding')
             || !request.headers.has('x-csrf-token') || request.headers.get('content-type') !== 'application/json') return;
-        event.respondWith(read(request));
+        event.respondWith(read(request, id));
     }
-    return { onFetch, ready: clientId => starts.delete(clientId) };
+    return {
+        onFetch,
+        ready(id) {
+            if (!starts.has(id) || starts.get(id) === 'pending') remember(id, null);
+        },
+        status: id => starts.get(id) || null,
+    };
 }

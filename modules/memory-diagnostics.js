@@ -1,4 +1,4 @@
-import { extensionTiming, readyTiming, pageStats } from './extension-timing.js';
+import { accelerationStatus, extensionTiming, readyTiming, pageStats } from './extension-timing.js';
 import { settingsFootprint } from './settings-footprint.js';
 
 const NODE_LIMIT = 10000;
@@ -180,6 +180,7 @@ export async function diagnosticText(runtime, {
         startup: runtime.startupOptimizer.getDiagnosticReport(),
         readyTiming: readyTiming(runtime.startupOptimizer.diagnostics?.report),
         extensionTiming: extensionTiming(runtime.startupOptimizer.diagnostics),
+        acceleration: await accelerationStatus(runtime.cacheController),
         staticCache: pageStats(runtime.cacheController),
         settingsFootprint: await settingsFootprint(scriptApi, extensionSettings),
         interaction: runtime.interactionOptimizer.getDiagnosticReport(),

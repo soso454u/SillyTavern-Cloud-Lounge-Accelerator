@@ -329,6 +329,47 @@ test('overlapping cache starts share metadata and only the latest start configur
     assert.equal(c.state, 'native-http-cache');
 });
 
+test('upgrade waits for the new worker before sending the signature', async t => {
+    const url = 'https://example.test/api/plugins/cloud-lounge-accelerator/service-worker.js?v=';
+    const next = Object.assign(new EventTarget(), { scriptURL: url + CLIENT_VERSION + '&settings=1', state: 'installing' });
+    const previous = { scriptURL: url + 'old', state: 'activated' };
+    const registration = { active: previous, installing: next };
+    const controller = new CacheController({ detectIOSStandalone: () => false });
+    const originals = ['location', 'navigator'].map(name => Object.getOwnPropertyDescriptor(globalThis, name));
+    t.after(() => ['location', 'navigator'].forEach((name, i) => {
+        if (originals[i]) Object.defineProperty(globalThis, name, originals[i]);
+        else delete globalThis[name];
+    }));
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { href: 'https://example.test/' } });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker: {
+        getRegistrations: async () => [],
+        register: async () => registration,
+    } } });
+    controller.probe = async () => (controller.health = { version: CLIENT_VERSION, settingsCompression: true });
+    controller.probeNativeHttpCache = async () => false;
+    let recipient;
+    controller.message = async () => { recipient = controller.workerFor(registration); };
+    const pending = controller.startAfterLogin();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(recipient, undefined);
+    registration.active = next;
+    registration.installing = null;
+    next.state = 'activated';
+    next.dispatchEvent(new Event('statechange'));
+    await pending;
+    assert.equal(recipient, next);
+});
+
+test('one failed HEAD does not hide an explicit no-cache policy or override a refusal', async () => {
+    for (const [status, result] of [[200, false], [429, null]]) {
+        const controller = new CacheController({ fetchImpl: async url => {
+            if (url === '/style.css') throw new TypeError('HEAD unavailable');
+            return new Response(null, { status, headers: { 'Cache-Control': 'no-cache' } });
+        } });
+        assert.equal(await controller.probeNativeHttpCache(), result);
+    }
+});
+
 test('an authentication challenge or rate limit on static probes never starts another worker request', async () => {
     for (const status of [401, 403, 429, 503]) {
         const controller = new CacheController({ detectIOSStandalone: () => false, fetchImpl: async url => {

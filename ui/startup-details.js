@@ -1,5 +1,5 @@
 import { settingsFootprint } from '../modules/settings-footprint.js';
-import { extensionTiming, readyTiming, pageStats } from '../modules/extension-timing.js';
+import { accelerationStatus, extensionTiming, readyTiming, pageStats } from '../modules/extension-timing.js';
 
 const titles = { settings: '酒馆设置', extensions: '扩展配置', openai: 'OpenAI', textgenerationwebui: '文本补全',
     novel: 'NovelAI', kobold: 'Kobold', context: '上下文', instruct: '指令', sysprompt: '系统提示词', reasoning: '推理' };
@@ -103,11 +103,14 @@ function showTiming(target, diagnostics) {
 export async function showStartupDetails(target, diagnostics, script, extensions, cacheController) {
     target.replaceChildren();
     add(target, 'small', '名称只在本页显示，复制诊断时不包含名称。');
+    const statusInfo = await accelerationStatus(cacheController);
+    if (!target.isConnected) return;
+    add(target, 'small', '启动设置 · ' + statusInfo.settings);
     const { hits, misses } = pageStats(cacheController) || {};
     const total = hits + misses;
     add(target, 'small', total > 0
         ? `本页云月静态缓存命中 ${hits}/${total}（${(100 * hits / total).toFixed(1)}%），仅统计当前 Worker 为本页处理的请求。`
-        : '暂无本页云月缓存样本。浏览器原生缓存不计入命中率。');
+        : '静态缓存 · ' + statusInfo.cache + '。暂无本页云月缓存样本。浏览器原生缓存不计入命中率。');
     showTiming(target, diagnostics);
     const status = add(target, 'div', '正在分批统计设置和预设…');
     const categories = [];

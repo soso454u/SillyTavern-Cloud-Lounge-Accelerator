@@ -30,6 +30,7 @@ export async function installSettingsCompression(router, version, root = process
             // Let it handle clients and proxies which do not negotiate Brotli.
             const read = () => settings(req, res, next);
             if (!req.acceptsEncodings('br')) return read();
+            res.set('X-CloudMoon-Brotli', '24');
             return compress(req, res, read);
         });
         return true;

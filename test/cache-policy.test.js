@@ -277,6 +277,18 @@ test('unchanged signatures retain on-demand hits and changed signatures invalida
     assert.equal(worker.counts.requests, 1);
 });
 
+test('an upgrade does not discard fresh assets a second time when only the plugin version changed', async () => {
+    const worker = workerFixture();
+    const request = staticRequest('script.js');
+    await worker.acceptVersionSignature('2.8.10:files');
+    await (await worker.cacheFirst(request)).writing;
+    await worker.acceptVersionSignature(ACCELERATOR_VERSION + ':files');
+    await worker.cacheFirst(request);
+    assert.equal(worker.counts.requests, 1);
+    await worker.acceptVersionSignature(ACCELERATOR_VERSION + ':changed');
+    assert.equal(worker.entries.size, 0);
+});
+
 test('navigation, authentication, extension management and chat requests bypass the worker', () => {
     const worker = workerFixture();
     for (const path of ['/', '/login', '/csrf-token', '/api/users/login', '/api/chats/save', '/api/chats/group/save',
@@ -366,6 +378,22 @@ test('only the next document can route its first native settings read, without c
     assert.equal(worker.counts.requests, 1);
     assert.equal(worker.counts.clones, 0);
     assert.equal(worker.counts.writes, 0);
+});
+
+test('missing navigation client ID can use the homepage bootstrap script only once', async () => {
+    const worker = workerFixture({ source: createServiceWorkerSource({ settings: true, staticCache: false }),
+        network: () => Response.json({}, { headers: { 'X-CloudMoon-Settings': ACCELERATOR_VERSION, 'Content-Encoding': 'br', 'X-CloudMoon-Brotli': '24' } }) });
+    const script = { method: 'GET', destination: 'script', url: origin + '/script.js', referrer: origin + '/' };
+    const run = settingsPage(worker, 'doc', '/login');
+    run({ ...script, referrer: origin + '/login' });
+    assert.equal(run(settingsRequest()), undefined);
+    run(script);
+    assert.equal((await run(settingsRequest())).status, 200);
+    assert.equal((await worker.getStats('doc')).settings, 'br');
+    run(script);
+    assert.equal(run(settingsRequest()), undefined);
+    assert.equal(worker.counts.requests, 1);
+    assert.equal((await worker.getStats('other')).settings, null);
 });
 
 test('settings failures bypass the optional route without repeating auth, rate limits or cancellations', async () => {

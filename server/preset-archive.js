@@ -53,11 +53,11 @@ async function contents(root, dir, signal) {
 // A missing archive stays missing until a confirmed move.
 export async function presetList(root, action, signal) {
     const relative = directoryPath(root, 'openAI_Settings');
-    if (!relative || !visibleName(relative) || !['archive', 'restore'].includes(action)) {
+    if (!relative || !visibleName(relative) || !['archive', 'restore', 'delete'].includes(action)) {
         throw new ResourceError(400, '当前环境不支持此预设操作');
     }
     const active = await folder(root, relative);
-    const archive = await folder(root, relative + '/' + ARCHIVE).catch(error => {
+    const archive = action === 'delete' ? null : await folder(root, relative + '/' + ARCHIVE).catch(error => {
         if (error.code !== 'ENOENT') throw error;
         return null;
     });
@@ -76,7 +76,7 @@ export async function presetList(root, action, signal) {
         const reason = protection?.names.get(id) || (interrupted ? '' : other ? '目标已重名' : stat.nlink !== 1n ? '存在其他硬链接' : '');
         entries.push({ name, size: Number(stat.size), stamp: stamp(stat), interrupted, reason });
     }
-    return { entries, from, to, protection };
+    return { action, entries, from, to, protection };
 }
 
 export function selectPresets(list, entries, current) {
@@ -101,15 +101,21 @@ function verifyDirectory(dir) {
 
 // Keep this metadata-only critical section synchronous with native preset saves.
 // link is exclusive (unlike rename on POSIX). Never fall back to copy/delete.
-function move(root, { from, to, protection }, entry) {
+function applyEntry(root, { action, from, to, protection }, entry) {
     verifyDirectory({ full: root.path, id: root.identity });
     verifyDirectory(from);
-    verifyDirectory(to);
+    if (action !== 'delete') verifyDirectory(to);
     if (protection && stamp(inspect(path.join(root.path, 'settings.json'))) !== protection.version) throw conflict();
     const file = entry.name + '.json';
-    const source = path.join(from.full, file), target = path.join(to.full, file);
+    const source = path.join(from.full, file);
     const before = inspect(source);
     if (!before.isFile() || stamp(before) !== entry.stamp) throw conflict();
+    if (action === 'delete') {
+        if (!protection || before.nlink !== 1n || protection.names.has(key(entry.name))) throw conflict();
+        unlinkSync(source);
+        return;
+    }
+    const target = path.join(to.full, file);
     if (!entry.interrupted) linkSync(source, target);
     if (process.platform !== 'win32') {
         const fd = openSync(to.full, 'r');
@@ -121,24 +127,26 @@ function move(root, { from, to, protection }, entry) {
     unlinkSync(source);
 }
 
-export async function movePresets(root, list, entries, signal) {
+export async function applyPresets(root, list, entries, signal) {
     signal.throwIfAborted();
-    if (!list.to) {
+    if (list.action === 'archive' && !list.to) {
         verifyDirectory(list.from);
         await mkdir(path.join(list.from.full, ARCHIVE), { mode: 0o700 });
         list.to = await folder(root, list.from.relative + '/' + ARCHIVE);
     }
-    let moved = 0;
+    let count = 0;
+    const result = () => list.action === 'delete' ? { deleted: count } : { moved: count };
     for (const entry of entries) {
         signal.throwIfAborted();
-        try { move(root, list, entry); }
+        try { applyEntry(root, list, entry); }
         catch (error) {
-            const reason = error instanceof ResourceError ? error.message : error.code === 'EEXIST'
+            const reason = error instanceof ResourceError ? error.message : list.action === 'delete'
+                ? '文件删除失败，请检查权限和文件状态' : error.code === 'EEXIST'
                 ? '目标已存在，未覆盖' : '文件系统无法安全移动，请检查权限和硬链接支持';
-            return { moved, stopped: entry.name, reason };
+            return { ...result(), stopped: entry.name, reason };
         }
-        moved++;
-        if (moved % 8 === 0) await new Promise(resolve => setImmediate(resolve));
+        count++;
+        if (count % 8 === 0) await new Promise(resolve => setImmediate(resolve));
     }
-    return { moved };
+    return result();
 }

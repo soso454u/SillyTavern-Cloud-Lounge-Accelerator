@@ -3,7 +3,7 @@ import { createSettingsReader } from './settings-worker.js';
 import { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, MAX_STATIC_CACHE_ENTRIES, isSafeStaticPath } from '../utils/static-cache-policy.js';
 export { STATIC_EXACT_PATHS, STATIC_PATH_PREFIXES, PRIVATE_PATH_PREFIXES, isSafeStaticPath };
 
-export const ACCELERATOR_VERSION = '2.8.11';
+export const ACCELERATOR_VERSION = '2.8.12';
 export const CACHE_PREFIX = 'cloud-lounge-static-v2-';
 export const LEGACY_CACHE_PREFIX = 'cloud-lounge-static-';
 
@@ -252,7 +252,11 @@ async function acceptVersionSignature(signature) {
     const key = new Request(new URL(VERSION_SIGNATURE_KEY, self.location.origin));
     const stored = await metadata.match(key);
     const previous = stored ? await stored.text() : '';
-    if (previous && previous !== signature) await clearResourceCaches();
+    // Activation already evicts the old version's bucket. Keep this version's
+    // newly fetched assets only if the complete host file signature matches.
+    const sameHost = signature.startsWith(VERSION + ':') && /^[0-9]+[.][0-9]+[.][0-9]+:/.test(previous)
+        && previous.slice(previous.indexOf(':')) === signature.slice(VERSION.length);
+    if (previous && previous !== signature && !sameHost) await clearResourceCaches();
     if (previous !== signature) await metadata.put(key, new Response(signature));
     return previous !== signature;
 }
@@ -267,6 +271,9 @@ async function getStats(clientId) {
             bytes: state.invalidated ? 0 : state.bytes,
             maxBytes: MAX_CACHE_BYTES,
             page: pages.get(clientId) ?? null,
+            settings: settingsRead?.status(clientId) ?? null,
+            compression: Boolean(settingsRead),
+            staticCache: STATIC_CACHE_ENABLED,
             hits: runtimeHits,
             misses: runtimeMisses,
             writes: runtimeWrites,

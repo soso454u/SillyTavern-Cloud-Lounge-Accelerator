@@ -23,18 +23,22 @@ export function presetGuards(host = globalThis.SillyTavern) {
 }
 
 export function mountPresetArchive(panel) {
-    const title = element('h3', 'OpenAI 预设归档');
+    const title = element('h3', 'OpenAI 预设管理');
     const output = element('div');
     const back = button('返回存储概览', () => panel.choose('overview'));
-    const mode = select('预设位置', [['archive', '未归档目录'], ['restore', '已归档目录']]);
+    const mode = select('预设操作', [['archive', '归档预设'], ['restore', '恢复已归档预设']]);
     const sort = select('预设排序', [['large', '大文件优先'], ['small', '小文件优先'], ['name', '按名称']]);
     const refresh = button('刷新列表', () => load());
-    const controls = toolbar(selectField(mode), selectField(sort), refresh);
-    panel.main.append(toolbar(title, back), note('文件保留原名和完整内容。归档只减少下次启动加载的预设，不释放磁盘空间。'),
-        controls, output);
+    const search = element('input', null, 'cla-resource-input');
+    search.type = 'search';
+    search.placeholder = '按预设名称筛选';
+    search.setAttribute('aria-label', search.placeholder);
+    const controls = toolbar(selectField(mode), selectField(sort), search, refresh);
+    const hint = note('');
+    panel.main.append(toolbar(title, back), controls, hint, output);
     let entries = [], action;
     const selected = new Set();
-    const label = () => action === 'archive' ? '归档' : '恢复';
+    const label = () => ({ archive: '归档', restore: '恢复', delete: '永久删除' })[action];
     const chosen = () => entries.filter(item => selected.has(item.name));
     const request = (path, options) => panel.client.request('/presets' + path, options);
 
@@ -44,16 +48,25 @@ export function mountPresetArchive(panel) {
             panel.removeConfirmation();
             panel.report(message || '正在读取预设列表…');
             controls.inert = false;
+            hint.textContent = '';
             output.replaceChildren();
             selected.clear();
             entries = [];
             panel.client.checkIdle();
             const access = await panel.getAccess(signal);
+            if (!current()) return;
             if (access.presetArchive !== true) throw new Error('预设归档需要支持此功能的云月服务端。原生预设仍可正常使用。');
+            if (access.presetDelete === true && !mode.querySelector('[value="delete"]')) {
+                mode.append(new Option('批量删除预设', 'delete'));
+            }
+            if (next === 'delete' && access.presetDelete !== true) throw new Error('批量删除需要更新云月服务端。');
+            hint.textContent = next === 'delete'
+                ? '仅列出未归档预设。删除后无法撤销，请先备份需要保留的文件。'
+                : '归档保留原名和完整内容，可恢复，不释放磁盘空间。';
             const result = await request('', { query: { action: next }, signal });
             if (!current()) return;
             action = next;
-            const guards = action === 'archive' ? presetGuards() : null;
+            const guards = action === 'restore' ? null : presetGuards();
             entries = result.entries.map(item => ({ ...item, reason: item.reason || guards?.reason(item.name) }));
             panel.report(message);
             render();
@@ -71,7 +84,9 @@ export function mountPresetArchive(panel) {
         update();
         entries.sort((a, b) => (sort.value === 'name' ? 0 : sort.value === 'large' ? b.size - a.size : a.size - b.size)
             || a.name.localeCompare(b.name));
-        for (const item of entries) {
+        const query = normalize(search.value.trim());
+        const shown = query ? entries.filter(item => normalize(item.name).includes(query)) : entries;
+        for (const item of shown) {
             const row = element('label');
             const input = check(item.name, selected.has(item.name));
             input.disabled = Boolean(item.reason);
@@ -84,14 +99,15 @@ export function mountPresetArchive(panel) {
             row.append(input, element('span', item.name), element('small', size(item.size) + (detail ? ' · ' + detail : '')));
             list.append(row);
         }
-        output.replaceChildren(toolbar(preview, counter), note(`共 ${entries.length} 项 · ${total(entries)}`), list);
+        const clear = button('清空选择', () => { selected.clear(); render(); });
+        output.replaceChildren(toolbar(preview, clear, counter), note(`显示 ${shown.length}/${entries.length} 项 · ${total(shown)}`), list);
     }
 
     function submit(plan = null, items = chosen()) {
         if (!items.length) return;
         panel.run(async (signal, current) => {
             panel.client.checkIdle();
-            const guards = action === 'archive' ? presetGuards() : null;
+            const guards = action === 'restore' ? null : presetGuards();
             if (items.some(item => item.reason || guards?.reason(item.name))) throw new Error('关联已变化，请刷新列表。');
             controls.inert = output.inert = true;
             signal.addEventListener('abort', () => { controls.inert = output.inert = false; }, { once: true });
@@ -105,7 +121,7 @@ export function mountPresetArchive(panel) {
                 if (panel.overview) panel.overview.stale = true;
                 panel.finishWork(signal);
                 output.inert = false;
-                load(`已${label()} ${result.moved} 项。` + (result.stopped ? `在「${result.stopped}」停止，${result.reason}。` : '')
+                load(`已${label()} ${result.deleted ?? result.moved} 项。` + (result.stopped ? `在「${result.stopped}」停止，${result.reason}。` : '')
                     + '请刷新酒馆后再切换或保存预设。');
                 return;
             }
@@ -121,7 +137,8 @@ export function mountPresetArchive(panel) {
             const confirm = button('确认' + label(), () => submit(result.plan, items));
             const destination = action === 'archive' ? 'OpenAI Settings/CloudMoon Archive' : 'OpenAI Settings';
             confirmation.append(element('h3', `确认${label()} ${entries.length} 项 · ${total(items)}`),
-                note('目标目录 ' + destination + '。不会覆盖重名文件。'),
+                note(action === 'delete' ? '将永久删除以下原始文件，无法撤销。已归档文件不受影响。'
+                    : '目标目录 ' + destination + '。不会覆盖重名文件。'),
                 note('请先保存编辑并关闭其他酒馆页面。第三方脚本中的引用可能无法识别。完成后请刷新酒馆，当前页面仍保留旧列表。'));
             for (const item of items) confirmation.append(element('div', item.name + ' · ' + size(item.size), 'cla-resource-confirm-row'));
             confirmation.append(toolbar(cancel, confirm));
@@ -135,7 +152,7 @@ export function mountPresetArchive(panel) {
         } });
     }
 
-    mode.onchange = () => load();
-    sort.onchange = () => { if (entries.length) render(); };
+    mode.onchange = () => { search.value = ''; load(); };
+    search.oninput = sort.onchange = () => { if (entries.length) render(); };
     load();
 }

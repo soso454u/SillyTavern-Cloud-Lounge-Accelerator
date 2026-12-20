@@ -137,31 +137,58 @@ export class CacheController {
     }
 
     async register({ nativeCache = false } = {}) {
+        const generation = this.#generation;
         if (!await this.probe()) return null;
         const existing = await this.findRegistration({ refresh: true });
-        if (existing && !this.isOurs(existing)) throw new Error('站点根路径已有其他 Service Worker，未覆盖');
+        if (generation !== this.#generation) return null;
+        if (existing && !this.isOurs(existing)) {
+            this.state = 'occupied';
+            throw new Error('站点根路径已有其他 Service Worker，未覆盖');
+        }
         const settings = this.health?.settingsCompression === true && serverVersionMatchesClient(this.health.version);
         const mode = settings ? '&settings=1' + (nativeCache ? '&static=0' : '') : '';
-        this.registration = await navigator.serviceWorker.register(`${API_BASE}/service-worker.js?v=${CLIENT_VERSION}${mode}`, {
+        const url = `${API_BASE}/service-worker.js?v=${CLIENT_VERSION}${mode}`;
+        this.registration = await navigator.serviceWorker.register(url, {
             scope: '/',
             updateViaCache: 'none',
         });
-        // register() already performs the script update check.
+        if (generation !== this.#generation) return null;
+        // During an upgrade active can still point at the previous script.
+        const { installing, waiting, active } = this.registration;
+        const worker = installing || waiting || active;
+        if (worker?.state && worker.state !== 'activated') await new Promise((resolve, reject) => {
+            const finish = error => {
+                clearTimeout(timer);
+                this.pendingMessages.delete(cancel);
+                worker.removeEventListener('statechange', changed);
+                if (error) reject(error);
+                else resolve();
+            };
+            const cancel = () => finish(new DOMException('页面缓存操作已取消', 'AbortError'));
+            const changed = () => {
+                if (worker.state === 'activated') finish();
+                else if (worker.state === 'redundant') finish(new Error('缓存注册失败'));
+            };
+            const timer = setTimeout(() => finish(new Error('缓存激活超时')), 10000);
+            this.pendingMessages.add(cancel);
+            worker.addEventListener('statechange', changed);
+            changed();
+        });
+        if (worker?.state && this.registration.active?.scriptURL !== new URL(url, location.href).href) {
+            throw new Error('缓存版本尚未切换');
+        }
         return this.registration;
     }
 
     async probeNativeHttpCache() {
-        try {
-            const responses = await Promise.all(HTTP_CACHE_PROBE_URLS.map(url =>
-                readStatus(this.fetchImpl, url, { head: true, signal: this.#readController?.signal })));
-            // A refusal is not evidence of a cache miss. Do not follow it
-            // with a worker script download or remove an existing worker.
-            if (responses.some(({ response }) => [401, 403, 407, 429].includes(response.status)
-                || (!response.ok && response.headers?.has?.('Retry-After')))) return null;
-            return responses.every(({ response }) => response.ok && hasReliableNativeHttpCache(response.headers));
-        } catch {
-            return null;
-        }
+        const results = await Promise.all(HTTP_CACHE_PROBE_URLS.map(url =>
+            readStatus(this.fetchImpl, url, { head: true, signal: this.#readController?.signal }).catch(() => null)));
+        const responses = results.filter(Boolean).map(item => item.response);
+        // Always honor an explicit refusal, even if the other probe failed.
+        if (responses.some(r => [401, 403, 407, 429].includes(r.status)
+            || (!r.ok && r.headers?.has?.('Retry-After')))) return null;
+        if (responses.some(r => r.ok && !hasReliableNativeHttpCache(r.headers))) return false;
+        return responses.length === results.length ? responses.every(r => r.ok) : null;
     }
 
     workerFor(registration) {
@@ -245,37 +272,41 @@ export class CacheController {
             this.onStatus?.('cache', '已停用（iOS 主屏幕 + Basic Auth）');
             return null;
         }
+        this.stats = null;
+        this.state = 'starting';
         const nativeCache = await this.probeNativeHttpCache();
         if (generation !== this.#generation) return null;
         if (nativeCache === null) {
+            this.state = 'skipped';
             this.onStatus?.('cache', '本次跳过缓存更新');
             return null;
         }
-        if (nativeCache) {
-            await this.changeWorker(() => generation === this.#generation && (health.settingsCompression === true
-                ? this.register({ nativeCache: true }) : this.retireIncompatibleWorker()));
-            if (generation !== this.#generation) return null;
-            this.state = 'native-http-cache';
-            this.onStatus?.('cache', '原生缓存');
-            return null;
-        }
-        await this.changeWorker(() => generation === this.#generation ? this.register() : null);
-        if (generation !== this.#generation) return null;
         try {
-            await this.message('VERSION_SIGNATURE', { signature: this.readVersionSignature() });
+            const needsWorker = !nativeCache || health.settingsCompression === true;
+            await this.changeWorker(() => generation === this.#generation && (needsWorker
+                ? this.register({ nativeCache }) : this.retireIncompatibleWorker()));
+            if (generation !== this.#generation) return null;
+            if (needsWorker) await this.message('VERSION_SIGNATURE', { signature: this.readVersionSignature() });
         } catch (error) {
-            if (generation === this.#generation) throw error;
+            if (generation !== this.#generation) return null;
+            if (this.state !== 'occupied') this.state = 'failed';
+            this.onStatus?.('cache', this.getStatus().cache);
+            throw error;
         }
         if (generation !== this.#generation) return null;
-        this.onStatus?.('cache', '正常');
-        return this.registration;
+        this.state = nativeCache ? 'native-http-cache' : 'available';
+        this.onStatus?.('cache', nativeCache ? '原生缓存' : '正常');
+        return nativeCache ? null : this.registration;
     }
 
     async refreshStats() {
+        if (!this.registration || !['available', 'native-http-cache'].includes(this.state)) return null;
+        const generation = this.#generation;
         try {
-            this.stats = await this.message('STATS');
+            const stats = await this.message('STATS', {}, 1500);
+            if (generation === this.#generation) this.stats = stats;
         } catch {
-            this.stats = null;
+            if (generation === this.#generation) this.stats = null;
         }
         return this.stats;
     }
@@ -300,6 +331,7 @@ export class CacheController {
         this.#readController?.abort();
         this.#readController = typeof AbortController === 'function' ? new AbortController() : null;
         this.#pendingHealth = this.health = this.stats = null;
+        this.state = 'unknown';
         for (const cancel of this.pendingMessages) cancel();
         return this.changeWorker(async () => {
             const registration = await this.findRegistration({ refresh: true });
@@ -319,6 +351,8 @@ export class CacheController {
     }
 
     getStatus() {
+        const cache = { starting: '正在启用', skipped: '探测失败，本次跳过更新', occupied: '根路径已占用', failed: '启用失败' }[this.state];
+        if (cache) return { state: this.state, cache, server: '正常', entries: null, warning: this.state !== 'starting' };
         if (this.state === 'native-http-cache') {
             return {
                 state: this.state,

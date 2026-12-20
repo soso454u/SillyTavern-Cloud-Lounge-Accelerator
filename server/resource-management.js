@@ -10,7 +10,7 @@ import {
     isOrphanedCharacterChat, isWithin, listFiles, openRoot, resolveEntry, rootToken, stamp, visibleName,
 } from './resource-files.js';
 
-import { movePresets, presetList, selectPresets } from './preset-archive.js';
+import { applyPresets, presetList, selectPresets } from './preset-archive.js';
 import { allowUserConfirmation, nativeAction } from './resource-rules.js';
 import { contentType, directoryPath, openContent, readCard, validateArchive } from './resource-content.js';
 import { preserveEmbeddedWorld } from './resource-embedded-world.js';
@@ -234,7 +234,7 @@ export function createResourceRoutes(router, {
         return result;
     }));
     route('post', '/presets/confirm', async (scope, body, signal) => {
-        if (body.confirm !== true || !['archive', 'restore'].includes(body.action)) throw new ResourceError(400, '请确认本次预设操作');
+        if (body.confirm !== true || !['archive', 'restore', 'delete'].includes(body.action)) throw new ResourceError(400, '请确认本次预设操作');
         const plan = readPlan(scope, body.plan, body.action);
         if (writers.size) throw new ResourceError(429, '已有文件操作正在执行');
         plans.delete(body.plan);
@@ -243,12 +243,13 @@ export function createResourceRoutes(router, {
             const root = scope.roots[0];
             const list = await presetList(root, body.action, signal);
             const entries = selectPresets(list, plan.entries, body.current);
-            return await movePresets(root, list, entries, signal);
+            return await applyPresets(root, list, entries, signal);
         } finally { writers.delete(scope.owner); }
     });
 
     route('get', '/access', async scope => ({ roots: publicRoots(scope.roots), admin: scope.admin, relations: await supportsRelations(), worldDeleteChoices: true,
         presetArchive: Boolean(directoryPath(scope.roots[0], 'openAI_Settings')),
+        presetDelete: Boolean(directoryPath(scope.roots[0], 'openAI_Settings')),
         collections: Object.fromEntries(['characters', 'worlds'].map(key => [key, directoryPath(scope.roots[0], key)])) }));
     for (const [name, handler] of [
         ['content', (root, input, signal) => contentPreview(root, input.path, input.stamp, input, signal)],

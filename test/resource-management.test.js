@@ -327,6 +327,41 @@ test('OpenAI archive requires a scoped single-use confirmation and restores unto
     assert.equal((await list('restore')).length, 0);
 });
 
+test('batch delete only removes confirmed, unchanged and unprotected active presets for this account', async t => {
+    const { call, active, archive, put, raw, list, preview, confirm, bob, settings } = await presetFixture(t);
+    assert.equal((await call('get', '/access')).presetDelete, true);
+    await put(active, 'Default.json', raw);
+    await mkdir(archive);
+    await put(archive, 'A.json', raw);
+    await link(path.join(active, 'Linked.json'), path.join(active, 'Alias.json'));
+    const files = await list('delete');
+    const chosen = files.filter(item => !item.reason);
+    assert.equal(chosen.length, 2);
+    for (const file of files.filter(item => item.reason)) assert.equal((await preview([file], 'delete')).code, 409);
+    const cancelled = await preview(chosen, 'delete');
+    await call('post', '/preview/cancel', { input: { plan: cancelled.plan } });
+    assert.equal((await confirm(cancelled.plan, 'delete')).code, 409);
+    const stale = await preview(chosen, 'delete');
+    await put(active, 'A.json', 'new');
+    assert.equal((await confirm(stale.plan, 'delete')).code, 409);
+    const next = (await list('delete')).filter(item => !item.reason);
+    const changed = await preview(next, 'delete');
+    await settings('A');
+    assert.equal((await confirm(changed.plan, 'delete')).code, 409);
+    await settings('Current');
+    const { plan } = await preview(next, 'delete');
+    assert.ok(plan);
+    assert.equal((await call('post', '/presets/confirm', { input: { plan, action: 'delete' } })).code, 400);
+    assert.equal((await confirm(plan, 'archive')).code, 409);
+    assert.equal((await confirm(plan, 'delete', { as: bob })).code, 409);
+    assert.equal((await confirm(plan, 'delete', { session: 'bob' })).code, 403);
+    assert.equal((await confirm(plan, 'delete')).deleted, 2);
+    assert.equal((await confirm(plan, 'delete')).code, 409);
+    assert.equal((await list('delete')).length, 4);
+    for (const item of next) await assert.rejects(stat(path.join(active, item.name + '.json')), { code: 'ENOENT' });
+    assert.equal(await readFile(path.join(archive, 'A.json'), 'utf8'), raw);
+});
+
 test('archive rejects changed selections, stale files, destination collisions and linked directories', async t => {
     const { active, archive, raw, bob, call, put, settings, list, preview, confirm } = await presetFixture(t);
     const [file] = (await list()).filter(item => item.name === 'A');
