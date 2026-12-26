@@ -118,6 +118,23 @@ test('cross-visit downloads default on per account and remember opt-out across r
     assert.equal(open('b', { getItem() { throw new Error('blocked'); } }).enabled, false);
 });
 
+test('negotiated full settings explain index, size and policy misses without changing native bytes', async t => {
+    const { read } = fixture(t);
+    const scope = settingsScope({ profile: { handle: 'a' }, directories: { root: 'test' } });
+    const digest = createHash('sha256').update(body).digest('hex');
+    async function check(base, expected, options = {}) {
+        const request = { headers: new Headers({ 'X-CloudMoon-Base': 'v1.' + scope + '.' + base }) };
+        const response = await read({ request, ...options });
+        assert.equal(response.headers.get('X-CloudMoon-Miss'), expected);
+        assert.ok(Buffer.from(await response.arrayBuffer()).equals(options.bytes ?? body));
+    }
+    await check('0'.repeat(64), 'no-index');
+    await check('0'.repeat(64), 'index-changed');
+    await check(digest, 'policy', { policy: 'no-store' });
+    await check(digest, 'size', { bytes: Buffer.from('{}') });
+    await check(digest, 'large-change', { bytes: Buffer.from(JSON.stringify({ settings: 'x'.repeat(body.length) })) });
+});
+
 test('early browser reconstructs authenticated bytes and falls back only for unusable patches', async t => {
     const { read } = fixture(t);
     const scope = settingsScope({ profile: { handle: 'a' }, directories: { root: 'test' } });
@@ -173,4 +190,10 @@ test('early browser reconstructs authenticated bytes and falls back only for unu
     corrupt = true;
     await check(['delta', undefined]);
     await check(['full']);
+    const { reads } = window[Symbol.for('cloudmoon.settings.v1')];
+    assert.deepEqual(Array.from(reads, row => row.mode),
+        ['full', 'same', 'delta', 'http', 'http', 'native', 'bypass', 'native', 'native', 'full']);
+    assert.deepEqual(Array.from(reads, row => row.reason).filter(Boolean), ['scope', 'missing-header', 'verify']);
+    assert.equal(reads[0].base, 'blocked');
+    assert.equal(reads[1].base, 'memory');
 });

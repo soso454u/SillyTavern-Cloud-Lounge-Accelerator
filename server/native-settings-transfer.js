@@ -37,12 +37,14 @@ export function attachSettingsTransfer(router, Negotiator, { reuse = true, delta
         const info = allowReuse || base ? await inspectSettings(body, res, !!base) : null;
         if (res.destroyed) { busy = false; return; }
         if (!active) { busy = false; return res.end(body); }
-        const patch = base && deltas.encode(owner, base, info, body);
+        const plan = base && deltas.encode(owner, base, info, body);
+        const patch = plan?.data ? plan : null;
         const digest = allowReuse && !patch ? info.digest : null;
         function mark() {
             if (!base) return;
             res.vary('X-CloudMoon-Base');
             res.setHeader('X-CloudMoon-Settings', (patch?.mode || 'full') + '.' + info.digest);
+            if (plan.miss) res.setHeader('X-CloudMoon-Miss', plan.miss);
             res.setHeader('Cache-Control', 'private, no-store');
             if (patch) {
                 res.removeHeader('ETag');
@@ -101,29 +103,41 @@ export function attachSettingsTransfer(router, Negotiator, { reuse = true, delta
 
     function prepare(req, res, next) {
         const owner = settingsScope(req.user);
-        if (!active || busy || req.method !== 'POST' || req.baseUrl !== '/api/settings'
-            || !owner || !req.headers['accept-encoding']) return next();
+        if (!active || req.method !== 'POST' || req.baseUrl !== '/api/settings' || !owner) return next();
+        const offer = req.headers['x-cloudmoon-base'];
+        const parts = typeof offer === 'string' && /^v1\.[a-f0-9]{64}\.(new|[a-f0-9]{64})$/.test(offer) ? offer.split('.') : null;
+        const miss = reason => {
+            if (parts && !res.headersSent) res.setHeader('X-CloudMoon-Miss', reason);
+        };
+        if (busy || !req.headers['accept-encoding']) {
+            miss(busy ? 'busy' : 'encoding');
+            return next();
+        }
         let encoding;
         try {
             encoding = new Negotiator(req).encoding(['br', 'gzip', 'deflate', 'identity'], ['br', 'gzip']);
         } catch {
             return next();
         }
-        if (encoding !== 'br' && encoding !== 'gzip') return next();
+        if (encoding !== 'br' && encoding !== 'gzip') { miss('encoding'); return next(); }
         const originalEnd = res.end;
         res.end = function end(body, charset, callback) {
             res.end = originalEnd;
             const policy = [req.headers['cache-control'], res.getHeader('Cache-Control')].join(',');
-            if (!active || busy || res.headersSent || res.statusCode !== 200 || res.hasHeader('Content-Encoding')
-                || !/^application\/json\b/i.test(res.getHeader('Content-Type')) || /\bno-transform\b/i.test(policy)
-                || !Buffer.isBuffer(body) || body.length < MiB || body.length > 128 * MiB
-                || callback || typeof charset === 'function') return originalEnd.apply(res, arguments);
+            if (!active || res.headersSent || res.statusCode !== 200 || callback || typeof charset === 'function')
+                return originalEnd.apply(res, arguments);
+            const bypass = busy ? 'busy' : res.hasHeader('Content-Encoding') ? 'encoding'
+                : /\bno-transform\b/i.test(policy) ? 'policy'
+                : !Buffer.isBuffer(body) || !/^application\/json\b/i.test(res.getHeader('Content-Type')) ? 'format'
+                : body.length < MiB || body.length > 128 * MiB ? 'size' : null;
+            if (bypass) {
+                miss(bypass);
+                return originalEnd.apply(res, arguments);
+            }
             busy = true;
             const canCache = !/\bno-store\b/i.test(policy);
-            const offer = req.headers['x-cloudmoon-base'];
-            const parts = canCache && delta && typeof offer === 'string'
-                && /^v1\.[a-f0-9]{64}\.(new|[a-f0-9]{64})$/.test(offer) ? offer.split('.') : null;
-            const base = parts?.[1] === owner ? parts[2] : null;
+            const base = canCache && delta && parts?.[1] === owner ? parts[2] : null;
+            if (parts && !base) miss(!canCache ? 'policy' : !delta ? 'server-off' : 'scope');
             transfer(res, body, encoding, owner, reuse && canCache, base).catch(() => {
                 busy = false;
                 if (!res.destroyed && !res.headersSent) originalEnd.call(res, body);

@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { settingsScope } from './settings-delta.js';
 import { earlySettings } from './settings-client.js';
+import { attachManifestBatch } from './manifest-batch.js';
+import { manifestClient } from './manifest-client.js';
 
 const anchor = '<script type="module" src="script.js"></script>';
 
@@ -21,7 +23,7 @@ async function entryHint(directory) {
 
 // Respect the native login redirect, cache-buster, static assets and other routes.
 // Only decorate the recognized index.html sendFile call on the logged-in homepage.
-export function attachHomepage(app, directory, hint) {
+export function attachHomepage(app, directory, hint, batch) {
     const matches = app?._router?.stack?.filter(layer => layer.route?.path === '/' && layer.route.methods?.get);
     if (matches?.length !== 1) return;
     const route = matches[0].route;
@@ -39,7 +41,7 @@ export function attachHomepage(app, directory, hint) {
                 if (res.destroyed || res.headersSent) return;
                 if (!active || !html.includes(anchor)) return original();
                 const script = '<script type="module">import * as libs from "./lib.js";('
-                    + earlySettings.toString() + ')("' + scope + '",libs.sha256);</script>';
+                    + earlySettings.toString() + ')("' + scope + '",libs.sha256,' + (batch ? manifestClient.toString() : 'null') + ');</script>';
                 res.setHeader('Cache-Control', 'private, no-store');
                 res.send(html.replace('</head>', hint + '</head>').replace(anchor, () => script + anchor));
             }, original).catch(next);
@@ -62,24 +64,34 @@ export async function installEarlySettings(root) {
         const directory = join(root, 'public');
         const { ServerStartup } = await import(pathToFileURL(join(root, 'src/server-startup.js')).href);
         const hint = await entryHint(directory);
+        let extensions;
+        if (process.env.CLA_MANIFEST_BATCH !== '0') {
+            try {
+                const module = await import(pathToFileURL(join(root, 'src/endpoints/extensions.js')).href);
+                extensions = module.router;
+            } catch { /* Discovery batching is optional. */ }
+        }
         // The plugin router has no app reference. Capture it once, before listen,
         // then immediately restore the host's startup method.
         const proto = ServerStartup.prototype;
         const original = proto.start;
         if (typeof original !== 'function') return;
-        let detach, active = true;
+        let detach, detachBatch, active = true;
         function restore() {
             if (proto.start === start) proto.start = original;
         }
         function start(...args) {
             restore();
             if (active) {
-                try { detach = attachHomepage(this.app, directory, hint); }
-                catch { /* Unrecognized Express versions retain the native page. */ }
+                try {
+                    try { detachBatch = attachManifestBatch(extensions, join(directory, 'scripts/extensions')); }
+                    catch { /* Preserve early settings on unsupported routers. */ }
+                    detach = attachHomepage(this.app, directory, hint, !!detachBatch);
+                } catch { /* Unrecognized Express versions retain the native page. */ }
             }
             return original.apply(this, args);
         }
         proto.start = start;
-        return () => { active = false; restore(); detach?.(); };
+        return () => { active = false; restore(); detach?.(); detachBatch?.(); };
     } catch { /* Unsupported hosts keep native startup. */ }
 }

@@ -1,5 +1,5 @@
 import { sharedSettingsFootprint } from '../modules/settings-footprint.js';
-import { accelerationStatus, extensionTiming, readyTiming, pageStats, settingsTiming } from '../modules/extension-timing.js';
+import { accelerationStatus, extensionTiming, readyTiming, pageStats, settingsTiming, transferLabels } from '../modules/extension-timing.js';
 import { copyDiagnosticText } from '../utils/copy-diagnostic-text.js';
 
 const titles = { settings: '酒馆设置', extensions: '扩展配置', openai: 'OpenAI', textgenerationwebui: '文本补全',
@@ -67,8 +67,24 @@ function showSettingsTiming(target, diagnostics, settings) {
     if (Number.isFinite(early?.started)) phases.push('云月传输模块启动于 ' + time(early.started));
     if (rows[0]?.startTime != null) phases.push('首次设置请求前 ' + time(rows[0].startTime));
     if (markers?.PLUGIN_ACTIVATED != null) phases.push('云月激活于 ' + time(markers.PLUGIN_ACTIVATED));
-    if (durations?.manifestWindowMs != null && transfers?.extensionManifests) phases.push(`扩展清单 ${transfers.extensionManifests.count} 次，跨度 ${time(durations.manifestWindowMs)}`);
     if (phases.length) add(target, 'small', phases.join(' · ') + '。各阶段可能重叠。');
+    const batch = timing.manifests;
+    if (batch) add(target, 'div', batch.batches
+        ? `扩展清单随列表返回 ${batch.supplied} 项（${batch.batches} 批），实际复用 ${batch.used} 次`
+        : '本次没有收到合并的扩展清单。');
+    const separate = transfers?.extensionManifests;
+    if (durations?.manifestWindowMs != null && separate) {
+        const slow = separate.slowest?.totalMs;
+        add(target, 'small', `独立清单请求 ${separate.count} 次，首尾跨度 ${time(durations.manifestWindowMs)}`
+            + (slow != null ? '，最慢一次 ' + time(slow) : '') + '。跨度含并行请求和间隔，不能直接当作阻塞时间。');
+    }
+    if (timing.decisions.length) section(target, '设置增量诊断', timing.decisions, row => [
+        time(row.at), transferLabels[row.mode], row.status && 'HTTP ' + row.status, transferLabels[row.base],
+        transferLabels[row.reason] || (row.mode === 'native' && '未收到协商标记'),
+        row.writeFailed && '跨次缓存写入失败',
+    ].filter(Boolean).join(' · '), true, '按调用记录，包含尚未完成的读取。下载量仅以完整传输为准。');
+    else if (!early) add(target, 'small', '未检测到云月提前传输模块，无法确认增量未命中原因。');
+    else if (rows.length) add(target, 'small', '有设置传输，但没有增量协商记录。请检查前后端是否同步更新。');
     if (previous && ready > 0) {
         const comparison = ['APP_READY ' + time(previous.readyMs) + ' → ' + time(ready)];
         if (previous.startTime != null && rows[0]?.startTime != null) {

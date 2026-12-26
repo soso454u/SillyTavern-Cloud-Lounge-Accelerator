@@ -1,5 +1,37 @@
 import { CLIENT_VERSION } from '../client-core.js';
 
+export const transferLabels = {
+    full: '完整下载', same: '校验一致，复用本机设置', delta: '增量下载', native: '原生读取',
+    pending: '读取中', cancelled: '已取消', network: '网络读取失败', http: '未收到正常设置响应',
+    bypass: '请求形式或选项不适用增量协商',
+    empty: '本机暂无基准', off: '跨次缓存已关闭', blocked: '无法读取缓存偏好',
+    timeout: '读取本机基准超时', 'read-error': '读取本机基准失败', invalid: '本机基准无效',
+    memory: '使用本页基准', disk: '使用跨次基准',
+    'no-index': '服务端没有对应分块索引', 'index-changed': '服务端索引与本机基准版本不同',
+    'large-change': '需传输的分块超过 80%', busy: '服务端正在处理其他压缩任务',
+    encoding: '响应编码不适用', policy: '缓存或转换策略限制', format: '响应格式不适用',
+    size: '响应不在 1 至 128 MiB 范围内', 'server-off': '服务端未开启增量', scope: '账号范围不匹配',
+    'missing-header': '缺少增量响应标记，回退完整读取', verify: '重组或校验失败，回退完整读取',
+};
+
+// Keep the application-level decision separate from completed wire transfers.
+function decisions(early, end) {
+    if (!Array.isArray(early?.reads)) return [];
+    const known = value => typeof value === 'string' && Object.hasOwn(transferLabels, value) ? value : undefined;
+    return early.reads.slice(0, 12).filter(row => Number.isFinite(row?.at) && row.at >= 0 && (!end || row.at <= end) && known(row.mode))
+        .map(row => ({ at: row.at, mode: row.mode, reason: known(row.reason), base: known(row.base),
+            status: Number.isInteger(row.status) ? row.status : undefined, writeFailed: row.writeFailed === true }));
+}
+
+function manifestStats(end) {
+    const stats = globalThis[Symbol.for('cloudmoon.settings.v1')]?.manifests;
+    if (stats && ['batches', 'supplied', 'used', 'lastUsed'].every(k => Number.isSafeInteger(stats[k]) && stats[k] >= 0)
+        && (!end || stats.lastUsed <= end)) {
+        const { batches, supplied, used, lastUsed } = stats;
+        return { batches, supplied, used, lastUsed };
+    }
+}
+
 // PerformanceResourceTiming is the only evidence of a completed body. A fetch
 // caller can be recorded even when only its headers arrived before APP_READY.
 function download(entry) {
@@ -52,7 +84,10 @@ export function settingsTiming(diagnostics, { local = false } = {}) {
                 bytes: Number.isSafeInteger(bytes) ? bytes : null, ...download(first) };
         }
     } catch { /* Ignore old or inaccessible tab data. */ }
-    return { rows, unmatched, extraBytes, unknownBytes, previous };
+    const end = report.markers?.APP_READY;
+    const early = globalThis[Symbol.for('cloudmoon.settings.v1')];
+    return { rows, unmatched, extraBytes, unknownBytes, previous,
+        decisions: decisions(early, end), manifests: manifestStats(end) };
 }
 
 export async function accelerationStatus(controller) {
@@ -93,9 +128,9 @@ function manifestDetails(context, name, origin) {
 export function extensionTiming(diagnostics, { local = false, documentRef = globalThis.document,
     origin = globalThis.location?.origin, host = globalThis.SillyTavern } = {}) {
     const report = diagnostics?.report;
-    const start = report?.transfers?.extensionManifests?.endMs;
     const end = report?.markers?.EXTENSION_SETTINGS_LOADED_DISPATCH_START ?? report?.markers?.SETTINGS_LOADED;
     if (!Number.isFinite(end) || !diagnostics.assets) return null;
+    const start = Math.max(report.transfers?.extensionManifests?.endMs || 0, manifestStats(end)?.lastUsed || 0) || undefined;
     let context;
     try { context = host?.getContext?.(); } catch { /* Optional. */ }
     const groups = new Map();

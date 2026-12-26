@@ -44,14 +44,16 @@ export function createDeltaIndex() {
             if (plans.size >= 8) plans.delete(plans.keys().next().value);
             plans.set(scope, { digest, offsets: new Map(chunks.map(c => [c.key, c.start])) });
             if (base === digest) return { mode: 'same', data: Buffer.from('[]') };
-            if (!previous || previous.digest !== base) return;
+            if (base === 'new') return { miss: 'new' };
+            if (!previous) return { miss: 'no-index' };
+            if (previous.digest !== base) return { miss: 'index-changed' };
             const runs = [], parts = [];
             let changed = 0;
             for (const { key, start, length } of chunks) {
                 const offset = previous.offsets.get(key) ?? -1;
                 if (offset === -1) {
                     changed += length;
-                    if (changed > body.length * 0.8) return;
+                    if (changed > body.length * 0.8) return { miss: 'large-change' };
                     parts.push(body.subarray(start, start + length));
                 }
                 const last = runs.at(-1);
