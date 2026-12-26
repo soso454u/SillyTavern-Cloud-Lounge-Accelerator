@@ -421,7 +421,8 @@ try {
             extension_settings.PrivateConfig = { data: 'PRIVATE-DATA'.repeat(1000) };
             window[Symbol.for('cloudmoon.settings.v1')] = {
                 started: 10, enabled: false, async persist(on) { this.enabled = on; },
-                reads: [{ at: 11, mode: 'full', base: 'disk', reason: 'no-index', digest: 'PRIVATE-DATA' }],
+                reads: [{ at: 11, mode: 'full', base: 'disk', reason: 'no-index', digest: 'PRIVATE-DATA' },
+                    { at: 12, mode: 'delta', base: 'disk', match: 'history', write: 'written', wireBytes: 1000, referenceBytes: 2001000 }],
                 manifests: { batches: 1, supplied: 51, used: 50, lastUsed: 12, names: ['PrivateFixture'] },
             };
             window.originalContext = SillyTavern.getContext;
@@ -457,6 +458,7 @@ try {
         assert.match(ranking, /云月传输模块启动于 0.01 秒/);
         assert.match(ranking, /实际复用 50 次/);
         assert.match(ranking, /完整下载 · 使用跨次基准 · 服务端没有对应分块索引/);
+        assert.match(ranking, /命中历史索引 · 跨次缓存已写入 · 下载正文 1.0 KB · 较上次整包少下载 2.00 MB/);
         assert.doesNotMatch(ranking, /开启跨次增量下载/);
         await local.getByRole('button', { name: '开启跨次增量下载' }).click();
         await local.getByRole('button', { name: '关闭并清除跨次缓存' }).click();
@@ -486,6 +488,7 @@ try {
         assert.doesNotMatch(copied + stored, /PrivateFixture|PrivateConfig|PrivatePreset|PRIVATE-TEXT|PRIVATE-DATA/);
         const report = JSON.parse(copied);
         assert.equal(report.settingsTiming.decisions[0].reason, 'no-index');
+        assert.equal(report.settingsTiming.decisions[1].match, 'history');
         assert.equal(report.settingsTiming.manifests.used, 50);
         assert.ok(report.extensionTiming.rows.some(row => row.loadObserved && row.spanMs >= 70));
         assert.equal(report.settingsFootprint.presets.openai.count, 2);

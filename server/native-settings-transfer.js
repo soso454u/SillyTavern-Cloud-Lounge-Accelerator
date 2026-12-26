@@ -19,32 +19,33 @@ function encoder(encoding) {
     } });
 }
 
-export function attachSettingsTransfer(router, Negotiator, { reuse = true, delta = true } = {}) {
+export function attachSettingsTransfer(router, Negotiator, { reuse = true, delta = true, deltas = createDeltaIndex() } = {}) {
     const matches = router?.stack?.filter(layer => layer.route?.path === '/get' && layer.route.methods?.post);
     if (matches?.length !== 1) return null;
     const route = matches[0].route;
     if (!Array.isArray(route.stack) || !route.stack.length || typeof route.post !== 'function'
         || !Object.isExtensible(route.stack)) return null;
     let active = true, busy = false, recent, expiry;
-    const deltas = createDeltaIndex();
 
     function clear() {
         clearTimeout(expiry);
         recent = expiry = undefined;
     }
 
-    async function transfer(res, body, encoding, owner, allowReuse, base) {
+    async function transfer(res, body, encoding, owner, allowReuse, base, hints) {
         const info = allowReuse || base ? await inspectSettings(body, res, !!base) : null;
         if (res.destroyed) { busy = false; return; }
         if (!active) { busy = false; return res.end(body); }
-        const plan = base && deltas.encode(owner, base, info, body);
+        const plan = base && deltas.encode(owner, base, info, body, hints);
         const patch = plan?.data ? plan : null;
         const digest = allowReuse && !patch ? info.digest : null;
         function mark() {
             if (!base) return;
             res.vary('X-CloudMoon-Base');
+            if (hints) res.vary('X-CloudMoon-Chunks');
             res.setHeader('X-CloudMoon-Settings', (patch?.mode || 'full') + '.' + info.digest);
             if (plan.miss) res.setHeader('X-CloudMoon-Miss', plan.miss);
+            if (plan.match) res.setHeader('X-CloudMoon-Match', plan.match);
             res.setHeader('Cache-Control', 'private, no-store');
             if (patch) {
                 res.removeHeader('ETag');
@@ -138,7 +139,7 @@ export function attachSettingsTransfer(router, Negotiator, { reuse = true, delta
             const canCache = !/\bno-store\b/i.test(policy);
             const base = canCache && delta && parts?.[1] === owner ? parts[2] : null;
             if (parts && !base) miss(!canCache ? 'policy' : !delta ? 'server-off' : 'scope');
-            transfer(res, body, encoding, owner, reuse && canCache, base).catch(() => {
+            transfer(res, body, encoding, owner, reuse && canCache, base, req.headers['x-cloudmoon-chunks']).catch(() => {
                 busy = false;
                 if (!res.destroyed && !res.headersSent) originalEnd.call(res, body);
                 else res.destroy();
@@ -169,9 +170,10 @@ export async function installSettingsTransfer(root = process.cwd()) {
         const Negotiator = createRequire(require.resolve('compression'))('negotiator');
         const { router } = await import(pathToFileURL(join(root, 'src/endpoints/settings.js')).href);
         const delta = process.env.CLA_SETTINGS_DELTA !== '0';
-        const stop = attachSettingsTransfer(router, Negotiator, { reuse: process.env.CLA_SETTINGS_REUSE !== '0', delta });
+        const deltas = createDeltaIndex();
+        const stop = attachSettingsTransfer(router, Negotiator, { reuse: process.env.CLA_SETTINGS_REUSE !== '0', delta, deltas });
         if (!stop || !delta) return stop;
-        const removeEarly = await installEarlySettings(root);
+        const removeEarly = await installEarlySettings(root, deltas);
         return () => { removeEarly?.(); stop(); };
     } catch {
         // An unfamiliar host must still start with its own compression.

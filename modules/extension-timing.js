@@ -7,6 +7,10 @@ export const transferLabels = {
     empty: '本机暂无基准', off: '跨次缓存已关闭', blocked: '无法读取缓存偏好',
     timeout: '读取本机基准超时', 'read-error': '读取本机基准失败', invalid: '本机基准无效',
     memory: '使用本页基准', disk: '使用跨次基准',
+    latest: '命中最新索引', history: '命中历史索引', recovered: '已用本机分块恢复',
+    attempted: '分块恢复未成功', unavailable: '无法生成分块提示',
+    writing: '跨次缓存写入中', written: '跨次缓存已写入', unchanged: '内容一致，无需重写',
+    skipped: '跳过过期写入', failed: '跨次缓存写入失败',
     'no-index': '服务端没有对应分块索引', 'index-changed': '服务端索引与本机基准版本不同',
     'large-change': '需传输的分块超过 80%', busy: '服务端正在处理其他压缩任务',
     encoding: '响应编码不适用', policy: '缓存或转换策略限制', format: '响应格式不适用',
@@ -18,8 +22,11 @@ export const transferLabels = {
 function decisions(early, end) {
     if (!Array.isArray(early?.reads)) return [];
     const known = value => typeof value === 'string' && Object.hasOwn(transferLabels, value) ? value : undefined;
+    const size = value => Number.isSafeInteger(value) && value > 0 && value <= 129 * 1024 * 1024 ? value : undefined;
     return early.reads.slice(0, 12).filter(row => Number.isFinite(row?.at) && row.at >= 0 && (!end || row.at <= end) && known(row.mode))
         .map(row => ({ at: row.at, mode: row.mode, reason: known(row.reason), base: known(row.base),
+            match: known(row.match), write: known(row.write), hintBytes: size(row.hintBytes),
+            reusedBytes: size(row.reusedBytes), wireBytes: size(row.wireBytes), referenceBytes: size(row.referenceBytes),
             status: Number.isInteger(row.status) ? row.status : undefined, writeFailed: row.writeFailed === true }));
 }
 

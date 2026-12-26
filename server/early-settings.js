@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { settingsScope } from './settings-delta.js';
+import { gear, settingsScope, splitBytes } from './settings-delta.js';
 import { earlySettings } from './settings-client.js';
 import { attachManifestBatch } from './manifest-batch.js';
 import { manifestClient } from './manifest-client.js';
@@ -23,7 +23,7 @@ async function entryHint(directory) {
 
 // Respect the native login redirect, cache-buster, static assets and other routes.
 // Only decorate the recognized index.html sendFile call on the logged-in homepage.
-export function attachHomepage(app, directory, hint, batch) {
+export function attachHomepage(app, directory, hint, batch, deltas) {
     const matches = app?._router?.stack?.filter(layer => layer.route?.path === '/' && layer.route.methods?.get);
     if (matches?.length !== 1) return;
     const route = matches[0].route;
@@ -41,7 +41,8 @@ export function attachHomepage(app, directory, hint, batch) {
                 if (res.destroyed || res.headersSent) return;
                 if (!active || !html.includes(anchor)) return original();
                 const script = '<script type="module">import * as libs from "./lib.js";('
-                    + earlySettings.toString() + ')("' + scope + '",libs.sha256,' + (batch ? manifestClient.toString() : 'null') + ');</script>';
+                    + earlySettings.toString() + ')("' + scope + '",libs.sha256,' + (batch ? manifestClient.toString() : 'null')
+                    + ',' + JSON.stringify(deltas?.known(scope) ?? []) + ',' + splitBytes.toString() + ',' + JSON.stringify(gear) + ');</script>';
                 res.setHeader('Cache-Control', 'private, no-store');
                 res.send(html.replace('</head>', hint + '</head>').replace(anchor, () => script + anchor));
             }, original).catch(next);
@@ -59,7 +60,7 @@ export function attachHomepage(app, directory, hint, batch) {
     };
 }
 
-export async function installEarlySettings(root) {
+export async function installEarlySettings(root, deltas) {
     try {
         const directory = join(root, 'public');
         const { ServerStartup } = await import(pathToFileURL(join(root, 'src/server-startup.js')).href);
@@ -86,7 +87,7 @@ export async function installEarlySettings(root) {
                 try {
                     try { detachBatch = attachManifestBatch(extensions, join(directory, 'scripts/extensions')); }
                     catch { /* Preserve early settings on unsupported routers. */ }
-                    detach = attachHomepage(this.app, directory, hint, !!detachBatch);
+                    detach = attachHomepage(this.app, directory, hint, !!detachBatch, deltas);
                 } catch { /* Unrecognized Express versions retain the native page. */ }
             }
             return original.apply(this, args);

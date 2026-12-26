@@ -7,61 +7,88 @@ export function settingsScope(user) {
     if (handle && root) return createHash('sha256').update(JSON.stringify([root, handle])).digest('hex');
 }
 
-// Content-defined boundaries resynchronize after inserts, moves and deletions.
-// Only hashes and offsets survive a response, never uncompressed account data.
-const gear = Uint32Array.from({ length: 256 }, (_, i) => createHash('sha256').update(String(i)).digest().readUInt32LE());
+export const gear = Array.from({ length: 256 }, (_, i) => createHash('sha256').update(String(i)).digest().readUInt32LE());
 const MiB = 1024 * 1024;
+
+// Also serialized into the early client. Resume at the last complete boundary,
+// so neither end needs to keep an incomplete chunk between reads.
+export function splitBytes(bytes, table, final, visit) {
+    let start = 0, roll = 0;
+    for (let i = 0; i < bytes.length; i++) {
+        roll = (roll << 1) + table[bytes[i]];
+        const length = i + 1 - start;
+        if ((!final || i + 1 < bytes.length) && length < 262144 && (length < 16384 || (roll & 65535))) continue;
+        visit(bytes.subarray(start, i + 1), start);
+        start = i + 1;
+    }
+    return start;
+}
 
 export async function inspectSettings(body, res, split) {
     const hash = createHash('sha256');
     const chunks = [];
-    let start = 0, roll = 0;
-    for (let offset = 0; offset < body.length; offset += MiB) {
+    for (let offset = 0; offset < body.length;) {
         if (offset) await setImmediate();
         if (res.destroyed) return;
-        const end = Math.min(offset + MiB, body.length);
-        hash.update(body.subarray(offset, end));
-        if (!split) continue;
-        for (let i = offset; i < end; i++) {
-            roll = (roll << 1) + gear[body[i]];
-            const length = i + 1 - start;
-            if (i + 1 < body.length && length < 262144 && (length < 16384 || (roll & 65535))) continue;
-            const key = createHash('sha256').update(body.subarray(start, i + 1)).digest('hex');
-            chunks.push({ key, start, length });
-            start = i + 1;
-        }
+        const bytes = body.subarray(offset, offset + MiB);
+        const consumed = split ? splitBytes(bytes, gear, offset + bytes.length === body.length, (chunk, start) => {
+            const key = createHash('sha256').update(chunk).digest('hex');
+            chunks.push({ key, start: offset + start, length: chunk.length });
+        }) : bytes.length;
+        hash.update(bytes.subarray(0, consumed));
+        offset += consumed;
     }
     return { digest: hash.digest('hex'), chunks };
+}
+
+// An untrusted hint can only select a position in the requesting browser's
+// own Blob. Never install a client-supplied map in the account index.
+function hintPositions(header) {
+    if (typeof header !== 'string' || !header.length || header.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(header)) return;
+    const bytes = Buffer.from(header, 'base64url');
+    if (!bytes.length || bytes.length % 4) return;
+    const positions = new Map();
+    for (let i = 0; i < bytes.length; i += 4) positions.set(bytes.readUInt32BE(i), -2 - i / 4);
+    return positions;
 }
 
 export function createDeltaIndex() {
     const plans = new Map();
     return {
         clear: () => plans.clear(),
-        encode(scope, base, { digest, chunks }, body) {
-            const previous = plans.get(scope);
+        known(scope) {
+            return Array.from(plans.get(scope)?.keys() ?? [], digest => digest.slice(0, 16));
+        },
+        encode(scope, base, { digest, chunks }, body, hints) {
+            const versions = plans.get(scope) ?? new Map();
+            const previous = versions.get(base);
+            const last = Array.from(versions.keys()).at(-1);
             plans.delete(scope);
             if (plans.size >= 8) plans.delete(plans.keys().next().value);
-            plans.set(scope, { digest, offsets: new Map(chunks.map(c => [c.key, c.start])) });
+            plans.set(scope, versions);
+            const current = versions.get(digest) ?? new Map(chunks.map(c => [c.key, c.start]));
+            versions.delete(digest);
+            versions.set(digest, current);
+            if (versions.size > 4) versions.delete(versions.keys().next().value);
             if (base === digest) return { mode: 'same', data: Buffer.from('[]') };
             if (base === 'new') return { miss: 'new' };
-            if (!previous) return { miss: 'no-index' };
-            if (previous.digest !== base) return { miss: 'index-changed' };
+            const positions = previous ? null : hintPositions(hints);
+            if (!previous && !positions) return { miss: last ? 'index-changed' : 'no-index' };
+            const match = positions ? 'recovered' : last === base ? 'latest' : 'history';
             const runs = [], parts = [];
             let changed = 0;
             for (const { key, start, length } of chunks) {
-                const offset = previous.offsets.get(key) ?? -1;
+                const offset = (previous ? previous.get(key) : positions.get(parseInt(key.slice(0, 8), 16))) ?? -1;
                 if (offset === -1) {
                     changed += length;
-                    if (changed > body.length * 0.8) return { miss: 'large-change' };
+                    if (changed > body.length * 0.8) return { miss: 'large-change', match: positions ? 'attempted' : match };
                     parts.push(body.subarray(start, start + length));
                 }
-                const last = runs.at(-1);
-                if (last && (offset === -1 ? last[0] === -1 : last[0] >= 0 && last[0] + last[1] === offset)) last[1] += length;
+                const lastRun = runs.at(-1);
+                if (lastRun && (offset === -1 ? lastRun[0] === -1 : lastRun[0] >= 0 && lastRun[0] + lastRun[1] === offset)) lastRun[1] += length;
                 else runs.push([offset, length]);
             }
-            // A small line of copy/insert instructions followed by the literal bytes.
-            return { mode: 'delta', data: Buffer.concat([Buffer.from(JSON.stringify(runs) + '\n'), ...parts]) };
+            return { mode: 'delta', match, data: Buffer.concat([Buffer.from(JSON.stringify(runs) + '\n'), ...parts]) };
         },
     };
 }

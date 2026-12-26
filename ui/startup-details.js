@@ -55,6 +55,20 @@ export function settingsTransferLines(settings) {
     return lines;
 }
 
+function decisionText(row) {
+    const difference = row.referenceBytes - row.wireBytes;
+    return [
+        time(row.at), transferLabels[row.mode], row.status && 'HTTP ' + row.status, transferLabels[row.base],
+        transferLabels[row.match], transferLabels[row.reason] || (row.mode === 'native' && '未收到协商标记'),
+        row.write === row.base ? null : transferLabels[row.write] || (row.writeFailed && '跨次缓存写入失败'),
+        row.hintBytes && '上传分块提示 ' + bytes(row.hintBytes),
+        row.reusedBytes && '本机复用原文 ' + bytes(row.reusedBytes),
+        row.wireBytes && '下载正文 ' + bytes(row.wireBytes),
+        difference > 0 && '较上次整包少下载 ' + bytes(difference),
+        difference < 0 && '较上次整包多下载 ' + bytes(-difference),
+    ].filter(Boolean).join(' · ');
+}
+
 function showSettingsTiming(target, diagnostics, settings) {
     const timing = settingsTiming(diagnostics, { local: true });
     if (!timing) return;
@@ -78,11 +92,8 @@ function showSettingsTiming(target, diagnostics, settings) {
         add(target, 'small', `独立清单请求 ${separate.count} 次，首尾跨度 ${time(durations.manifestWindowMs)}`
             + (slow != null ? '，最慢一次 ' + time(slow) : '') + '。跨度含并行请求和间隔，不能直接当作阻塞时间。');
     }
-    if (timing.decisions.length) section(target, '设置增量诊断', timing.decisions, row => [
-        time(row.at), transferLabels[row.mode], row.status && 'HTTP ' + row.status, transferLabels[row.base],
-        transferLabels[row.reason] || (row.mode === 'native' && '未收到协商标记'),
-        row.writeFailed && '跨次缓存写入失败',
-    ].filter(Boolean).join(' · '), true, '按调用记录，包含尚未完成的读取。下载量仅以完整传输为准。');
+    if (timing.decisions.length) section(target, '设置增量诊断', timing.decisions, decisionText, true,
+        '按调用记录。仅比较实测响应正文，不含请求头。上次整包的内容和编码可能不同。');
     else if (!early) add(target, 'small', '未检测到云月提前传输模块，无法确认增量未命中原因。');
     else if (rows.length) add(target, 'small', '有设置传输，但没有增量协商记录。请检查前后端是否同步更新。');
     if (previous && ready > 0) {

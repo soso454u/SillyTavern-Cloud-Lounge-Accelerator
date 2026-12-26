@@ -7,7 +7,7 @@ import test from 'node:test';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { attachSettingsTransfer } from '../server/native-settings-transfer.js';
 import { earlySettings } from '../server/settings-client.js';
-import { settingsScope } from '../server/settings-delta.js';
+import { createDeltaIndex, gear, settingsScope, splitBytes } from '../server/settings-delta.js';
 
 const body = Buffer.from(JSON.stringify({ settings: '合成数据'.repeat(100000) }));
 class Negotiator {
@@ -24,7 +24,10 @@ function fixture(t, options) {
     async function read({ encoding = 'br', account = 'a', bytes = body, policy, status = 200,
         method = 'POST', baseUrl = '/api/settings', abort, existing, request } = {}) {
         const req = { method, baseUrl, headers: { 'accept-encoding': encoding }, user: { profile: { handle: account }, directories: { root: 'test' } } };
-        if (request) req.headers['x-cloudmoon-base'] = request.headers?.get('X-CloudMoon-Base');
+        if (request) {
+            req.headers['x-cloudmoon-base'] = request.headers?.get('X-CloudMoon-Base');
+            req.headers['x-cloudmoon-chunks'] = request.headers?.get('X-CloudMoon-Chunks');
+        }
         const headers = { 'Content-Type': 'application/json', 'Content-Length': bytes.length, 'Cache-Control': policy };
         if (existing) headers['Content-Encoding'] = existing;
         const chunks = [];
@@ -196,4 +199,104 @@ test('early browser reconstructs authenticated bytes and falls back only for unu
     assert.deepEqual(Array.from(reads, row => row.reason).filter(Boolean), ['scope', 'missing-header', 'verify']);
     assert.equal(reads[0].base, 'blocked');
     assert.equal(reads[1].base, 'memory');
+});
+
+function browserReader(window, scope, storage = {}) {
+    runInNewContext('(' + earlySettings + ')(scope, sha256, null, [], splitBytes, gear)', {
+        window, scope, splitBytes, gear, btoa, performance, Headers, Response, Blob, ...storage,
+        setTimeout: () => 0, clearTimeout, sha256: { create() {
+            const hash = createHash('sha256');
+            return { update: chunk => hash.update(chunk), hex: () => hash.digest('hex') };
+        } },
+    });
+    return async () => {
+        const res = await window.fetch('/api/settings/get', { method: 'POST', body: '{}' });
+        return { body: Buffer.from(await res.arrayBuffer()), row: window[Symbol.for('cloudmoon.settings.v1')].reads.at(-1) };
+    };
+}
+
+test('separate readers can use four authenticated versions without rolling back the current response', async t => {
+    const deltas = createDeltaIndex();
+    const { read } = fixture(t, { deltas });
+    const scope = settingsScope({ profile: { handle: 'a' }, directories: { root: 'test' } });
+    let bytes, calls = 0;
+    function device() {
+        const get = browserReader({
+            addEventListener() {},
+            async fetch(url, request) {
+                assert.equal(url, '/api/settings/get');
+                assert.equal(request.body, '{}');
+                calls++;
+                return read({ bytes, request });
+            },
+        }, scope);
+        return async version => {
+            bytes = Buffer.from(body);
+            bytes.write('测试' + version, body.indexOf('合成数据') + 99999);
+            const before = calls;
+            const result = await get();
+            assert.ok(bytes.equals(result.body));
+            assert.equal(calls, before + 1);
+            return result.row;
+        };
+    }
+    const phone = device(), computer = device();
+    assert.equal((await phone('01')).mode, 'full');
+    const first = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+    assert.equal((await computer('02')).mode, 'full');
+    assert.equal((await phone('03')).match, 'history');
+    assert.equal((await computer('04')).match, 'history');
+    assert.equal((await computer('05')).match, 'latest');
+    assert.equal(deltas.known(scope).length, 4);
+    assert.equal(deltas.known(scope).includes(first), false);
+    assert.deepEqual(deltas.known('other'), []);
+});
+
+test('cold server uses hints from a saved base and never trusts them without verifying the reconstructed bytes', async t => {
+    const { read } = fixture(t);
+    const scope = settingsScope({ profile: { handle: 'a' }, directories: { root: 'test' } });
+    const bytes = Buffer.from(body);
+    bytes.write('修改', body.indexOf('合成数据') + 99999);
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const saved = { data: new Blob([bytes]), digest, fullBytes: 12000 };
+    const indexedDB = { open() {
+        const open = {};
+        queueMicrotask(() => {
+            open.result = { close() {}, transaction() {
+                const tx = { objectStore: () => ({ get: () => ({ result: saved }) }) };
+                queueMicrotask(() => tx.oncomplete());
+                return tx;
+            } };
+            open.onsuccess();
+        });
+        return open;
+    } };
+    for (const corrupt of [false, true]) {
+        let calls = 0;
+        const get = browserReader({
+            addEventListener() {},
+            async fetch(url, request) {
+                calls++;
+                const response = await read({ bytes: body, request });
+                if (!corrupt || calls > 1) return response;
+                const data = new Uint8Array(await response.arrayBuffer());
+                data[data.length - 1] ^= 1;
+                return new Response(data, { headers: response.headers });
+            },
+        }, scope, { indexedDB, localStorage: { getItem: () => null } });
+        const result = await get();
+        assert.ok(result.body.equals(body));
+        assert.equal(calls, corrupt ? 2 : 1);
+        const { row } = result;
+        assert.ok(row.hintBytes > 0 && row.hintBytes < 4096);
+        if (corrupt) {
+            assert.equal(row.reason, 'verify');
+            assert.equal(row.match, 'attempted');
+        } else {
+            assert.equal(row.match, 'recovered');
+            assert.equal(row.mode, 'delta');
+            assert.equal(row.referenceBytes, 12000);
+            assert.ok(row.reusedBytes > 0);
+        }
+    }
 });
