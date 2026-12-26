@@ -1,4 +1,4 @@
-import { settingsFootprint } from '../modules/settings-footprint.js';
+import { sharedSettingsFootprint } from '../modules/settings-footprint.js';
 import { accelerationStatus, extensionTiming, readyTiming, pageStats } from '../modules/extension-timing.js';
 
 const titles = { settings: '酒馆设置', extensions: '扩展配置', openai: 'OpenAI', textgenerationwebui: '文本补全',
@@ -31,6 +31,7 @@ function section(parent, title, items, label, open = false, hint = '') {
     }
     details.addEventListener('toggle', () => { if (details.open && !cursor) more(); });
     details.open = open;
+    return details;
 }
 
 export function settingsTransferLines(settings) {
@@ -100,9 +101,10 @@ function showTiming(target, diagnostics) {
     }, false, '仅展示时间匹配的第三方调用栈线索。异步保存和其他请求可能重叠。');
 }
 
-export async function showStartupDetails(target, diagnostics, script, extensions, cacheController) {
+export async function showStartupDetails(target, runtime, script, extensions) {
+    const { cacheController, startupOptimizer } = runtime;
     target.replaceChildren();
-    add(target, 'small', '名称只在本页显示，复制诊断时不包含名称。');
+    add(target, 'small', '名称只在本页显示，复制完整诊断时不包含名称。');
     const statusInfo = await accelerationStatus(cacheController);
     if (!target.isConnected) return;
     add(target, 'small', '启动设置 · ' + statusInfo.settings);
@@ -111,23 +113,31 @@ export async function showStartupDetails(target, diagnostics, script, extensions
     add(target, 'small', total > 0
         ? `本页云月静态缓存命中 ${hits}/${total}（${(100 * hits / total).toFixed(1)}%），仅统计当前 Worker 为本页处理的请求。`
         : '静态缓存 · ' + statusInfo.cache + '。暂无本页云月缓存样本。浏览器原生缓存不计入命中率。');
-    showTiming(target, diagnostics);
+    showTiming(target, startupOptimizer?.diagnostics);
     const status = add(target, 'div', '正在分批统计设置和预设…');
-    const categories = [];
-    await settingsFootprint(script, extensions, globalThis.SillyTavern, {
-        active: () => target.isConnected,
-        onCategory: (id, stats, rows, selected) => categories.push({ id, stats, rows, selected }),
-    });
-    if (!target.isConnected) return;
-    status.textContent = '当前内存体积估算 · 与原始响应大小可能不同。扩展配置显示实际设置键。';
-    for (const { id, stats, rows, selected } of categories.sort((a, b) => b.stats.estimatedBytes - a.stats.estimatedBytes)) {
-        if (!stats.count) continue;
+    const sections = [];
+    function onCategory(id, stats, rows, selected) {
+        if (!stats.count && !stats.truncated) return;
         const current = rows.find(row => row.name === selected);
         const hint = current ? '当前选择 ' + selected + ' · ' + bytes(current.estimatedBytes)
             + '，其余合计 ' + bytes(stats.estimatedBytes - current.estimatedBytes) : '';
         const partial = stats.unreadable || stats.cycles || stats.truncated ? '（存在无法统计的字段）' : '';
-        section(target, titles[id] + ' · ' + stats.count + ' 项 · ' + bytes(stats.estimatedBytes) + partial,
+        const node = section(target, titles[id] + ' · ' + stats.count + ' 项 · ' + bytes(stats.estimatedBytes) + partial,
             rows.sort((a, b) => b.estimatedBytes - a.estimatedBytes),
             row => '#' + row.index + ' ' + row.name + ' · ' + bytes(row.estimatedBytes), id === 'openai' || id === 'extensions', hint);
+        const index = sections.findIndex(item => item.size < stats.estimatedBytes);
+        if (index >= 0) target.insertBefore(node, sections[index].node);
+        sections.splice(index < 0 ? sections.length : index, 0, { node, size: stats.estimatedBytes });
     }
+    const result = await sharedSettingsFootprint(runtime, script, extensions, {
+        target, onCategory,
+        onProgress(id, position, total) {
+            status.textContent = `正在统计 ${position}/${total} · ${titles[id]}…`;
+        },
+    });
+    if (!target.isConnected) return;
+    const warning = result.timedOut ? `统计超时，停在「${titles[result.timedOut]}」。`
+        : result.failed ? '体积统计失败。' : '';
+    status.textContent = warning ? warning + '仅显示已统计的数据，仍可复制完整诊断。'
+        : '当前内存体积估算 · 与原始响应大小可能不同。扩展配置显示实际设置键。';
 }

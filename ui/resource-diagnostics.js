@@ -228,7 +228,7 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
             }
         }
     });
-    const copy = button('复制诊断', async () => {
+    const copy = button('复制内存诊断', async () => {
         try {
             if (!snapshot && !report && !run) { reportStatus('请先检测或完成一次记录。'); return; }
             await copyDiagnosticText(JSON.stringify({ memory: snapshot ?? null, performance: report ?? null, runtime: run ?? null, documentSamples: samples }, null, 2));
@@ -241,7 +241,7 @@ export function mountResourceDiagnostics(target, options, reportStatus, onRecord
         if (!report) { reportStatus('请先开启预设条目分类与操作。'); return; }
         presetDebug = !presetDebug;
         debugPreset.textContent = presetDebug ? '关闭预设生命周期调试' : '开启预设生命周期调试';
-        reportStatus(presetDebug ? '预设调试已开启。切换页面后点击检测或复制诊断查看累计计数。' : '预设调试已关闭');
+        reportStatus(presetDebug ? '预设调试已开启。切换页面后点击检测或复制内存诊断查看累计计数。' : '预设调试已关闭');
     });
     controls.append(detect, start, end, checkRun, copy, debugPreset);
     target.append(controls, memory, trend, runView);

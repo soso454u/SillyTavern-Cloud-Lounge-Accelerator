@@ -208,7 +208,7 @@ export function createDeferredRuntime({
         },
         async inspectStartup(target) {
             const { showStartupDetails } = await import('./memory-diagnostics.js');
-            if (target.isConnected) await showStartupDetails(target, startupOptimizer?.diagnostics, scriptApi, extensionSettings, this.cacheController);
+            if (target.isConnected) await showStartupDetails(target, this, scriptApi, extensionSettings);
         },
         copyDiagnostics(settings) {
             return copyDiagnosticText(Promise.all([

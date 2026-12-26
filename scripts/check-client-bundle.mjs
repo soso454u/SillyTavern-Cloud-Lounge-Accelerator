@@ -452,7 +452,7 @@ try {
         await page.evaluate(() => {
             navigator.clipboard.write = async ([item]) => { window.copiedDiagnostics = await (await item.getType('text/plain')).text(); };
         });
-        await page.getByRole('button', { name: '复制诊断', exact: true }).click();
+        await page.getByRole('button', { name: '复制完整诊断', exact: true }).click();
         await page.waitForFunction(() => Boolean(window.copiedDiagnostics && JSON.parse(window.copiedDiagnostics).memory));
         assert.equal(requests.filter(url => url.includes('/dist/memory-diagnostics-')).length, 1);
         const { copied, stored } = await page.evaluate(() => ({

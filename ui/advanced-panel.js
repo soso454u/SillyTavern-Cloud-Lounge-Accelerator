@@ -90,7 +90,7 @@ export function createAdvancedPanel({ onCopyDiagnostics = null, onInspectStartup
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'menu_button cla-copy-diagnostics';
-            button.textContent = '复制诊断';
+            button.textContent = '复制完整诊断';
             button.addEventListener('click', async () => {
                 button.disabled = true;
                 try {

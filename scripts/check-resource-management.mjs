@@ -776,7 +776,7 @@ async function appearanceSmoke(browser, url) {
             await page.getByRole('button', { name: '记录 30 秒' }).click();
             await page.getByRole('button', { name: '打开面板' }).click();
             await page.getByRole('button', { name: '结束记录' }).click();
-            await page.getByRole('button', { name: '复制诊断' }).click();
+            await page.getByRole('button', { name: '复制内存诊断' }).click();
             const samples = await page.evaluate(() => JSON.parse(window.copiedText).documentSamples);
             assert.equal(samples.length, 2, 'a short manual capture samples start and stop');
             assert.ok(samples.every(sample => sample.elements > 0 && Number.isInteger(sample.images)));

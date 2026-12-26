@@ -71,10 +71,12 @@ function* sizeOf(root, result) {
     return size;
 }
 
-function indexNames(names) {
+function* indexNames(names) {
     const map = new Map();
+    let steps = 0;
     if (names && typeof names === 'object') {
         for (const key of keys(names)) {
+            if (++steps % 256 === 0) yield;
             const value = data(names, key);
             if (Array.isArray(names)) map.set(key, value);
             else if (typeof value === 'number' || typeof value === 'string') map.set(String(value), key);
@@ -84,7 +86,10 @@ function indexNames(names) {
 }
 
 function* scan(id, root, names, local, result) {
-    const labels = local && safe(() => indexNames(names));
+    let labels;
+    if (local) {
+        try { labels = yield* indexNames(names); } catch { /* Fall back to entry names. */ }
+    }
     let index = -1;
     for (const key of keys(root)) {
         index++;
@@ -111,23 +116,37 @@ function* scan(id, root, names, local, result) {
     }
 }
 
-export async function settingsFootprint(script, extensions, host = globalThis.SillyTavern, { onCategory, active = () => true } = {}) {
+export async function settingsFootprint(script, extensions, host = globalThis.SillyTavern, {
+    onCategory, onProgress, active = () => true, timeoutMs = 8000,
+} = {}) {
     const result = { source: 'live-at-export', unit: 'estimated-utf8-bytes', presets: {} };
+    const start = performance.now();
+    const expires = start + timeoutMs;
     const context = safe(() => host?.getContext?.() ?? script?.getContext?.());
-    let deadline = performance.now() + 5;
+    let deadline = start + 5, position = 0;
     async function measure(id, root, names, selected) {
+        if (!active() || result.timedOut) return null;
+        onProgress?.(id, ++position, managers.length + 2);
         if (!root || typeof root !== 'object') return null;
         const stats = { count: 0, estimatedBytes: 0, largest: [], truncated: false, cycles: 0, unreadable: 0 };
         const rows = onCategory ? [] : null;
         try {
             for (const _ of scan(id, root, names, rows, stats)) {
                 if (!active()) return null;
-                if (performance.now() < deadline) continue;
-                await new Promise(resolve => setTimeout(resolve, 0));
-                if (!active()) return null;
-                deadline = performance.now() + 5;
+                let now = performance.now();
+                if (now >= deadline && now < expires) {
+                    await new Promise(resolve => setTimeout(resolve, 0));
+                    if (!active()) return null;
+                    now = performance.now();
+                    deadline = now + 5;
+                }
+                if (now >= expires) {
+                    result.timedOut = id;
+                    stats.truncated = true;
+                    break;
+                }
             }
-        } catch { stats.truncated = true; }
+        } catch { stats.truncated = result.failed = true; }
         if (rows && active()) onCategory(id, stats, rows, selected);
         return stats;
     }
@@ -138,11 +157,49 @@ export async function settingsFootprint(script, extensions, host = globalThis.Si
         shallowInSample: Array.isArray(script?.characters) ? script.characters.slice(0, 64).some(item => item?.shallow === true) : null,
     }));
     for (const id of managers) {
-        if (!active()) break;
+        if (result.timedOut || !active()) break;
         const manager = safe(() => context?.getPresetManager?.(id));
         const list = safe(() => manager?.getPresetList?.());
         result.presets[id] = await measure(id, safe(() => list?.presets), onCategory && safe(() => list?.preset_names),
             onCategory && safe(() => manager?.getSelectedPresetName?.()));
     }
     return result;
+}
+
+// One running scan per runtime. Only the anonymous result survives completion,
+// and it is reusable only while the corresponding ranking is still open.
+const jobs = new WeakMap();
+
+export function sharedSettingsFootprint(runtime, script, extensions, view) {
+    let job = jobs.get(runtime);
+    if (job?.finished) {
+        if (!view && job.target?.deref()?.isConnected) return job.promise;
+        job = null;
+    }
+    if (!job) {
+        job = { categories: [] };
+        jobs.set(runtime, job);
+        job.promise = Promise.resolve().then(() => settingsFootprint(script, extensions, globalThis.SillyTavern, {
+            active: () => job.copy || job.view?.target.isConnected,
+            onProgress(...args) {
+                job.progress = args;
+                if (job.view?.target.isConnected) job.view.onProgress(...args);
+            },
+            onCategory(...args) {
+                job.categories.push(args);
+                if (job.view?.target.isConnected) job.view.onCategory(...args);
+            },
+        })).catch(() => ({ failed: true, presets: {} })).finally(() => {
+            job.finished = true;
+            if (job.view?.target.isConnected && typeof WeakRef === 'function') job.target = new WeakRef(job.view.target);
+            else jobs.delete(runtime);
+            job.view = job.categories = null;
+        });
+    }
+    if (view) {
+        job.view = view;
+        for (const args of job.categories) view.onCategory(...args);
+        if (job.progress) view.onProgress(...job.progress);
+    } else job.copy = true;
+    return job.promise;
 }

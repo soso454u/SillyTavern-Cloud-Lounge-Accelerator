@@ -1,6 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectDocumentCounts, collectMemoryDiagnostics } from '../modules/memory-diagnostics.js';
+import { collectDocumentCounts, collectMemoryDiagnostics, diagnosticText } from '../modules/memory-diagnostics.js';
+
+test('a failed settings scan still exports other diagnostics without raw error details', async t => {
+    const previous = globalThis.document;
+    t.after(() => { globalThis.document = previous; });
+    globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
+    t.mock.method(performance, 'now', () => { throw Error('private fixture'); });
+    const report = JSON.parse(await diagnosticText({
+        startupOptimizer: { getDiagnosticReport: () => ({ ready: true }) },
+        interactionOptimizer: { getDiagnosticReport: () => ({}), getPreviousDiagnosticReport: () => null },
+        streamingRender: { getReport: () => ({}) }, chatScrollActivity: { getReport: () => ({}) },
+        performanceDiagnostics: { stop: () => ({ sampledMs: 42 }) },
+    }, {
+        settings: {}, chat: [], getCurrentChatId: () => null, isGenerating: () => false, getLifecycleDiagnostics: () => ({}),
+    }));
+    assert.equal(report.settingsFootprint.failed, true);
+    assert.equal(report.startup.ready, true);
+    assert.equal(report.performanceCapture.sampledMs, 42);
+    assert.equal(report.memory.chat.messages, 0);
+    assert.doesNotMatch(JSON.stringify(report), /private fixture/);
+});
 
 function documentFixture(nodes, animations = []) {
     const documentElement = {};
