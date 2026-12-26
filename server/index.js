@@ -1,6 +1,7 @@
 import { ACCELERATOR_VERSION, createServiceWorkerSource } from './worker-template.js';
 import { lazyCapability, readPerformanceSettings, resolveConfigPath, writePerformanceSetting } from './performance-config.js';
 import { createRuntimeReader } from './runtime-info.js';
+import { installSettingsTransfer } from './native-settings-transfer.js';
 import { constants } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 
@@ -9,6 +10,7 @@ const configPath = resolveConfigPath();
 const runtimeInfo = createRuntimeReader({ configPath, version: ACCELERATOR_VERSION });
 let configWriteQueue = Promise.resolve();
 let disposeResources;
+let disposeTransfer;
 let resources;
 
 function noStore(response) {
@@ -49,6 +51,8 @@ export async function init(router) {
         singleUserAdmin: process.env.CLA_RESOURCE_SINGLE_USER_ADMIN === 'true',
         externalRoots: resources.parseExternalRoots(process.env.CLA_RESOURCE_EXTERNAL_DIRS),
     });
+    disposeTransfer?.();
+    disposeTransfer = await installSettingsTransfer();
 
     router.get('/health', async (request, response) => {
         noStore(response);
@@ -61,6 +65,7 @@ export async function init(router) {
             workerPath: `/api/plugins/${info.id}/service-worker.js`,
             basicAuthMode: runtime.basicAuthMode === true || /^Basic\s/i.test(authorization),
             appSignature: runtime.appSignature,
+            nativeSettingsTransfer: Boolean(disposeTransfer),
         });
     });
 
@@ -102,6 +107,8 @@ export async function init(router) {
 }
 
 export async function exit() {
+    disposeTransfer?.();
+    disposeTransfer = undefined;
     disposeResources?.();
     disposeResources = undefined;
 }

@@ -3,10 +3,11 @@ const SLOW_REQUEST_MS = 1500;
 const SLOW_STARTUP_MS = 30000;
 const REQUEST_LIMIT = 12;
 const LONG_TASK_LIMIT = 12;
+const SETTINGS_GET = '/api/settings/get';
 const KNOWN_ENDPOINTS = new Set([
     '/csrf-token',
     '/version',
-    '/api/settings/get',
+    SETTINGS_GET,
     '/api/settings/save',
     '/api/characters/get',
     '/api/groups/all',
@@ -85,7 +86,7 @@ function settingsRequestLowerBound(report) {
     // Early completed resources and requests seen by our fetch wrapper belong
     // to disjoint periods. Later resources may overlap wrapper observations.
     const early = rounded(report?.coverage?.settingsResourcesBeforePlugin);
-    const observed = rounded(report?.requestStats?.['/api/settings/get']?.count);
+    const observed = rounded(report?.requestStats?.[SETTINGS_GET]?.count);
     return Math.max(early + observed, rounded(report?.coverage?.settingsResourceCount));
 }
 
@@ -340,8 +341,9 @@ export class StartupDiagnostics {
                 }
             }
             if (path === '/api/settings/save') this.saves.push([rounded(entry.startTime), rounded(entry.responseEnd)]);
-            if (path === '/api/settings/get' && this.report.settingsResources.length < REQUEST_LIMIT) {
-                this.report.settingsResources.push(transferFields(entry));
+            if (path === SETTINGS_GET && this.report.settingsResources.length < REQUEST_LIMIT) {
+                const mode = entry.serverTiming?.find?.(m => /^cloudmoon-(br|gzip)(-reuse)?$/.test(m.name))?.name;
+                this.report.settingsResources.push({ ...transferFields(entry), mode });
             }
             const key = KNOWN_ENDPOINTS.has(path) ? path :
                 path.startsWith('/scripts/extensions/') && path.endsWith('/manifest.json') ? 'extensionManifests' : null;
@@ -362,7 +364,7 @@ export class StartupDiagnostics {
                     downloadMs: entry.responseStart > 0 ? timingDelta(entry, 'responseStart', 'responseEnd') : null,
                     serverReportedMs: timingNumber(entry.serverTiming?.find?.(m => /^(app|server|total)$/i.test(m.name))?.duration),
                 };
-                if (key === '/api/settings/get' && entry.contentEncoding) {
+                if (key === SETTINGS_GET && entry.contentEncoding) {
                     stats.slowest.contentEncoding = encodingName(entry.contentEncoding);
                 }
             }
@@ -521,11 +523,11 @@ export class StartupDiagnostics {
             }
         } catch { /* Browser timing is optional. */ }
         const settingsResources = this.report.settingsResources.length ? this.report.settingsResources
-            : readResourceTimings(this.performance, '/api/settings/get', this.location);
+            : readResourceTimings(this.performance, SETTINGS_GET, this.location);
         settingsResources.sort((a, b) => a.startTime - b.startTime);
         this.report.settingsResources = settingsResources.slice(0, REQUEST_LIMIT);
         const t = this.report.transfers;
-        const settings = t['/api/settings/get'];
+        const settings = t[SETTINGS_GET];
         const spans = {
             settingsEnd: settings?.endMs ?? settingsResources.at(-1)?.responseEnd,
             discovery: t['/api/extensions/discover']?.startMs,

@@ -81,8 +81,12 @@ function showSettingsTiming(target, diagnostics, settings) {
     } else if (ready > 0) add(target, 'small', '暂无上次启动数据。下次在同一标签页刷新后可对比。');
     const labels = { early: '云月激活前', 'third-party': '第三方扩展', 'native-script': '酒馆脚本', unknown: '来源未识别' };
     const caller = row => row.name ? '第三方线索 ' + row.name : labels[row.source];
+    const compression = {
+        'cloudmoon-br': '云月 Brotli（16 MiB 窗口）', 'cloudmoon-br-reuse': '云月 Brotli · 复用压缩结果',
+        'cloudmoon-gzip': '云月 gzip', 'cloudmoon-gzip-reuse': '云月 gzip · 复用压缩结果',
+    };
     if (rows.length) section(target, '设置读取明细 · 已记录 ' + rows.length + ' 次完整传输', rows, row => [
-        time(row.startTime) + ' → ' + time(row.responseEnd), caller(row),
+        time(row.startTime) + ' → ' + time(row.responseEnd), caller(row), compression[row.mode],
         row.encodedBodySize > 0 ? '正文 ' + bytes(row.encodedBodySize) : '体积未知',
         row.downloadMs && '下载 ' + time(row.downloadMs),
         row.bytesPerSecond ? '平均 ' + speed(row.bytesPerSecond) : '速度不可用',

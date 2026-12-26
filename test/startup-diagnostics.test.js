@@ -354,7 +354,8 @@ test('captures completed same-origin transfers before activation and at ready wi
     const entry = (path, startTime, responseEnd) => ({ name: origin + path, startTime, responseEnd,
         requestStart: startTime + 2, responseStart: startTime + 12, transferSize: 40, encodedBodySize: 30, decodedBodySize: 100 });
     const early = [{ ...entry('/api/settings/get?key=secret', 1, 50), contentEncoding: 'BR',
-        serverTiming: [{ name: 'app', duration: 6, description: 'secret' }] }, entry('/api/extensions/discover', 60, 90),
+        serverTiming: [{ name: 'app', duration: 6, description: 'secret' },
+            { name: 'cloudmoon-secret' }, { name: 'cloudmoon-br-reuse', description: 'secret' }] }, entry('/api/extensions/discover', 60, 90),
         entry('/scripts/extensions/third-party/secret/manifest.json', 91, 140), entry('/scripts/extensions/a/manifest.json', 92, 123)];
     let disconnected = 0;
     class Observer {
@@ -373,6 +374,7 @@ test('captures completed same-origin transfers before activation and at ready wi
     const { transfers, durations, requestStats } = diag.getReport();
     assert.equal(disconnected, 1);
     assert.equal(transfers['/api/settings/get'].count, 1);
+    assert.equal(diag.getReport().settingsResources[0].mode, 'cloudmoon-br-reuse');
     assert.deepEqual(settingsTransferLines(transfers['/api/settings/get']), [
         '设置响应 · 传输正文 30 B · 解压后 100 B · 传输占比 30.0%',
         '设置请求 · 响应编码 br · 等待首字节 0.01 秒 · 下载 0.04 秒 · 服务端报告 0.01 秒',

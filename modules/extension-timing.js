@@ -37,7 +37,7 @@ export function settingsTiming(diagnostics, { local = false } = {}) {
             else unknownBytes++;
         }
         return {
-            startTime, responseEnd, encodedBodySize, ...download(entry),
+            startTime, responseEnd, encodedBodySize, mode: entry.mode, ...download(entry),
             overlaps: entries.some(other => other !== entry && other.startTime < responseEnd && other.responseEnd > startTime),
             ...(!call && startTime < report.markers?.PLUGIN_ACTIVATED ? { source: 'early' } : source(call)),
         };
