@@ -1,5 +1,6 @@
 import { sharedSettingsFootprint } from '../modules/settings-footprint.js';
 import { accelerationStatus, extensionTiming, readyTiming, pageStats, settingsTiming } from '../modules/extension-timing.js';
+import { copyDiagnosticText } from '../utils/copy-diagnostic-text.js';
 
 const titles = { settings: '酒馆设置', extensions: '扩展配置', openai: 'OpenAI', textgenerationwebui: '文本补全',
     novel: 'NovelAI', kobold: 'Kobold', context: '上下文', instruct: '指令', sysprompt: '系统提示词', reasoning: '推理' };
@@ -14,8 +15,10 @@ function add(parent, tag, text) {
 }
 
 // Keep large libraries out of the DOM until the user expands a category.
+const sectionText = new WeakMap();
 function section(parent, title, items, label, open = false, hint = '') {
     const details = add(parent, 'details', '');
+    sectionText.set(details, () => [title, hint, ...items.map(label)].filter(Boolean).join('\n'));
     add(details, 'summary', title);
     if (hint) add(details, 'small', hint);
     let cursor = 0;
@@ -148,10 +151,15 @@ function showTiming(target, diagnostics) {
     }, false, '仅展示时间匹配的第三方调用栈线索。异步保存和其他请求可能重叠。');
 }
 
-export async function showStartupDetails(target, runtime, script, extensions) {
+export async function showStartupDetails(view, runtime, script, extensions) {
     const { cacheController, startupOptimizer } = runtime;
-    target.replaceChildren();
-    add(target, 'small', '名称只在本页显示，复制完整诊断时不包含名称。');
+    view.replaceChildren();
+    const copy = add(view, 'button', '复制本机排行');
+    copy.type = 'button';
+    copy.className = 'menu_button cla-startup-more';
+    copy.disabled = true;
+    add(view, 'small', '本机排行含预设名称、扩展目录和配置键，分享前请检查。「复制完整诊断」不含这些名称。');
+    const target = add(view, 'div', '');
     const statusInfo = await accelerationStatus(cacheController);
     if (!target.isConnected) return;
     add(target, 'small', '启动设置 · ' + statusInfo.settings);
@@ -166,7 +174,7 @@ export async function showStartupDetails(target, runtime, script, extensions) {
     function onCategory(id, stats, rows, selected, skipped) {
         if (skipped.length) {
             const warning = section(target, `超时跳过的扩展配置 · ${skipped.length} 项`, skipped, name => name, true,
-                '以下配置未计入体积。配置键仅在本机显示。');
+                '以下配置未计入体积。');
             status.after(warning);
         }
         if (!stats.count && !stats.truncated) return;
@@ -196,4 +204,17 @@ export async function showStartupDetails(target, runtime, script, extensions) {
         : result.failed ? '体积统计失败。' : result.extensions?.timedOutCount ? '部分扩展配置统计超时。' : '';
     status.textContent = warning ? warning + '仅显示已统计的数据，仍可复制完整诊断。'
         : '当前内存体积估算 · 与原始响应大小可能不同。扩展配置显示实际设置键。';
+    copy.disabled = false;
+    copy.onclick = async () => {
+        copy.disabled = true;
+        try {
+            const lines = Array.from(target.children, node => sectionText.get(node)?.() ?? node.textContent);
+            await copyDiagnosticText(lines.join('\n'));
+            if (copy.isConnected) globalThis.toastr?.success?.('已复制本机排行，含名称和配置键，分享前请检查。');
+        } catch (error) {
+            if (copy.isConnected) globalThis.toastr?.error?.(error.message || '复制本机排行失败');
+        } finally {
+            copy.disabled = false;
+        }
+    };
 }

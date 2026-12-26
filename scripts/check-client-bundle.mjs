@@ -437,6 +437,18 @@ try {
         assert.equal(await local.locator('img').count(), 0);
         const more = local.getByRole('button', { name: '显示更多' }).first();
         await more.waitFor();
+        await page.evaluate(() => {
+            navigator.clipboard.writeText = async text => { window.copiedRanking = text; };
+        });
+        await local.getByRole('button', { name: '复制本机排行', exact: true }).click();
+        const ranking = await page.evaluate(() => window.copiedRanking);
+        assert.match(ranking, /启动设置 · 酒馆原生读取/);
+        assert.match(ranking, /PrivateFixture/);
+        assert.match(ranking, /当前选择 PrivatePreset<img>/);
+        assert.match(ranking, /PrivateConfig/);
+        assert.match(ranking, /Fixture14 · /);
+        assert.doesNotMatch(ranking, /显示更多|复制本机排行|PRIVATE-TEXT|PRIVATE-DATA/);
+        assert.equal(await local.innerText(), text);
         const theme = await page.addStyleTag({ content: `
             .menu_button { width: min-content; display: flex; }
             .cla-panel .cla-advanced { width: 252px; max-width: 100%; }
