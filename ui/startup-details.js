@@ -63,6 +63,8 @@ function showSettingsTiming(target, diagnostics, settings) {
     const ready = markers?.APP_READY;
     const speed = value => bytes(value) + '/s';
     const phases = [];
+    const early = globalThis[Symbol.for('cloudmoon.settings.v1')];
+    if (Number.isFinite(early?.started)) phases.push('云月传输模块启动于 ' + time(early.started));
     if (rows[0]?.startTime != null) phases.push('首次设置请求前 ' + time(rows[0].startTime));
     if (markers?.PLUGIN_ACTIVATED != null) phases.push('云月激活于 ' + time(markers.PLUGIN_ACTIVATED));
     if (durations?.manifestWindowMs != null && transfers?.extensionManifests) phases.push(`扩展清单 ${transfers.extensionManifests.count} 次，跨度 ${time(durations.manifestWindowMs)}`);
@@ -87,6 +89,7 @@ function showSettingsTiming(target, diagnostics, settings) {
     const compression = {
         'cloudmoon-br': '云月 Brotli（16 MiB 窗口）', 'cloudmoon-br-reuse': '云月 Brotli · 复用压缩结果',
         'cloudmoon-gzip': '云月 gzip', 'cloudmoon-gzip-reuse': '云月 gzip · 复用压缩结果',
+        'cloudmoon-same': '云月校验一致 · 复用本机设置', 'cloudmoon-delta': '云月增量下载',
     };
     if (rows.length) section(target, '设置读取明细 · 已记录 ' + rows.length + ' 次完整传输', rows, row => [
         time(row.startTime) + ' → ' + time(row.responseEnd), caller(row), compression[row.mode],
@@ -151,6 +154,34 @@ function showTiming(target, diagnostics) {
     }, false, '仅展示时间匹配的第三方调用栈线索。异步保存和其他请求可能重叠。');
 }
 
+function addTransferControl(view) {
+    const transfer = globalThis[Symbol.for('cloudmoon.settings.v1')];
+    if (!transfer) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'menu_button cla-startup-more';
+    const notice = document.createElement('small');
+    function refresh() {
+        button.textContent = transfer.needsClear ? '重试清除跨次缓存' : transfer.enabled ? '关闭并清除跨次缓存' : '开启跨次增量下载';
+        notice.textContent = transfer.failed ? '本机缓存读写失败，请检查浏览器存储权限和剩余空间。'
+            : '同页自动校验。跨次增量下载会在浏览器保存完整设置和预设，同源脚本可读取。仅建议在私人设备和可信网络中开启。';
+    }
+    refresh();
+    button.onclick = async () => {
+        button.disabled = true;
+        try {
+            await transfer.persist(!transfer.enabled && !transfer.needsClear);
+            if (button.isConnected) globalThis.toastr?.success?.(transfer.enabled ? '已开启跨次增量下载' : '已关闭并清除本账号的跨次缓存');
+        } catch (error) {
+            if (button.isConnected) globalThis.toastr?.error?.(error.message);
+        } finally {
+            button.disabled = false;
+            refresh();
+        }
+    };
+    view.append(button, notice);
+}
+
 export async function showStartupDetails(view, runtime, script, extensions) {
     const { cacheController, startupOptimizer } = runtime;
     view.replaceChildren();
@@ -159,6 +190,7 @@ export async function showStartupDetails(view, runtime, script, extensions) {
     copy.className = 'menu_button cla-startup-more';
     copy.disabled = true;
     add(view, 'small', '本机排行含预设名称、扩展目录和配置键，分享前请检查。「复制完整诊断」不含这些名称。');
+    addTransferControl(view);
     const target = add(view, 'div', '');
     const statusInfo = await accelerationStatus(cacheController);
     if (!target.isConnected) return;

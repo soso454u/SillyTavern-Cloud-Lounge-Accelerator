@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
 import { Writable } from 'node:stream';
 import test from 'node:test';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { attachSettingsTransfer } from '../server/native-settings-transfer.js';
+import { earlySettings } from '../server/settings-client.js';
+import { settingsScope } from '../server/settings-delta.js';
 
 const body = Buffer.from(JSON.stringify({ settings: '合成数据'.repeat(100000) }));
 class Negotiator {
@@ -18,8 +22,9 @@ function fixture(t, options) {
     const stop = attachSettingsTransfer({ stack: [{ route }] }, options?.negotiator ?? Negotiator, options);
     t.after(stop);
     async function read({ encoding = 'br', account = 'a', bytes = body, policy, status = 200,
-        method = 'POST', baseUrl = '/api/settings', abort, existing } = {}) {
+        method = 'POST', baseUrl = '/api/settings', abort, existing, request } = {}) {
         const req = { method, baseUrl, headers: { 'accept-encoding': encoding }, user: { profile: { handle: account }, directories: { root: 'test' } } };
+        if (request) req.headers['x-cloudmoon-base'] = request.headers?.get('X-CloudMoon-Base');
         const headers = { 'Content-Type': 'application/json', 'Content-Length': bytes.length, 'Cache-Control': policy };
         if (existing) headers['Content-Encoding'] = existing;
         const chunks = [];
@@ -36,6 +41,10 @@ function fixture(t, options) {
         assert.equal(calls, 1);
         const output = Buffer.concat(chunks);
         const mode = headers['Server-Timing'];
+        if (request) {
+            const data = headers['Content-Encoding'] ? brotliDecompressSync(output) : output;
+            return new Response(data, { status, headers });
+        }
         if (abort) assert.equal(output.length, 0);
         else if (mode) {
             assert.equal(headers.Vary, 'Accept-Encoding');
@@ -87,4 +96,61 @@ test('cancelled transfers do not poison the next read and reuse can be disabled'
     const privateRead = fixture(t).read;
     assert.equal(await privateRead({ policy: 'no-store' }), 'cloudmoon-br');
     assert.equal(await privateRead(), 'cloudmoon-br');
+});
+
+test('early browser reconstructs authenticated bytes and falls back only for unusable patches', async t => {
+    const { read } = fixture(t);
+    const scope = settingsScope({ profile: { handle: 'a' }, directories: { root: 'test' } });
+    const modes = [];
+    let account = 'a', status = 200, bytes = body, corrupt = false, strip = false;
+    const window = {
+        addEventListener() {},
+        async fetch(url, request) {
+            assert.equal(url, '/api/settings/get');
+            const response = await read({ account, status, bytes, request });
+            const mode = response.headers.get('X-CloudMoon-Settings')?.split('.')[0];
+            modes.push(mode);
+            if (strip) response.headers.delete('X-CloudMoon-Settings');
+            if (corrupt && mode === 'delta') return new Response('broken', { headers: response.headers });
+            return response;
+        },
+    };
+    runInNewContext('(' + earlySettings + ')(scope, sha256)', {
+        window, scope, sha256: { create() {
+            const hash = createHash('sha256');
+            return { update: chunk => hash.update(chunk), hex: () => hash.digest('hex') };
+        } },
+        performance, Headers, Response, Blob, setTimeout: () => 0, clearTimeout,
+    });
+    async function check(expected, options = {}) {
+        modes.length = 0;
+        const res = await window.fetch('/api/settings/get', { method: 'POST', body: '{}', ...options });
+        assert.equal(res.status, status);
+        assert.deepEqual(modes, expected);
+        if (status === 200) {
+            assert.match(res.headers.get('content-type'), /^application\/json/);
+            assert.ok(bytes.equals(Buffer.from(await res.arrayBuffer())));
+        }
+    }
+    await check(['full']);
+    await check(['same']);
+    bytes = Buffer.from(body);
+    bytes.write('改变内容', body.indexOf('合成数据') + 99999);
+    await check(['delta']);
+    status = 429;
+    await check([undefined]);
+    status = 403;
+    await check([undefined]);
+    status = 200;
+    account = 'b';
+    await check([undefined]);
+    account = 'a';
+    await check([undefined], { cache: 'no-store' });
+    strip = true;
+    await check(['same', undefined]);
+    strip = false;
+    bytes = body;
+    corrupt = true;
+    await check(['delta', undefined]);
+    await check(['full']);
 });

@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { setImmediate } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { constants, createBrotliCompress, createGzip } from 'node:zlib';
+import { createDeltaIndex, inspectSettings, settingsScope } from './settings-delta.js';
+import { installEarlySettings } from './early-settings.js';
 
 const MiB = 1024 * 1024;
 const MAX_REUSE = 24 * MiB;
@@ -19,35 +19,43 @@ function encoder(encoding) {
     } });
 }
 
-// Hash the exact bytes produced by Express, never a file list or a client
-// validator. Yield between slices on accounts with large preset libraries.
-async function fingerprint(body, response) {
-    const hash = createHash('sha256');
-    for (let offset = 0; offset < body.length; offset += 2 * MiB) {
-        if (offset) await setImmediate();
-        if (response.destroyed) return;
-        hash.update(body.subarray(offset, offset + 2 * MiB));
-    }
-    return hash.digest('hex');
-}
-
-export function attachSettingsTransfer(router, Negotiator, { reuse = true } = {}) {
+export function attachSettingsTransfer(router, Negotiator, { reuse = true, delta = true } = {}) {
     const matches = router?.stack?.filter(layer => layer.route?.path === '/get' && layer.route.methods?.post);
     if (matches?.length !== 1) return null;
     const route = matches[0].route;
     if (!Array.isArray(route.stack) || !route.stack.length || typeof route.post !== 'function'
         || !Object.isExtensible(route.stack)) return null;
     let active = true, busy = false, recent, expiry;
+    const deltas = createDeltaIndex();
 
     function clear() {
         clearTimeout(expiry);
         recent = expiry = undefined;
     }
 
-    async function transfer(res, body, encoding, owner, allowReuse) {
-        const digest = allowReuse ? await fingerprint(body, res) : null;
+    async function transfer(res, body, encoding, owner, allowReuse, base) {
+        const info = allowReuse || base ? await inspectSettings(body, res, !!base) : null;
         if (res.destroyed) { busy = false; return; }
         if (!active) { busy = false; return res.end(body); }
+        const patch = base && deltas.encode(owner, base, info, body);
+        const digest = allowReuse && !patch ? info.digest : null;
+        function mark() {
+            if (!base) return;
+            res.vary('X-CloudMoon-Base');
+            res.setHeader('X-CloudMoon-Settings', (patch?.mode || 'full') + '.' + info.digest);
+            res.setHeader('Cache-Control', 'private, no-store');
+            if (patch) {
+                res.removeHeader('ETag');
+                res.setHeader('Content-Type', 'application/vnd.cloudmoon.settings-delta');
+                res.append('Server-Timing', 'cloudmoon-' + patch.mode);
+            }
+        }
+        if (patch && patch.data.length < 1024) {
+            mark();
+            res.setHeader('Content-Length', patch.data.length);
+            busy = false;
+            return res.end(patch.data);
+        }
         const hit = digest && recent?.digest === digest && recent.owner === owner && recent.encoding === encoding;
         const source = hit ? Readable.from(recent.chunks) : encoder(encoding);
         let chunks = digest && !hit ? [] : null, bytes = 0;
@@ -61,10 +69,11 @@ export function attachSettingsTransfer(router, Negotiator, { reuse = true } = {}
         source.once('close', release);
         // Nothing changes on the wire until the encoder has produced data.
         source.once('data', () => {
+            mark();
             res.vary('Accept-Encoding');
             res.removeHeader('Content-Length');
             res.setHeader('Content-Encoding', encoding);
-            res.append('Server-Timing', 'cloudmoon-' + encoding + (hit ? '-reuse' : ''));
+            if (!patch) res.append('Server-Timing', 'cloudmoon-' + encoding + (hit ? '-reuse' : ''));
             body = null;
         });
         source.on('data', chunk => {
@@ -87,13 +96,13 @@ export function attachSettingsTransfer(router, Negotiator, { reuse = true } = {}
             expiry.unref();
         });
         source.pipe(res);
-        if (!hit) source.end(body);
+        if (!hit) source.end(patch ? patch.data : body);
     }
 
     function prepare(req, res, next) {
-        const owner = req.user?.profile?.handle;
+        const owner = settingsScope(req.user);
         if (!active || busy || req.method !== 'POST' || req.baseUrl !== '/api/settings'
-            || !owner || !req.user.directories?.root || !req.headers['accept-encoding']) return next();
+            || !owner || !req.headers['accept-encoding']) return next();
         let encoding;
         try {
             encoding = new Negotiator(req).encoding(['br', 'gzip', 'deflate', 'identity'], ['br', 'gzip']);
@@ -110,7 +119,12 @@ export function attachSettingsTransfer(router, Negotiator, { reuse = true } = {}
                 || !Buffer.isBuffer(body) || body.length < MiB || body.length > 128 * MiB
                 || callback || typeof charset === 'function') return originalEnd.apply(res, arguments);
             busy = true;
-            transfer(res, body, encoding, owner, reuse && !/\bno-store\b/i.test(policy)).catch(() => {
+            const canCache = !/\bno-store\b/i.test(policy);
+            const offer = req.headers['x-cloudmoon-base'];
+            const parts = canCache && delta && typeof offer === 'string'
+                && /^v1\.[a-f0-9]{64}\.(new|[a-f0-9]{64})$/.test(offer) ? offer.split('.') : null;
+            const base = parts?.[1] === owner ? parts[2] : null;
+            transfer(res, body, encoding, owner, reuse && canCache, base).catch(() => {
                 busy = false;
                 if (!res.destroyed && !res.headersSent) originalEnd.call(res, body);
                 else res.destroy();
@@ -127,6 +141,7 @@ export function attachSettingsTransfer(router, Negotiator, { reuse = true } = {}
     return () => {
         active = false;
         clear();
+        deltas.clear();
         const index = route.stack.indexOf(layer);
         if (index >= 0) route.stack.splice(index, 1);
     };
@@ -139,7 +154,11 @@ export async function installSettingsTransfer(root = process.cwd()) {
         if (require('./package.json').name !== 'sillytavern') return null;
         const Negotiator = createRequire(require.resolve('compression'))('negotiator');
         const { router } = await import(pathToFileURL(join(root, 'src/endpoints/settings.js')).href);
-        return attachSettingsTransfer(router, Negotiator, { reuse: process.env.CLA_SETTINGS_REUSE !== '0' });
+        const delta = process.env.CLA_SETTINGS_DELTA !== '0';
+        const stop = attachSettingsTransfer(router, Negotiator, { reuse: process.env.CLA_SETTINGS_REUSE !== '0', delta });
+        if (!stop || !delta) return stop;
+        const removeEarly = await installEarlySettings(root);
+        return () => { removeEarly?.(); stop(); };
     } catch {
         // An unfamiliar host must still start with its own compression.
         return null;

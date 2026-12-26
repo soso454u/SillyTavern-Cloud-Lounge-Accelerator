@@ -342,7 +342,7 @@ export class StartupDiagnostics {
             }
             if (path === '/api/settings/save') this.saves.push([rounded(entry.startTime), rounded(entry.responseEnd)]);
             if (path === SETTINGS_GET && this.report.settingsResources.length < REQUEST_LIMIT) {
-                const mode = entry.serverTiming?.find?.(m => /^cloudmoon-(br|gzip)(-reuse)?$/.test(m.name))?.name;
+                const mode = entry.serverTiming?.find?.(m => /^cloudmoon-((br|gzip)(-reuse)?|same|delta)$/.test(m.name))?.name;
                 this.report.settingsResources.push({ ...transferFields(entry), mode });
             }
             const key = KNOWN_ENDPOINTS.has(path) ? path :

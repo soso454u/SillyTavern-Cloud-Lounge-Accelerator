@@ -419,6 +419,9 @@ try {
             const {extension_settings} = await import('/scripts/extensions.js');
             for (let i = 0; i < 15; i++) extension_settings['Fixture' + i] = {};
             extension_settings.PrivateConfig = { data: 'PRIVATE-DATA'.repeat(1000) };
+            window[Symbol.for('cloudmoon.settings.v1')] = {
+                started: 10, enabled: false, async persist(on) { this.enabled = on; },
+            };
             window.originalContext = SillyTavern.getContext;
             SillyTavern.getContext = () => ({ ...window.originalContext(), getPresetManager: id => id === 'openai' ? {
                 getPresetList: () => ({ presets: [{ prompts: ['PRIVATE-TEXT'] }, { prompts: ['test'] }],
@@ -449,6 +452,11 @@ try {
         assert.match(ranking, /Fixture14 · /);
         assert.doesNotMatch(ranking, /显示更多|复制本机排行|PRIVATE-TEXT|PRIVATE-DATA/);
         assert.equal(await local.innerText(), text);
+        assert.match(ranking, /云月传输模块启动于 0.01 秒/);
+        assert.doesNotMatch(ranking, /开启跨次增量下载/);
+        await local.getByRole('button', { name: '开启跨次增量下载' }).click();
+        await local.getByRole('button', { name: '关闭并清除跨次缓存' }).click();
+        assert.equal(await page.evaluate(() => window[Symbol.for('cloudmoon.settings.v1')].enabled), false);
         const theme = await page.addStyleTag({ content: `
             .menu_button { width: min-content; display: flex; }
             .cla-panel .cla-advanced { width: 252px; max-width: 100%; }
@@ -479,6 +487,7 @@ try {
         assert.equal(await local.count(), 0);
         await page.evaluate(async () => {
             SillyTavern.getContext = window.originalContext;
+            delete window[Symbol.for('cloudmoon.settings.v1')];
             delete (await import('/scripts/extensions.js')).extension_settings.PrivateConfig;
         });
         assert.equal(await page.evaluate(() => window.settingsSaves || 0), 0);

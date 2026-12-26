@@ -1,8 +1,18 @@
 # CloudMoon 工程架构与回归基线
 
+## 首页预加载与设置增量传输
+
+在酒馆 1.20.1 的启动顺序中，插件初始化早于 ServerStartup.start。server/early-settings.js 临时包装该方法，获得 app 后立即还原。仅给唯一匹配的首页 GET 路由添加可卸载中间件，保留原登录跳转和 cacheBuster。已登录且匹配标准 public/index.html 时，在返回的 HTML 中为标准安装目录的入口添加低优先级 modulepreload，并在 script.js 前启动传输模块。不改磁盘文件，不主动执行 UI 入口。未匹配、缺少宿主依赖或浏览器限制内联模块时沿用原生读取。服务端 CLA_SETTINGS_DELTA=0 关闭提前接入和增量下载。
+
+server/settings-client.js 在页面生命周期内仅为同源标准字符串地址、空请求体或 {} 的 POST /api/settings/get 协商版本、账号范围和本机基准摘要。server/native-settings-transfer.js 仍让原生处理器生成完整 JSON。无协商就返回原生完整内容。server/settings-delta.js 以内容确定 16 至 256 KiB 的分块边界，每个进程最多保留 8 个账号各一份分块摘要和位置。相同正文返回校验标记。存在对应索引且变化字节不超过 80% 时，返回复制范围和变化字节。基准缺失、账号不符等情况回退整包。没有新设置 API 或 Worker 分流。
+
+页面保留最近一份 Blob 10 分钟。跨次复用默认关闭，由本机排行单独控制，开启后用 IndexedDB 按账号保存完整响应，WebKit 不支持写 Blob 时使用 ArrayBuffer。同源脚本可访问，账号分区只防止误用。重组后通过酒馆 lib.js 的 SHA-256 分段验证原生字节。损坏的补丁只回退一次，网络错误、取消、403 和 429 不重发。
+
+以临时 Express 服务、酒馆 1.20.1 设置读取函数、模拟 ServerStartup 与登录中间件验证。Chromium 和移动视口 WebKit 覆盖首页登录跳转、传输模块先于模拟入口、首次读取、同页和跨页复用、内容修改、切换账号、限流及清除。WebKit 回环 HTTP 另测 62,936,284 字节合成原生 JSON，首次 gzip 正文 14,272,832 字节，无修改时 2 字节，修改一个设置和一份预设中的少量文字后 21,711 字节。重组后同原生响应逐字节一致。仅统计正文，未测线上网速、完整酒馆启动或 iPhone 真机耗时。
+
 ## 原生设置响应压缩
 
-服务端启动时从酒馆工作目录导入已加载的 settings Router，仅在能唯一定位原生 POST /get 时插入一个可卸载的 Express 中间件。只处理已登录账号的 `/api/settings/get`，保留原生读取、鉴权、限流、序列化和保存逻辑。没有新增读取接口、Worker 分流或宿主文件修改。依赖宿主路由结构与 compression 使用的 negotiator，无法识别时保留原生行为。健康检查的 nativeSettingsTransfer 表示挂载状态，客户端仅采集 Server-Timing 中四个明确的压缩标记。
+服务端启动时从酒馆工作目录导入已加载的 settings Router，仅在能唯一定位原生 POST /get 时插入一个可卸载的 Express 中间件。只处理已登录账号的 `/api/settings/get`，保留原生读取、鉴权、限流、序列化和保存逻辑。没有新增读取接口、Worker 分流或宿主文件修改。依赖宿主路由结构与 compression 使用的 negotiator，无法识别时保留原生行为。健康检查的 nativeSettingsTransfer 表示挂载状态，客户端仅采集 Server-Timing 中明确允许的压缩和增量标记。
 
 仅处理 1 至 128 MiB 的成功 JSON Buffer，遇到已有编码、no-transform、并发占用或不支持的编码时沿用原路径。Brotli 使用质量 4 和 16 MiB 窗口，gzip 使用级别 8。输出前失败可回退，已输出后失败则关闭连接，不重发。默认按账号、编码及本次原生正文的 SHA-256 复用最近一份压缩数据，最多 24 MiB，保留 60 秒，no-store 跳过复用。退出时解绑并释放缓存。服务端环境变量 CLA_SETTINGS_REUSE=0 关闭复用，CLA_SETTINGS_COMPRESSION=0 关闭整个中间件。
 
@@ -19,6 +29,8 @@ StartupDiagnostics 复用现有 Resource Timing 观察器和 fetch 监听。最�
 OpenAI 归档列表仅在手动检测时流式比对同大小候选文件，使用账号目录、文件版本和原有并发限制。单次最多读取 1000 个文件和 128 MiB，跳过硬链接和空文件。仅返回组号和统计，预览与确认重新读取目录并沿用原保护规则。快捷回复体积估算按酒馆 1.20.1 的保存结构提取集合名称和可见性，不访问 DOM 或调用宿主序列化函数。
 
 ## 本机排行与完整诊断
+
+「复制本机排行」按面板顺序复用分类的行格式，包含尚未展开的名称、目录与配置键，无需创建更多节点或重新扫描。名称只在手动复制本机排行时写入剪贴板。「复制完整诊断」和持久化启动记录继续使用匿名统计。
 
 预设先于酒馆设置和扩展配置扫描。同一分类用 WeakMap 复用完整子树的体积，跨对象的循环依赖遍历路径，不复用相关估算。每个扩展配置单独限时 250 毫秒，超时丢弃该项的未完成估算，继续下一项。超时键仅传给本机排行，报告只附加 extensions.timedOutCount。cycles 记录实际遍历遇到的循环引用，复用估算时不重复计数。
 
