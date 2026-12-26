@@ -1,5 +1,19 @@
 import { CLIENT_VERSION } from '../client-core.js';
 
+export function startupSummary(report) {
+    if (!report) return '等待启动数据';
+    const readyMs = report.markers?.APP_READY;
+    const ready = Number.isFinite(readyMs) ? `APP_READY ${(readyMs / 1000).toFixed(1)}s` : '采集中';
+    const requests = report.slowRequests?.length || 0;
+    const settingsCount = report.coverage?.settingsRequestCountLowerBound ?? report.requestStats?.['/api/settings/get']?.count;
+    const longest = report.longestLongTaskMs || 0;
+    const settings = settingsCount ? ` · 设置请求至少 ${settingsCount}次` : '';
+    const longTasks = report.longTaskSupport === 'observed'
+        ? `最长主线程任务 ${longest}ms`
+        : `Long Task ${report.longTaskSupport || '不可用'}`;
+    return `${ready} · 慢请求 ${requests}${settings} · ${longTasks}`;
+}
+
 function row(label, key) {
     const element = document.createElement('div');
     element.className = 'cla-advanced-row';

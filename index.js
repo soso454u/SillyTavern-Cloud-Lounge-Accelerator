@@ -13,6 +13,7 @@ import { ChatOptimizer } from './modules/chat-optimizer.js';
 import { StartupOptimizer } from './modules/startup-optimizer.js';
 import { getLegacyChatTruncation, normalizeSettings } from './settings.js';
 import { FrameScheduler } from './utils/scheduler.js';
+import { mountPanelEntry } from './client-core.js';
 
 const MODULE_ID = 'cloud_lounge_accelerator';
 const LOG_PREFIX = '[CloudMoon · 云月 · 加速]';
@@ -27,6 +28,7 @@ let appReady = false;
 let settingsLoaded = false;
 let settingsSavePending = false;
 let panel = null;
+let entry;
 let panelTimer = null;
 let panelRetries = 0;
 let runtime = null;
@@ -150,6 +152,7 @@ async function startEnabledModules({ skipCache = false } = {}) {
     const pending = (async () => {
         await afterFrame(() => loadDeferredRuntime(current));
         if (!isCurrent()) return;
+        void optional('panel', ensurePanel);
         await afterFrame(() => {
             if (settings.chatOptimization) void optional('code', () => current.chatOptimizer.startCodeObservation());
             if (settings.interactionOptimization) return optional('interaction', () => current.interactionOptimizer.start());
@@ -163,12 +166,13 @@ async function startEnabledModules({ skipCache = false } = {}) {
         if (!isCurrent()) return;
         await current.miniFeatures.apply(settings, { scheduleStart: afterFrame });
         if (!isCurrent()) return;
-        await Promise.all([afterFrame(ensurePanel), startCache()]);
+        await startCache();
     })();
     current.readyStart = pending;
     try {
         await pending;
     } catch (error) {
+        if (isCurrent() && entry) entry.querySelector('.inline-drawer-content').textContent = '云月加载失败，请刷新重试。';
         if (current.readyStart === pending) current.readyStart = null;
         throw error;
     }
@@ -303,7 +307,9 @@ function mountPanel() {
         },
         getStatus: () => getRuntime().getPanelStatus(settings, runtimeStatus),
     });
-    return panel.mount();
+    const mounted = panel.mount(entry);
+    if (mounted) entry = null;
+    return mounted;
 }
 
 function ensurePanel() {
@@ -322,7 +328,10 @@ function ensurePanel() {
 // Avoid doing chat DOM/highlighter work while SillyTavern is activating extensions.
 eventSource.once(event_types.SETTINGS_LOADED, () => {
     settingsLoaded = true;
-    if (activated) scheduleEnabledModules();
+    if (activated) {
+        if (!entry?.isConnected && !panel) entry = mountPanelEntry();
+        scheduleEnabledModules();
+    }
 });
 
 eventSource.once(event_types.APP_READY, () => {
@@ -340,6 +349,7 @@ export async function onActivate() {
     if (token !== activation || activated) return;
     activated = true;
     loadSettings();
+    entry = mountPanelEntry();
     const current = getRuntime();
     if (settingsLoaded || appReady) {
         scheduleEnabledModules();
@@ -355,6 +365,8 @@ function cleanup() {
     activation++;
     if (stopping) return stopping;
     activated = false;
+    entry?.remove();
+    entry = null;
     settingsSavePending = false;
     if (panelTimer !== null) clearTimeout(panelTimer);
     panelTimer = null;

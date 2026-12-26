@@ -1,5 +1,18 @@
 export const CLIENT_VERSION = '2.8.13';
 
+// The native drawer can open before the optional settings UI has loaded.
+export function mountPanelEntry() {
+    const host = document.getElementById('extensions_settings2');
+    if (!host) return;
+    const root = document.createElement('div');
+    root.id = 'cloud-lounge-accelerator-settings';
+    document.getElementById(root.id)?.remove();
+    root.className = 'extension_container cla-panel';
+    root.innerHTML = '<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header"><b>CloudMoon · 云月 · 加速</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content">正在加载云月设置…</div></div>';
+    host.append(root);
+    return root;
+}
+
 export const normalizeEmptyReplyRetryCount = value => Number.isFinite(value) ? Math.max(1, Math.round(value)) : 3;
 
 export function blocked(activity) { return activity?.userActive || (activity?.reader ?? globalThis.document?.body?.dataset?.fqScrollOwner === 'reader'); }

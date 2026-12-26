@@ -1,5 +1,60 @@
 import { CLIENT_VERSION } from '../client-core.js';
 
+// PerformanceResourceTiming is the only evidence of a completed body. A fetch
+// caller can be recorded even when only its headers arrived before APP_READY.
+function download(entry) {
+    const ms = entry?.responseStart > 0 && entry.responseEnd > entry.responseStart
+        ? entry.responseEnd - entry.responseStart : null;
+    const wire = entry?.transferSize > 0 && entry.encodedBodySize > 0 ? entry.encodedBodySize : null;
+    return { downloadMs: ms, bytesPerSecond: wire && ms ? Math.round(wire * 1000 / ms) : null };
+}
+
+export function settingsTiming(diagnostics, { local = false } = {}) {
+    const report = diagnostics?.report;
+    if (!report) return null;
+    const entries = report.settingsResources || [];
+    const calls = diagnostics.readCallers || [];
+    const matches = entry => calls.filter(([at]) => Math.abs(entry.startTime - at) <= 5);
+    const matched = new Set();
+    function source(call) {
+        if (!call) return { source: 'unknown' };
+        const [, name, native] = call;
+        const hint = { source: name ? 'third-party' : native ? 'native-script' : 'unknown' };
+        if (local && name) {
+            try { hint.name = decodeURIComponent(name); } catch { hint.name = name; }
+        }
+        return hint;
+    }
+    let extraBytes = 0, unknownBytes = 0;
+    const rows = entries.map((entry, i) => {
+        const { startTime, responseEnd, encodedBodySize, transferSize } = entry;
+        const candidates = matches(entry);
+        const call = candidates.length === 1 && entries.filter(other => Math.abs(other.startTime - candidates[0][0]) <= 5).length === 1
+            ? candidates[0] : null;
+        if (call) matched.add(call);
+        if (i) {
+            if (transferSize > 0 && encodedBodySize > 0) extraBytes += encodedBodySize;
+            else unknownBytes++;
+        }
+        return {
+            startTime, responseEnd, encodedBodySize, ...download(entry),
+            overlaps: entries.some(other => other !== entry && other.startTime < responseEnd && other.responseEnd > startTime),
+            ...(!call && startTime < report.markers?.PLUGIN_ACTIVATED ? { source: 'early' } : source(call)),
+        };
+    });
+    const unmatched = calls.filter(call => !matched.has(call)).map(call => ({ startTime: call[0], ...source(call) }));
+    let previous = null;
+    try {
+        const [readyMs, count, bytes, first] = JSON.parse(diagnostics.previous || '[]');
+        if (Number.isFinite(readyMs) && readyMs > 0) {
+            previous = { readyMs, startTime: Number.isFinite(first?.startTime) ? first.startTime : null,
+                count: Number.isSafeInteger(count) ? count : null,
+                bytes: Number.isSafeInteger(bytes) ? bytes : null, ...download(first) };
+        }
+    } catch { /* Ignore old or inaccessible tab data. */ }
+    return { rows, unmatched, extraBytes, unknownBytes, previous };
+}
+
 export async function accelerationStatus(controller) {
     await controller?.refreshStats?.();
     return { cache: controller?.getStatus?.().cache || '未启用', settings: '酒馆原生读取' };

@@ -1,7 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { StartupDiagnostics } from '../modules/startup-diagnostics.js';
-import { accelerationStatus, extensionTiming, readyTiming } from '../modules/extension-timing.js';
+import { accelerationStatus, extensionTiming, readyTiming, settingsTiming } from '../modules/extension-timing.js';
+
+test('settings timing compares completed transfers and separates unmatched fetches and private local names', () => {
+    const early = { startTime: 10, responseStart: 20, responseEnd: 120, transferSize: 1100, encodedBodySize: 1000 };
+    const later = { ...early, startTime: 110, responseStart: 130, responseEnd: 330 };
+    const diag = { report: { markers: { PLUGIN_ACTIVATED: 100 }, settingsResources: [early, later] },
+        readCallers: [[111, 'Local%20Plugin'], [300, 'Other']], previous: JSON.stringify([450, 1, 1000, early]) };
+    const result = settingsTiming(diag);
+    assert.equal(result.extraBytes, 1000);
+    assert.equal(result.previous.bytesPerSecond, 10000);
+    assert.equal(result.rows[1].bytesPerSecond, 5000);
+    assert.equal(result.rows[0].source, 'early');
+    assert.equal(result.rows[1].source, 'third-party');
+    assert.ok(result.rows.every(row => row.overlaps));
+    assert.equal(result.unmatched.length, 1);
+    assert.doesNotMatch(JSON.stringify(result), /Local|Other/);
+    assert.equal(settingsTiming(diag, { local: true }).rows[1].name, 'Local Plugin');
+    later.transferSize = 0;
+    diag.readCallers.push([110, 'Another']);
+    const ambiguous = settingsTiming(diag, { local: true });
+    assert.equal(ambiguous.rows[1].source, 'unknown');
+    assert.equal(ambiguous.extraBytes, 0);
+    assert.equal(ambiguous.rows[1].bytesPerSecond, null);
+});
 
 test('a legacy worker reply cannot advertise settings compression', async () => {
     const controller = { refreshStats: async () => ({ settings: 'br', compression: true }), getStatus: () => ({ cache: '原生缓存' }) };

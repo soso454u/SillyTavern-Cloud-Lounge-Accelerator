@@ -2,11 +2,12 @@ import { avatarHints, classifyStartupRequest } from '../client-core.js';
 import { StartupDiagnostics } from './startup-diagnostics.js';
 
 function sourceGroup(path, diagnostics) {
-    if (!path.endsWith('/save') && path !== '/api/chats/recent' && path !== '/api/characters/get') return '';
+    if (!path.endsWith('/save') && path !== '/api/chats/recent' && path !== '/api/characters/get' && path !== '/api/settings/get') return '';
     try {
         const stack = String(new Error().stack || '');
         const caller = stack.split('\n').find(line => line.includes('/extensions/third-party/') && !line.includes(import.meta.url));
-        if (path === '/api/settings/save') diagnostics.saveCallers.push([diagnostics.elapsed(), caller?.match(/third-party\/([^/?#]+)/)?.[1]]);
+        const calls = path === '/api/settings/save' ? diagnostics.saveCallers : path === '/api/settings/get' && diagnostics.readCallers;
+        if (calls?.length < 12) calls.push([diagnostics.elapsed(), caller?.match(/third-party\/([^/?#]+)/)?.[1], stack.includes('/script.js:')]);
         if (stack.includes('unshallowPermanentAssistant')) return 'assistant';
         if (stack.includes('getRecentChats')) return 'welcome';
         if (stack.includes('RA_autoloadchat')) return 'restore';
@@ -130,7 +131,7 @@ export class StartupOptimizer {
                     || pathname === '/api/chats/save' || pathname === '/api/chats/group/save'))) {
                 return originalFetch(input, init);
             }
-            const initiator = diagnosticsActive() ? sourceGroup(pathname, this.diagnostics) : '';
+            const initiator = diagnosticsActive() && descriptor.url.origin === location.origin ? sourceGroup(pathname, this.diagnostics) : '';
             if (!this.startupFeatures) return nativeFetch(input, init, initiator);
             const policy = classifyStartupRequest({ pathname, method: descriptor.method });
             if (policy !== 'reuse') return nativeFetch(input, init, initiator);
@@ -187,10 +188,6 @@ export class StartupOptimizer {
 
     getLifecycleDiagnostics() {
         return { reusable: this.entries.size, recent: 0, pending: this.entries.size };
-    }
-
-    getDiagnosticSummary() {
-        return this.diagnostics.getSummary();
     }
 
     getDiagnosticReport() {

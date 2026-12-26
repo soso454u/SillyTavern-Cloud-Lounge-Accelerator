@@ -34,6 +34,10 @@ async function fixture(t, previous, { optionalChatApi = true } = {}) {
         `),
         '../../../extensions.js': stub(`export const extension_settings = {cloud_lounge_accelerator: globalThis.__claStartup.previous};`),
         './settings.js': new URL('../settings.js', import.meta.url).href,
+        './client-core.js': stub(`export function mountPanelEntry() {
+            const {state} = globalThis.__claStartup;
+            return state.entry = { isConnected: true, remove() { this.isConnected = false; } };
+        }`),
         './modules/chat-optimizer.js': stub(`
             const {state} = globalThis.__claStartup;
             export class ChatOptimizer {
@@ -117,6 +121,7 @@ test('missing optional chat helpers allow activation and deferred startup', asyn
 test('activation avoids settings uploads and waits for a scheduled frame after APP_READY', async t => {
     const {plugin, state, events} = await fixture(t);
     plugin.onActivate();
+    assert.ok(state.entry.isConnected);
     assert.equal(state.saves, 0);
     assert.equal(state.chatStarts, 0);
     assert.equal(state.deferredLoads, 0);
@@ -193,13 +198,14 @@ test('disable during early chat initialization prevents deferred downloads and U
     assert.equal(state.panels, 0);
 });
 
-test('disable while optional initialization waits prevents cache and panel startup', async t => {
+test('the early panel is usable while optional initialization waits and removed on disable', async t => {
     const {plugin, state, events} = await fixture(t, oldSettings);
     let releaseInteraction;
     state.interactionGate = new Promise(resolve => { releaseInteraction = resolve; });
     plugin.onActivate();
     events.emit('ready');
     await tick();
+    assert.equal(state.panels, 1);
     await plugin.onDisable();
     releaseInteraction();
     await tick();

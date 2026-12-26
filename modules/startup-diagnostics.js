@@ -293,6 +293,8 @@ export class StartupDiagnostics {
     watchTransfers() {
         // Keep local entry paths outside every persisted/exported report.
         this.saveCallers = [];
+        this.readCallers = [];
+        this.report.settingsResources = [];
         this.saves = [];
         this.assets = new Map();
         this.loads = new WeakMap();
@@ -338,6 +340,9 @@ export class StartupDiagnostics {
                 }
             }
             if (path === '/api/settings/save') this.saves.push([rounded(entry.startTime), rounded(entry.responseEnd)]);
+            if (path === '/api/settings/get' && this.report.settingsResources.length < REQUEST_LIMIT) {
+                this.report.settingsResources.push(transferFields(entry));
+            }
             const key = KNOWN_ENDPOINTS.has(path) ? path :
                 path.startsWith('/scripts/extensions/') && path.endsWith('/manifest.json') ? 'extensionManifests' : null;
             if (!key) continue;
@@ -515,8 +520,10 @@ export class StartupDiagnostics {
                 this.report.coverage.completedResources = 'buffer-only';
             }
         } catch { /* Browser timing is optional. */ }
-        const settingsResources = readResourceTimings(this.performance, '/api/settings/get', this.location);
-        this.report.settingsResources = settingsResources.slice(-4);
+        const settingsResources = this.report.settingsResources.length ? this.report.settingsResources
+            : readResourceTimings(this.performance, '/api/settings/get', this.location);
+        settingsResources.sort((a, b) => a.startTime - b.startTime);
+        this.report.settingsResources = settingsResources.slice(0, REQUEST_LIMIT);
         const t = this.report.transfers;
         const settings = t['/api/settings/get'];
         const spans = {
@@ -556,6 +563,10 @@ export class StartupDiagnostics {
         };
         this.report.coverage.settingsRequestCountLowerBound = settingsRequestLowerBound(this.report);
         this.report.slow = readyMs >= SLOW_STARTUP_MS;
+        try {
+            this.previous = sessionStorage.getItem(STORAGE_KEY);
+            sessionStorage.setItem(STORAGE_KEY, JSON.stringify([readyMs, settings?.count, settings?.encodedBodySize, settingsResources[0]]));
+        } catch { /* Tab storage is optional. */ }
         this.report.recordedAt = new Date(this.now()).toISOString();
         this.completed = true;
         this.stop();
@@ -564,21 +575,6 @@ export class StartupDiagnostics {
 
     getReport() {
         return this.report || readStored(this.storage);
-    }
-
-    getSummary() {
-        const report = this.getReport();
-        if (!report) return '等待启动数据';
-        const readyMs = report.markers?.APP_READY;
-        const ready = Number.isFinite(readyMs) ? `APP_READY ${(readyMs / 1000).toFixed(1)}s` : '采集中';
-        const requests = report.slowRequests?.length || 0;
-        const settingsCount = settingsRequestLowerBound(report);
-        const longest = report.longestLongTaskMs || 0;
-        const settings = settingsCount ? ` · 设置请求至少 ${settingsCount}次` : '';
-        const longTasks = report.longTaskSupport === 'observed'
-            ? `最长主线程任务 ${longest}ms`
-            : `Long Task ${report.longTaskSupport || '不可用'}`;
-        return `${ready} · 慢请求 ${requests}${settings} · ${longTasks}`;
     }
 
     stop() {

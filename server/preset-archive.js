@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { closeSync, fsyncSync, linkSync, lstatSync, openSync, realpathSync, unlinkSync } from 'node:fs';
 import { mkdir, opendir } from 'node:fs/promises';
 import { directoryPath, openContent } from './resource-content.js';
@@ -51,7 +52,7 @@ async function contents(root, dir, signal) {
 
 // Only the host's own OpenAI directory and its dedicated child are eligible.
 // A missing archive stays missing until a confirmed move.
-export async function presetList(root, action, signal) {
+export async function presetList(root, action, signal, compare = false) {
     const relative = directoryPath(root, 'openAI_Settings');
     if (!relative || !visibleName(relative) || !['archive', 'restore', 'delete'].includes(action)) {
         throw new ResourceError(400, '当前环境不支持此预设操作');
@@ -76,7 +77,9 @@ export async function presetList(root, action, signal) {
         const reason = protection?.names.get(id) || (interrupted ? '' : other ? '目标已重名' : stat.nlink !== 1n ? '存在其他硬链接' : '');
         entries.push({ name, size: Number(stat.size), stamp: stamp(stat), interrupted, reason });
     }
-    return { action, entries, from, to, protection };
+    const duplicates = compare && action === 'archive'
+        ? await duplicatePresets(root, entries, from, source, signal) : undefined;
+    return { action, entries, from, to, protection, duplicates };
 }
 
 export function selectPresets(list, entries, current) {
@@ -91,6 +94,39 @@ export function selectPresets(list, entries, current) {
         if (!match || match.reason || match.stamp !== item.stamp) throw conflict();
         return match;
     });
+}
+
+// Only the explicit archive analysis reads content. Same-size candidates are
+// streamed one at a time; neither hashes nor file contents leave the server.
+async function duplicatePresets(root, entries, from, source, signal) {
+    const counts = new Map(), groups = new Map();
+    for (const { size } of entries) counts.set(size, (counts.get(size) || 0) + 1);
+    let remaining = 128 * 1024 * 1024, files = 1000, skipped = 0, duplicates = 0;
+    for (const item of entries) {
+        signal.throwIfAborted();
+        if (counts.get(item.size) < 2) continue;
+        if (!item.size || item.size > remaining || files <= 0 || source.get(key(item.name)).stat.nlink !== 1n) {
+            skipped++;
+            continue;
+        }
+        remaining -= item.size;
+        files--;
+        const { file } = await openContent(root, from.relative + '/' + item.name + '.json', item.stamp);
+        try {
+            const hash = createHash('sha256');
+            const stream = file.createReadStream({ autoClose: false, end: item.size - 1, signal });
+            for await (const chunk of stream) hash.update(chunk);
+            if (stream.bytesRead !== item.size || stamp(await file.stat({ bigint: true })) !== item.stamp) throw conflict();
+            const digest = hash.digest('hex');
+            const first = groups.get(digest);
+            if (!first) groups.set(digest, item);
+            else {
+                first.duplicateGroup ??= ++duplicates;
+                item.duplicateGroup = first.duplicateGroup;
+            }
+        } finally { await file.close(); }
+    }
+    return { groups: duplicates, skipped };
 }
 
 const inspect = file => lstatSync(file, { bigint: true });

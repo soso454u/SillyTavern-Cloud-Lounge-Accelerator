@@ -3,11 +3,9 @@ import { icon } from './resource-elements.js';
 import { openManual } from './manual-entry.js';
 import { createAdvancedPanel } from './advanced-panel.js';
 import { createPerformancePanel } from './performance-panel.js';
-import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize } from '../client-core.js';
+import { CHAT_PAGE_SIZE_MAX, CHAT_PAGE_SIZE_MIN, normalizeChatPageSize, mountPanelEntry } from '../client-core.js';
 
 import { WorldInfoPageSize, WORLD_INFO_PAGE_SIZES, WORLD_INFO_DEFAULT_PAGE_SIZE, WORLD_INFO_PAGER_SELECTOR } from '../modules/worldinfo-page-size.js';
-
-const ROOT_ID = 'cloud-lounge-accelerator-settings';
 
 function createSwitch(key, title, description, checked, onChange, symbol = 'settings') {
     const row = document.createElement('label');
@@ -319,20 +317,12 @@ export class SettingsPanel {
         this.activePage = 'main';
     }
 
-    mount() {
+    mount(entry) {
         if (this.root?.isConnected) return true;
         if (this.root) this.remove();
-        const host = document.querySelector('#extensions_settings2');
-        if (!host) return false;
-        document.getElementById(ROOT_ID)?.remove();
-        const root = document.createElement('div');
-        root.id = ROOT_ID;
-        root.className = 'extension_container cla-panel';
-        const header = document.createElement('div');
-        header.className = 'inline-drawer';
-        const title = document.createElement('div');
-        title.className = 'inline-drawer-toggle inline-drawer-header';
-        title.innerHTML = '<b>CloudMoon · 云月 · 加速</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>';
+        const root = entry?.isConnected ? entry : mountPanelEntry();
+        if (!root) return false;
+        const title = root.querySelector('.inline-drawer-toggle');
         this.drawerIcon = title.querySelector('.inline-drawer-icon');
         // SillyTavern toggles the icon in its delegated document click handler.
         title.addEventListener('click', () => {
@@ -344,8 +334,7 @@ export class SettingsPanel {
                 this.stopChatDisplay();
             }
         });
-        const body = document.createElement('div');
-        body.className = 'inline-drawer-content';
+        const body = root.querySelector('.inline-drawer-content');
         const content = document.createElement('div');
         content.className = 'cla-body';
 
@@ -372,11 +361,12 @@ export class SettingsPanel {
             if (key === 'main') void this.refresh();
         });
         content.append(status, tabs, ...pages.map(item => item.page));
-        body.append(content);
-        header.append(title, body);
-        root.append(header);
-        host.append(root);
+        body.replaceChildren(content);
         this.root = root;
+        if (!this.drawerIcon.classList.contains('down')) {
+            this.activatePage('main');
+            void this.refresh({ opening: true });
+        }
         return true;
     }
 

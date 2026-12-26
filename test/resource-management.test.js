@@ -299,6 +299,24 @@ async function presetFixture(t) {
     return { ...f, active, archive, raw, settings, list, preview, confirm };
 }
 
+test('optional duplicate groups compare bytes within the account without changing presets or exposing hashes', async t => {
+    const { active, put, raw, call, list } = await presetFixture(t);
+    await put(active, 'Different.json', raw.replace('PRIVATE', 'CHANGED'));
+    assert.ok((await list()).every(item => !item.duplicateGroup));
+    const input = { action: 'archive', duplicates: '1' };
+    const result = await call('get', '/presets', { input });
+    assert.deepEqual(result.duplicates, { groups: 1, skipped: 0 });
+    assert.equal(result.entries.filter(item => item.duplicateGroup === 1).length, 4);
+    assert.ok(!result.entries.find(item => item.name === 'Different').duplicateGroup);
+    assert.ok(result.entries.find(item => item.name === 'Current').reason);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE|CHANGED|digest|sha256/);
+    assert.equal((await call('get', '/presets', { input, session: 'bob' })).code, 403);
+    assert.equal(await readFile(path.join(active, 'A.json'), 'utf8'), raw);
+    const { archiveEstimate } = await import('../ui/preset-archive.js');
+    assert.match(archiveEstimate([{ size: 1000 }], { encodedBodySize: 500, decodedBodySize: 2000 }), /少传 250 B/);
+    assert.doesNotMatch(archiveEstimate([{ size: 1000 }]), /少传/);
+});
+
 test('OpenAI archive requires a scoped single-use confirmation and restores untouched original bytes', async t => {
     const { active, archive, raw, bob, call, list, preview, confirm } = await presetFixture(t);
     const files = await list();

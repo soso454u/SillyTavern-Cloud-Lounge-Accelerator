@@ -35,7 +35,8 @@ function* keys(object) {
 
 // Count each occurrence, but reuse completed subtrees within this category.
 // Explicit frames let deeply nested presets finish without recursion limits.
-function* sizeOf(root, result, sizes) {
+function* sizeOf(root, result, sizes, quickReply = false) {
+    if (quickReply && root && typeof root === 'object') root = yield* quickReplyData(root);
     const ancestors = new WeakSet();
     const stack = [];
     let size = 0, steps = 0, backEdges = 0;
@@ -81,6 +82,41 @@ function* sizeOf(root, result, sizes) {
     return size;
 }
 
+// Native QuickReplyConfig and QuickReplySetLink serialize only setList and
+// { set: name, isVisible }. Never walk a live set, its DOM or its callbacks.
+function* quickReplyData(root) {
+    const config = data(root, 'config');
+    if (!config || !Array.isArray(data(config, 'setList'))) return root;
+    let steps = 0;
+    function* links(list) {
+        const setList = [];
+        const length = list.length;
+        for (let i = 0; i < length; i++) {
+            if (++steps % 128 === 0) yield;
+            const link = data(list, i);
+            if (!link) continue;
+            const set = data(link, 'set');
+            const name = typeof set === 'string' ? set : set && data(set, 'name');
+            if (typeof name === 'string') setList.push({ set: name, isVisible: data(link, 'isVisible') });
+        }
+        return { setList };
+    }
+    const value = { config: yield* links(data(config, 'setList')) };
+    for (const key of ['isEnabled', 'isCombined', 'isPopout', 'showPopoutButton']) value[key] = data(root, key);
+    const characters = data(root, 'characterConfigs');
+    if (characters && typeof characters === 'object') {
+        value.characterConfigs = Object.create(null);
+        for (const key of keys(characters)) {
+            if (++steps % 128 === 0) yield;
+            if (privateField.test(key)) continue;
+            const row = data(characters, key);
+            const list = row && data(row, 'setList');
+            if (Array.isArray(list) && list.length) value.characterConfigs[key] = yield* links(list);
+        }
+    }
+    return value;
+}
+
 function* indexNames(names) {
     const map = new Map();
     let steps = 0;
@@ -97,7 +133,7 @@ function* indexNames(names) {
 
 function* extensionBytes(value, result, sizes, key) {
     const end = performance.now() + EXTENSION_BUDGET_MS;
-    const work = sizeOf(value, result, sizes);
+    const work = sizeOf(value, result, sizes, key === 'quickReplyV2');
     while (performance.now() < end) {
         const step = work.next();
         if (performance.now() >= end) break;

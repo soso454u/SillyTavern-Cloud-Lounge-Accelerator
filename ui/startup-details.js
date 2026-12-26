@@ -1,5 +1,5 @@
 import { sharedSettingsFootprint } from '../modules/settings-footprint.js';
-import { accelerationStatus, extensionTiming, readyTiming, pageStats } from '../modules/extension-timing.js';
+import { accelerationStatus, extensionTiming, readyTiming, pageStats, settingsTiming } from '../modules/extension-timing.js';
 
 const titles = { settings: '酒馆设置', extensions: '扩展配置', openai: 'OpenAI', textgenerationwebui: '文本补全',
     novel: 'NovelAI', kobold: 'Kobold', context: '上下文', instruct: '指令', sysprompt: '系统提示词', reasoning: '推理' };
@@ -52,10 +52,53 @@ export function settingsTransferLines(settings) {
     return lines;
 }
 
+function showSettingsTiming(target, diagnostics, settings) {
+    const timing = settingsTiming(diagnostics, { local: true });
+    if (!timing) return;
+    const { rows, unmatched, previous, extraBytes, unknownBytes } = timing;
+    const { markers, durations, transfers } = diagnostics.report;
+    const ready = markers?.APP_READY;
+    const speed = value => bytes(value) + '/s';
+    const phases = [];
+    if (rows[0]?.startTime != null) phases.push('首次设置请求前 ' + time(rows[0].startTime));
+    if (markers?.PLUGIN_ACTIVATED != null) phases.push('云月激活于 ' + time(markers.PLUGIN_ACTIVATED));
+    if (durations?.manifestWindowMs != null && transfers?.extensionManifests) phases.push(`扩展清单 ${transfers.extensionManifests.count} 次，跨度 ${time(durations.manifestWindowMs)}`);
+    if (phases.length) add(target, 'small', phases.join(' · ') + '。各阶段可能重叠。');
+    if (previous && ready > 0) {
+        const comparison = ['APP_READY ' + time(previous.readyMs) + ' → ' + time(ready)];
+        if (previous.startTime != null && rows[0]?.startTime != null) {
+            comparison.push('首次请求发起 ' + time(previous.startTime) + ' → ' + time(rows[0].startTime));
+        }
+        if (previous.bytes > 0 && settings?.encodedBodySize > 0) {
+            comparison.push(`设置正文 ${bytes(previous.bytes)}（${previous.count} 次）→ ${bytes(settings.encodedBodySize)}（${settings.count} 次）`);
+        }
+        const first = rows[0];
+        if (previous.bytesPerSecond && first?.bytesPerSecond) {
+            comparison.push('首次下载 ' + time(previous.downloadMs) + ' → ' + time(first.downloadMs),
+                '首次平均速度 ' + speed(previous.bytesPerSecond) + ' → ' + speed(first.bytesPerSecond));
+        }
+        add(target, 'div', '本标签页上次 → 本次 · ' + comparison.join(' · '));
+    } else if (ready > 0) add(target, 'small', '暂无上次启动数据。下次在同一标签页刷新后可对比。');
+    const labels = { early: '云月激活前', 'third-party': '第三方扩展', 'native-script': '酒馆脚本', unknown: '来源未识别' };
+    const caller = row => row.name ? '第三方线索 ' + row.name : labels[row.source];
+    if (rows.length) section(target, '设置读取明细 · 已记录 ' + rows.length + ' 次完整传输', rows, row => [
+        time(row.startTime) + ' → ' + time(row.responseEnd), caller(row),
+        row.encodedBodySize > 0 ? '正文 ' + bytes(row.encodedBodySize) : '体积未知',
+        row.downloadMs && '下载 ' + time(row.downloadMs),
+        row.bytesPerSecond ? '平均 ' + speed(row.bytesPerSecond) : '速度不可用',
+        row.overlaps && '与其他读取重叠',
+    ].filter(Boolean).join(' · '), true, '仅在开始时间相差不超过 5 毫秒且唯一匹配时显示调用线索。最多显示 12 条。');
+    if (rows.length > 1) add(target, 'small', '首条之后已确认的网络正文 ' + bytes(extraBytes)
+        + (unknownBytes ? `，另有 ${unknownBytes} 次无法确认` : '') + '。重复读取不代表内容相同或可以省略。');
+    for (const row of unmatched) add(target, 'small', time(row.startTime) + ' · ' + caller(row)
+        + ' · 调用未匹配到唯一传输记录，不另计流量。');
+}
+
 function showTiming(target, diagnostics) {
     const timing = extensionTiming(diagnostics, { local: true });
     const settings = diagnostics?.report?.transfers?.['/api/settings/get'];
     for (const line of settingsTransferLines(settings)) add(target, 'div', line);
+    showSettingsTiming(target, diagnostics, settings);
     const ready = readyTiming(diagnostics?.report);
     if (ready) {
         const sources = { assistant: '常驻助手补全', welcome: '欢迎页', restore: '自动恢复',
@@ -124,8 +167,12 @@ export async function showStartupDetails(target, runtime, script, extensions) {
         }
         if (!stats.count && !stats.truncated) return;
         const current = rows.find(row => row.name === selected);
-        const hint = current ? '当前选择 ' + selected + ' · ' + bytes(current.estimatedBytes)
+        let hint = current ? '当前选择 ' + selected + ' · ' + bytes(current.estimatedBytes)
             + '，其余合计 ' + bytes(stats.estimatedBytes - current.estimatedBytes) : '';
+        if (id !== 'settings') {
+            const large = rows.filter(row => row.estimatedBytes >= 1e6);
+            if (large.length) hint += (hint ? ' · ' : '') + `≥1 MB 共 ${large.length} 项，合计 ${bytes(large.reduce((sum, row) => sum + row.estimatedBytes, 0))}`;
+        }
         const partial = stats.unreadable || stats.cycles || stats.truncated ? '（存在无法统计的字段）' : '';
         const node = section(target, titles[id] + ' · ' + stats.count + ' 项 · ' + bytes(stats.estimatedBytes) + partial,
             rows.sort((a, b) => b.estimatedBytes - a.estimatedBytes),

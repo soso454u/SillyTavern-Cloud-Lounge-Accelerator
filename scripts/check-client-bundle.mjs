@@ -378,6 +378,7 @@ try {
         }, `${pluginRoot}dist/index.js`);
         assert.equal(requests.filter(url => url.includes('/dist/') && url.endsWith('.js')).length, 2);
         assert.equal(requests.some(url => url.includes('deferred-runtime-')), false);
+        await page.locator('#cloud-lounge-accelerator-settings .inline-drawer-toggle').waitFor({ state: 'attached' });
         await page.evaluate(async () => {
             const {eventSource} = await import('/script.js');
             const script = document.createElement('script');
@@ -399,7 +400,7 @@ try {
             await eventSource.emit('initialized');
             await eventSource.emit('ready');
         });
-        await page.locator('#cloud-lounge-accelerator-settings').waitFor({state:'attached'});
+        await page.locator('#cloud-lounge-accelerator-settings .cla-body').waitFor({state:'attached'});
         const optional = /(?:regex-ui-adapter|performance-diagnostics|memory-diagnostics|resource-panel|transfer-tools)-/;
         assert.equal(requests.some(url => optional.test(url)), false, 'optional modules stay unloaded after APP_READY');
         await page.locator('#regex_container .inline-drawer-content').evaluate(drawer => { drawer.hidden = false; });

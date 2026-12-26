@@ -222,8 +222,8 @@ export function createResourceRoutes(router, {
     }
 
     route('get', '/presets', (scope, query, signal) => readBounded(async () => {
-        const { entries } = await presetList(scope.roots[0], query.action, signal);
-        return { entries };
+        const { entries, duplicates } = await presetList(scope.roots[0], query.action, signal, query.duplicates === '1');
+        return { entries, duplicates };
     }));
     route('post', '/presets/preview', (scope, body, signal) => readBounded(async () => {
         const list = await presetList(scope.roots[0], body.action, signal);

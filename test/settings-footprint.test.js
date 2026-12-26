@@ -2,6 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { settingsFootprint, sharedSettingsFootprint } from '../modules/settings-footprint.js';
 
+test('quickReplyV2 counts saved links without traversing live sets or calling serialization hooks', async () => {
+    let reads = 0;
+    const set = { name: '私有集合', graph: new Proxy({}, { ownKeys() { reads++; return []; } }) };
+    set.self = set;
+    const config = { setList: [{ set, isVisible: true, settingsDom: set }], dom: set, toJSON() { reads++; } };
+    const quickReplyV2 = { isEnabled: true, config, characterConfigs: { person: config, empty: { setList: [] } } };
+    const saved = { setList: [{ set: set.name, isVisible: true }] };
+    const expected = { isEnabled: true, config: saved, characterConfigs: { person: saved } };
+    for (const value of [quickReplyV2, expected]) {
+        const report = await settingsFootprint({}, { quickReplyV2: value }, {});
+        assert.equal(report.extensions.estimatedBytes, Buffer.byteLength(JSON.stringify(expected)));
+        assert.equal(report.extensions.cycles, 0);
+        assert.doesNotMatch(JSON.stringify(report), /私有集合|person/);
+    }
+    assert.equal(reads, 0);
+    assert.equal(config.setList[0].set, set);
+});
+
 test('a late large preset survives 40k fields, deep nesting, shared objects and cycles', async () => {
     const shared = { value: '中文😃"\n\\' };
     const nested = Array.from({ length: 100 }).reduce(child => ({ child }), shared);

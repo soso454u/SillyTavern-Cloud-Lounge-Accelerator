@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium, webkit } = createRequire(import.meta.url)('playwright');
 const sources = new Map(await Promise.all([
     'modules/chat-code-scanner.js', 'modules/chat-entry-layout.js', 'modules/worker-ownership.js',
     'index.js', 'client-core.js', 'settings.js', 'ui/panel.js', 'ui/mini-settings.js', 'ui/advanced-panel.js',
@@ -98,7 +98,8 @@ const server = createServer((request, response) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
-    browser = await chromium.launch({
+    const engine = process.env.CLA_BROWSER === 'webkit' ? webkit : chromium;
+    browser = await engine.launch({
         headless: true,
         ...(process.env.CLA_BROWSER_EXECUTABLE ? { executablePath: process.env.CLA_BROWSER_EXECUTABLE } : {}),
     });
@@ -124,21 +125,23 @@ try {
     assert.equal(performanceReads, 0, 'activation must not request cloud settings before APP_READY');
     assert.equal(moduleRequests.includes('/modules/deferred-runtime.js'), false, 'optional dependency graph must not load before readiness');
     assert.equal(await page.evaluate(() => window.settingsSaves || 0), 0, 'activation must not save settings before readiness');
-    assert.equal(await page.locator('#cloud-lounge-accelerator-settings').count(), 0);
+    assert.equal(await page.locator('#cloud-lounge-accelerator-settings').count(), 1);
+    assert.equal(await page.locator('.cla-panel .cla-body').count(), 0);
+    await page.evaluate(() => window.initialPanel.querySelector('.inline-drawer-icon').classList.remove('down'));
     await page.evaluate(async () => {
         const { eventSource } = await import('/script.js');
         eventSource.emit('ready');
     });
     const panelSelector = '#cloud-lounge-accelerator-settings';
-    await page.locator(panelSelector).waitFor().catch(error=>{throw new Error(pageErrors.join('\n')||error.message)});
+    await page.locator(panelSelector + ' .cla-body').waitFor({state:'attached'}).catch(error=>{throw new Error(pageErrors.join('\n')||error.message)});
+    assert.ok(await page.evaluate(() => window.initialPanel.isConnected));
     const transfers = await page.evaluate(() => JSON.parse(localStorage.getItem('cla-startup-diagnostic-v1')).transfers);
     for (const path of ['/api/settings/get', '/api/characters/all']) {
         assert.equal(transfers[path].count, 1);
         assert.equal(transfers[path].decodedBodySize, 2);
         assert.ok(transfers[path].slowest.downloadMs >= 20);
     }
-    assert.equal(performanceReads, 0, 'closed settings drawer must leave cloud settings unread');
-    await page.locator(`${panelSelector} .inline-drawer-toggle`).click();
+    assert.ok(await page.locator('.cla-panel [data-cla-setting]').count(), 'the early open drawer gains its controls');
     await page.waitForFunction(() => document.querySelector('[data-cla-performance="lazyCharacters"]')?.disabled === false);
     assert.equal(performanceReads, 1, 'opening the drawer must request cloud settings once');
     assert.equal(await page.evaluate(() => window.settingsSaves || 0), 0, 'default initialization must not upload the shared settings');
@@ -152,6 +155,25 @@ try {
     await page.evaluate(() => accelerator.onDisable());
     assert.equal(await page.locator('#character_template img').getAttribute('loading'), null);
     assert.equal(await page.locator('#cloud-lounge-accelerator-settings').count(), 0);
+
+    const desktop = await browser.newPage();
+    desktop.on('pageerror', error => pageErrors.push(error.message));
+    await desktop.goto(`http://127.0.0.1:${server.address().port}`);
+    await desktop.evaluate(async () => {
+        window.accelerator = await import('/index.js');
+        await accelerator.onActivate();
+        window.entry = document.querySelector('.cla-panel');
+        const { eventSource } = await import('/script.js');
+        eventSource.emit('settings');
+        eventSource.emit('ready');
+    });
+    await desktop.locator('.cla-panel .cla-body').waitFor({ state: 'attached' });
+    assert.ok(await desktop.evaluate(() => window.entry.isConnected));
+    assert.equal(performanceReads, 1, 'closed drawer must leave cloud settings unread');
+    await desktop.locator('.cla-panel .inline-drawer-toggle').click();
+    await desktop.waitForFunction(() => document.querySelector('[data-cla-performance="lazyCharacters"]')?.disabled === false);
+    assert.equal(performanceReads, 2);
+    await desktop.close();
 
     // A delayed optional script must neither delay the native event nor revive
     // optimization after the user disables the extension during that download.
@@ -172,7 +194,7 @@ try {
     await cancelledPage.evaluate(() => accelerator.onDisable());
     await cancelledPage.waitForTimeout(400);
     assert.equal(await cancelledPage.locator('#cloud-lounge-accelerator-settings').count(), 0);
-    assert.equal(performanceReads, 1, 'disabled extension must not start deferred cloud reads');
+    assert.equal(performanceReads, 2, 'disabled extension must not start deferred cloud reads');
     assert.deepEqual(pageErrors, []);
     await page.evaluate(async () => {
         const classes = [

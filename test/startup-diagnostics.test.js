@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { safeStartupEndpoint, StartupDiagnostics } from '../modules/startup-diagnostics.js';
 import { settingsTransferLines } from '../ui/startup-details.js';
+import { startupSummary } from '../ui/advanced-panel.js';
 
 function emitter(asyncDispatch = false) {
     const listeners = new Map();
@@ -195,7 +196,7 @@ test('counts completed settings transfers before and after activation without co
     assert.equal(report.settingsResources[1].responseEnd, 50000);
     assert.equal(report.slowRequests[0].timing, undefined);
     assert.equal(report.coverage.settingsRequestCountLowerBound, 2);
-    assert.match(diagnostics.getSummary(), /设置请求至少 2次/);
+    assert.match(startupSummary(report), /设置请求至少 2次/);
 });
 
 test('counts an early settings read plus a later fetch even when resource timing retains only the early read', () => {
@@ -217,7 +218,7 @@ test('counts an early settings read plus a later fetch even when resource timing
     assert.equal(report.coverage.settingsResourceCount, 1);
     assert.equal(report.requestStats['/api/settings/get'].count, 1);
     assert.equal(report.coverage.settingsRequestCountLowerBound, 2);
-    assert.match(diagnostics.getSummary(), /设置请求至少 2次/);
+    assert.match(startupSummary(report), /设置请求至少 2次/);
 });
 
 test('does not claim Long Task support when WebKit lists only other entry types', () => {
@@ -232,6 +233,29 @@ test('does not claim Long Task support when WebKit lists only other entry types'
     });
     diagnostics.start();
     assert.equal(diagnostics.getReport().longTaskSupport, 'unsupported');
+});
+
+test('the next startup in a tab compares the first read by start time without retaining names or URLs', t => {
+    const previous = globalThis.sessionStorage;
+    globalThis.sessionStorage = memoryStorage();
+    t.after(() => { if (previous === undefined) delete globalThis.sessionStorage; else globalThis.sessionStorage = previous; });
+    const origin = 'https://example.test';
+    function run() {
+        const diag = new StartupDiagnostics({ performanceRef: { now: () => 500 }, storage: memoryStorage(), locationRef: { origin } });
+        diag.start();
+        diag.readCallers.push([101, 'PRIVATE']);
+        diag.recordTransfers([100, 20].map(startTime => ({
+            name: origin + '/api/settings/get?token=PRIVATE', startTime, responseStart: startTime + 10,
+            responseEnd: startTime + 60, encodedBodySize: 40, transferSize: 340,
+        })));
+        diag.finish();
+        return diag;
+    }
+    assert.equal(run().previous, null);
+    const second = run();
+    const [readyMs, count, bytes, first] = JSON.parse(second.previous);
+    assert.deepEqual([readyMs, count, bytes, first.startTime], [500, 2, 80, 20]);
+    assert.doesNotMatch(second.previous + JSON.stringify(second.getReport()), /PRIVATE|example.test/);
 });
 
 test('separates remaining activation, awaited settings subscribers, and native welcome work', async () => {

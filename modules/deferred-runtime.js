@@ -4,6 +4,7 @@ import { MiniFeatures } from './mini-features.js';
 import { MiniFeatureRegions } from './mini-feature-regions.js';
 // Loaded after APP_READY so these dependencies cannot hold up extension activation.
 import { OptionalRequests } from './status-read.js';
+import { startupSummary } from '../ui/advanced-panel.js';
 import { CacheController } from './cache-controller.js';
 import { InteractionOptimizer } from './interaction-optimizer.js';
 import { PerformanceConfigController } from './performance-config.js';
@@ -179,6 +180,7 @@ export function createDeferredRuntime({
                 setPresetDebug: enabled => miniFeatures.modules.presetEntryActions?.setDebug(enabled),
                 chat, getChatId: getCurrentChatId, getRequestHeaders, eventSource, generationStarted: eventTypes.GENERATION_STARTED,
                 cacheController: this.cacheController, performanceDiagnostics, scriptApi,
+                settingsTransfer: startupOptimizer?.diagnostics?.report?.transfers?.['/api/settings/get'],
                 getLifecycleDiagnostics: () => ({
                     ...getLifecycleDiagnostics(),
                     startup: this.startupOptimizer?.getLifecycleDiagnostics(),
@@ -201,7 +203,7 @@ export function createDeferredRuntime({
                 ...cacheController.getStatus(),
                 chat: settings.chatOptimization ? runtimeStatus.chat : '关闭',
                 interaction: settings.interactionOptimization ? runtimeStatus.interaction : '关闭',
-                startupDiagnostic: startupOptimizer.getDiagnosticSummary(),
+                startupDiagnostic: startupSummary(startupOptimizer.getDiagnosticReport()),
                 interactionDiagnostic: interactionOptimizer.getDiagnosticSummary(),
                 performance: backendMissing ? performance : (performanceConfig.status || performance),
             };
