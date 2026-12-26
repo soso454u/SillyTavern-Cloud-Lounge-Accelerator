@@ -8,7 +8,10 @@ export function earlySettings(scope, sha256) {
     const preference = 'cloudmoon-settings-v1-' + scope;
     const limit = 128 * 1024 * 1024;
     let snapshot, pending, expiry, enabled = false, generation = 0;
-    try { enabled = localStorage.getItem(preference) === '1'; } catch {}
+    try {
+        const saved = localStorage.getItem(preference);
+        enabled = saved === null || saved === '1';
+    } catch { /* Without access to the account preference, stay in memory. */ }
 
     // A single record per account. Close the database after each operation.
     function store(action, value) {
@@ -163,10 +166,10 @@ export function earlySettings(scope, sha256) {
                 localStorage.setItem(preference, '1');
                 enabled = true;
                 try { await save(snapshot || null); }
-                catch (err) { enabled = false; localStorage.removeItem(preference); throw err; }
+                catch (err) { enabled = false; localStorage.setItem(preference, '0'); throw err; }
             } else {
                 enabled = false;
-                localStorage.removeItem(preference);
+                localStorage.setItem(preference, '0');
                 try { await store('delete'); }
                 catch (err) { api.failed = api.needsClear = true; throw err; }
             }

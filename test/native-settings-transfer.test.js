@@ -98,6 +98,26 @@ test('cancelled transfers do not poison the next read and reuse can be disabled'
     assert.equal(await privateRead(), 'cloudmoon-br');
 });
 
+test('cross-visit downloads default on per account and remember opt-out across reloads', async () => {
+    const saved = new Map();
+    const storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+    function open(scope, localStorage = storage) {
+        const window = { addEventListener() {}, fetch() {} };
+        runInNewContext('(' + earlySettings + ')(scope, { create() {} })', {
+            window, scope, performance, localStorage,
+        });
+        return window[Symbol.for('cloudmoon.settings.v1')];
+    }
+    const first = open('a');
+    assert.equal(first.enabled, true);
+    // No IndexedDB in this fixture. Even a failed cleanup must keep the opt-out.
+    await assert.rejects(first.persist(false));
+    assert.equal(first.needsClear, true);
+    assert.equal(open('a').enabled, false);
+    assert.equal(open('b').enabled, true);
+    assert.equal(open('b', { getItem() { throw new Error('blocked'); } }).enabled, false);
+});
+
 test('early browser reconstructs authenticated bytes and falls back only for unusable patches', async t => {
     const { read } = fixture(t);
     const scope = settingsScope({ profile: { handle: 'a' }, directories: { root: 'test' } });

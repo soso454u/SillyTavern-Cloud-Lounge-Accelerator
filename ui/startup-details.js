@@ -164,7 +164,7 @@ function addTransferControl(view) {
     function refresh() {
         button.textContent = transfer.needsClear ? '重试清除跨次缓存' : transfer.enabled ? '关闭并清除跨次缓存' : '开启跨次增量下载';
         notice.textContent = transfer.failed ? '本机缓存读写失败，请检查浏览器存储权限和剩余空间。'
-            : '同页自动校验。跨次增量下载会在浏览器保存完整设置和预设，同源脚本可读取。仅建议在私人设备和可信网络中开启。';
+            : '跨次增量下载默认开启，浏览器会保存完整设置和预设，同源脚本可读取。共用设备请关闭并清除缓存。';
     }
     refresh();
     button.onclick = async () => {
