@@ -1,6 +1,7 @@
 // Read existing values only when requested. Names go to a local view callback,
 // never to the diagnostic result. Do not invoke getters or stringify objects.
 const managers = ['openai', 'textgenerationwebui', 'novel', 'kobold', 'context', 'instruct', 'sysprompt', 'reasoning'];
+const EXTENSION_BUDGET_MS = 250;
 const privateField = /password|secret|access[_-]?token|api[_-]?key|cookie|authorization|^token$|^chat$|^messages$/i;
 const data = (object, key) => Object.getOwnPropertyDescriptor(object, key)?.value;
 const safe = read => { try { return read(); } catch { return null; } };
@@ -32,18 +33,24 @@ function* keys(object) {
     }
 }
 
-// Track ancestors only. A shared object serialized twice counts twice.
+// Count each occurrence, but reuse completed subtrees within this category.
 // Explicit frames let deeply nested presets finish without recursion limits.
-function* sizeOf(root, result) {
+function* sizeOf(root, result, sizes) {
     const ancestors = new WeakSet();
     const stack = [];
-    let size = 0, steps = 0;
+    let size = 0, steps = 0, backEdges = 0;
     function* enter(value) {
         if (typeof value === 'string') size += yield* stringBytes(value);
         else if (value && typeof value === 'object') {
-            if (ancestors.has(value)) { result.cycles++; return; }
+            if (ancestors.has(value)) {
+                result.cycles++;
+                if (stack.at(-1).value !== value) backEdges++;
+                return;
+            }
+            const cached = sizes.get(value);
+            if (cached !== undefined) { size += cached; return; }
             ancestors.add(value);
-            stack.push({ value, iterator: keys(value), first: true });
+            stack.push({ value, iterator: keys(value), first: true, start: size, backEdges });
             size += 2;
         } else if (typeof value === 'number') size += Number.isFinite(value) ? String(value).length : 4;
         else size += value === false ? 5 : 4;
@@ -56,6 +63,9 @@ function* sizeOf(root, result) {
         if (next.done) {
             ancestors.delete(frame.value);
             stack.pop();
+            if (!Number.isSafeInteger(size)) throw new RangeError('Invalid byte estimate');
+            // Multi-object cycles depend on which node was visited first.
+            if (frame.backEdges === backEdges) sizes.set(frame.value, size - frame.start);
             continue;
         }
         const key = next.value;
@@ -85,7 +95,20 @@ function* indexNames(names) {
     return map;
 }
 
-function* scan(id, root, names, local, result) {
+function* extensionBytes(value, result, sizes, key) {
+    const end = performance.now() + EXTENSION_BUDGET_MS;
+    const work = sizeOf(value, result, sizes);
+    while (performance.now() < end) {
+        const step = work.next();
+        if (performance.now() >= end) break;
+        if (step.done) return step.value;
+        yield key;
+    }
+    return null;
+}
+
+function* scan(id, root, names, local, result, skipped) {
+    const sizes = new WeakMap();
     let labels;
     if (local) {
         try { labels = yield* indexNames(names); } catch { /* Fall back to entry names. */ }
@@ -98,7 +121,15 @@ function* scan(id, root, names, local, result) {
         try {
             const value = data(root, key);
             if (value === undefined) continue;
-            const estimatedBytes = yield* sizeOf(value, result);
+            const estimatedBytes = id === 'extensions'
+                ? yield* extensionBytes(value, result, sizes, key)
+                : yield* sizeOf(value, result, sizes);
+            if (estimatedBytes === null) {
+                skipped.push(key);
+                yield;
+                continue;
+            }
+            if (!Number.isSafeInteger(result.estimatedBytes + estimatedBytes)) { result.unreadable++; continue; }
             result.estimatedBytes += estimatedBytes;
             result.count++;
             const item = { index, estimatedBytes };
@@ -130,8 +161,9 @@ export async function settingsFootprint(script, extensions, host = globalThis.Si
         if (!root || typeof root !== 'object') return null;
         const stats = { count: 0, estimatedBytes: 0, largest: [], truncated: false, cycles: 0, unreadable: 0 };
         const rows = onCategory ? [] : null;
+        const skipped = [];
         try {
-            for (const _ of scan(id, root, names, rows, stats)) {
+            for (const key of scan(id, root, names, rows, stats, skipped)) {
                 if (!active()) return null;
                 let now = performance.now();
                 if (now >= deadline && now < expires) {
@@ -141,17 +173,20 @@ export async function settingsFootprint(script, extensions, host = globalThis.Si
                     deadline = now + 5;
                 }
                 if (now >= expires) {
+                    if (key !== undefined) skipped.push(key);
                     result.timedOut = id;
                     stats.truncated = true;
                     break;
                 }
             }
         } catch { stats.truncated = result.failed = true; }
-        if (rows && active()) onCategory(id, stats, rows, selected);
+        if (skipped.length) {
+            stats.timedOutCount = skipped.length;
+            stats.truncated = true;
+        }
+        if (rows && active()) onCategory(id, stats, rows, selected, skipped);
         return stats;
     }
-    result.settingsWithoutExtensions = await measure('settings', safe(() => script?.settings));
-    result.extensions = await measure('extensions', extensions);
     result.characterLoading = safe(() => ({
         unshallowApi: typeof script?.unshallowCharacter === 'function',
         shallowInSample: Array.isArray(script?.characters) ? script.characters.slice(0, 64).some(item => item?.shallow === true) : null,
@@ -163,6 +198,8 @@ export async function settingsFootprint(script, extensions, host = globalThis.Si
         result.presets[id] = await measure(id, safe(() => list?.presets), onCategory && safe(() => list?.preset_names),
             onCategory && safe(() => manager?.getSelectedPresetName?.()));
     }
+    result.settingsWithoutExtensions = await measure('settings', safe(() => script?.settings));
+    result.extensions = await measure('extensions', extensions);
     return result;
 }
 

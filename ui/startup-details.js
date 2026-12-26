@@ -116,7 +116,12 @@ export async function showStartupDetails(target, runtime, script, extensions) {
     showTiming(target, startupOptimizer?.diagnostics);
     const status = add(target, 'div', '正在分批统计设置和预设…');
     const sections = [];
-    function onCategory(id, stats, rows, selected) {
+    function onCategory(id, stats, rows, selected, skipped) {
+        if (skipped.length) {
+            const warning = section(target, `超时跳过的扩展配置 · ${skipped.length} 项`, skipped, name => name, true,
+                '以下配置未计入体积。配置键仅在本机显示。');
+            status.after(warning);
+        }
         if (!stats.count && !stats.truncated) return;
         const current = rows.find(row => row.name === selected);
         const hint = current ? '当前选择 ' + selected + ' · ' + bytes(current.estimatedBytes)
@@ -137,7 +142,7 @@ export async function showStartupDetails(target, runtime, script, extensions) {
     });
     if (!target.isConnected) return;
     const warning = result.timedOut ? `统计超时，停在「${titles[result.timedOut]}」。`
-        : result.failed ? '体积统计失败。' : '';
+        : result.failed ? '体积统计失败。' : result.extensions?.timedOutCount ? '部分扩展配置统计超时。' : '';
     status.textContent = warning ? warning + '仅显示已统计的数据，仍可复制完整诊断。'
         : '当前内存体积估算 · 与原始响应大小可能不同。扩展配置显示实际设置键。';
 }

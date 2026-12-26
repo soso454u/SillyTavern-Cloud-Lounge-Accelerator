@@ -49,7 +49,8 @@ test('one scan serves the open ranking and export, then refreshes after closing'
     const ranking = sharedSettingsFootprint(runtime, script, { PrivateConfig: 1 }, view);
     assert.equal(sharedSettingsFootprint(runtime, script, {}), ranking);
     const result = await ranking;
-    assert.deepEqual(events.slice(0, 5), ['settings 1/10', 'first', 'extensions 2/10', 'PrivateConfig', 'openai 3/10']);
+    assert.equal(events[0], 'openai 1/10');
+    assert.deepEqual(events.slice(-4), ['settings 9/10', 'first', 'extensions 10/10', 'PrivateConfig']);
     assert.doesNotMatch(JSON.stringify(result), /PrivateConfig|first/);
     assert.equal(await sharedSettingsFootprint(runtime, script, {}), result);
     assert.equal(loads, 1);
@@ -60,17 +61,19 @@ test('one scan serves the open ranking and export, then refreshes after closing'
 
 test('a late view gets earlier categories and closing it does not cancel the copying task', async () => {
     const runtime = {}, target = { isConnected: true }, seen = [];
-    const script = { settings: { first: 1 } };
+    const script = { getContext: () => ({ getPresetManager: id => id === 'openai' ? {
+        getPresetList: () => ({ presets: [{ first: 1 }] }),
+    } : null }) };
     const copy = sharedSettingsFootprint(runtime, script, { second: 1 });
     await Promise.resolve();
     const ranking = sharedSettingsFootprint(runtime, script, {}, {
         target, onProgress() {}, onCategory(id) { seen.push(id); },
     });
-    assert.deepEqual(seen, ['settings']);
+    assert.deepEqual(seen, ['openai']);
     target.isConnected = false;
     assert.equal(ranking, copy);
     assert.equal((await copy).extensions.count, 1);
-    assert.deepEqual(seen, ['settings']);
+    assert.deepEqual(seen, ['openai']);
 });
 
 test('timeout keeps completed categories and whole entries of the interrupted category', async t => {
@@ -91,5 +94,45 @@ test('timeout keeps completed categories and whole entries of the interrupted ca
     assert.equal(result.extensions.truncated, true);
     assert.equal(result.extensions.count, 1);
     assert.deepEqual(rows, ['ok', 'small']);
-    assert.deepEqual(result.presets, {});
+    assert.equal(result.presets.reasoning, null);
+});
+
+test('shared branches reuse sizes and count each occurrence without expanding a cyclic leaf', async () => {
+    const leaf = {};
+    leaf.self = leaf;
+    let heavy = leaf, expected = '{"self":}'.length;
+    for (let i = 0; i < 25; i++) {
+        heavy = { a: heavy, b: heavy };
+        expected = 2 * expected + '{"a":,"b":}'.length;
+    }
+    const { extensions } = await settingsFootprint({}, { first: 1, heavy, last: 2 }, {});
+    assert.equal(extensions.count, 3);
+    assert.equal(extensions.cycles, 1);
+    assert.equal(extensions.estimatedBytes, expected + 2);
+    const a = {}, b = { other: a };
+    a.next = b;
+    const mixed = await settingsFootprint({}, { a, b }, {});
+    assert.equal(mixed.extensions.estimatedBytes, 2 * '{"next":{"other":}}'.length);
+});
+
+test('each slow configuration is skipped independently and only the local view receives names', async t => {
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    const slow = () => new Proxy({ value: 1 }, {
+        ownKeys(target) { now += 251; return Reflect.ownKeys(target); },
+    });
+    const host = { getContext: () => ({ getPresetManager: id => id === 'openai' ? {
+        getPresetList: () => ({ presets: [{ value: 1 }] }),
+    } : null }) };
+    const local = [];
+    const report = await settingsFootprint({}, { PrivateA: slow(), ok: 2, PrivateB: slow(), last: 3 }, host, {
+        onCategory: (id, stats, rows, selected, skipped) => local.push([id, skipped]),
+    });
+    assert.deepEqual(local, [['openai', []], ['extensions', ['PrivateA', 'PrivateB']]]);
+    assert.equal(report.presets.openai.count, 1);
+    assert.equal(report.extensions.timedOutCount, 2);
+    assert.equal(report.extensions.count, 2);
+    assert.equal(report.extensions.estimatedBytes, 2);
+    assert.equal(report.timedOut, undefined);
+    assert.doesNotMatch(JSON.stringify(report), /PrivateA|PrivateB/);
 });
